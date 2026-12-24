@@ -9,6 +9,8 @@ use crate::format::{Delta, Facts, Loc, Map};
 pub(crate) const HEADER_BYTES: u64 = 16;
 pub(crate) const VERSIONS_MAX: usize = 1_000_000;
 pub(crate) const TAGS_MAX: usize = 100_000;
+/// The most connections with a record of an applied migration.
+pub(crate) const APPLIED_MAX: usize = 1_024;
 
 /// The place of a whole record in the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +56,8 @@ pub(crate) struct State {
     pub(crate) index: HashMap<Digest, Known>,
     pub(crate) tags: BTreeMap<String, (u32, Span)>,
     pub(crate) migrations: BTreeMap<u32, Span>,
+    /// The newest record of an applied migration, by connection.
+    pub(crate) applied: BTreeMap<String, Span>,
     pub(crate) draft: Option<Draft>,
     pub(crate) telemetry: VecDeque<Span>,
     pub(crate) telemetry_bytes: u64,
@@ -172,6 +176,15 @@ impl State {
         Ok(())
     }
 
+    pub(crate) fn add_applied(&mut self, connection: &str, span: Span) -> Result<(), Bad> {
+        let known = self.applied.contains_key(connection);
+        if connection.is_empty() || (!known && self.applied.len() >= APPLIED_MAX) {
+            return Err(Bad);
+        }
+        self.applied.insert(connection.to_string(), span);
+        Ok(())
+    }
+
     pub(crate) fn add_telemetry(&mut self, span: Span, limits: &Limits) {
         self.telemetry.push_back(span);
         self.telemetry_bytes += span.len;
@@ -207,6 +220,7 @@ impl State {
             .chain(self.draft.iter().map(|draft| draft.span))
             .chain(self.tags.values().map(|(_, span)| *span))
             .chain(self.migrations.values().copied())
+            .chain(self.applied.values().copied())
             .chain(self.telemetry.iter().copied())
             .collect();
         spans.sort_by_key(|span| span.at);

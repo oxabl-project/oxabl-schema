@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use oxabl_schema_advise::Evidence;
 use oxabl_schema_api::{
     ChangeKind, Failure, FailureKind, Finding, ObjectKind, RenameHint, Reply, SchemaSummary,
     Telemetry, VersionRef,
@@ -120,7 +119,7 @@ impl SchemaSide {
         let all = match &self.caches.relations {
             Some((cached, list)) if *cached == digest => Arc::clone(list),
             _ => {
-                let list = Arc::new(oxabl_schema_advise::relations(&draft));
+                let list = Arc::new(self.reading(&draft).relations());
                 self.caches.relations = Some((digest, Arc::clone(&list)));
                 list
             }
@@ -146,8 +145,8 @@ impl SchemaSide {
             }
         }
         let list = Arc::new(
-            self.work_mut()?
-                .store
+            self.work()?
+                .store()
                 .history(HISTORY_READ_MAX)
                 .map_err(storage)?,
         );
@@ -165,12 +164,8 @@ impl SchemaSide {
         }
         let history = self.measurements()?;
         let facts = self.shared.connected().map(|connected| connected.facts);
-        let evidence = Evidence {
-            image: &draft,
-            facts: facts.as_ref(),
-            history: &history,
-        };
-        let list = Arc::new(oxabl_schema_advise::findings(evidence));
+        let reading = self.reading(&draft);
+        let list = Arc::new(reading.findings(facts.as_ref(), &history));
         self.caches.findings = Some((digest, self.measures, Arc::clone(&list)));
         Ok(list)
     }
@@ -179,17 +174,15 @@ impl SchemaSide {
         let draft = self.work()?.draft.clone();
         let history = self.measurements()?;
         let facts = self.shared.connected().map(|connected| connected.facts);
-        let evidence = Evidence {
-            image: &draft,
-            facts: facts.as_ref(),
-            history: &history,
-        };
-        Ok(Reply::Forecasts(oxabl_schema_advise::forecasts(evidence)))
+        let reading = self.reading(&draft);
+        Ok(Reply::Forecasts(
+            reading.forecasts(facts.as_ref(), &history),
+        ))
     }
 
     pub fn history(&mut self, limit: u32) -> Answer {
         let limit = limit.min(HISTORY_MAX);
-        let list = self.work_mut()?.store.history(limit).map_err(storage)?;
+        let list = self.work()?.store().history(limit).map_err(storage)?;
         Ok(Reply::History(list))
     }
 

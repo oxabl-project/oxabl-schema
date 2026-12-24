@@ -5,7 +5,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::Must;
-use oxabl_schema_api::{Origin, VersionId};
+use oxabl_schema_api::{AppliedMigration, Origin, SimulationStep, VersionId};
 use oxabl_schema_image::Image;
 use oxabl_schema_store::{FileShelf, NewVersion, Shelf, Store, StoreError};
 
@@ -21,6 +21,7 @@ fn version(message: &str) -> NewVersion {
         author: "someone".to_string(),
         message: message.to_string(),
         origin: Origin::File("sports.df".to_string()),
+        tag: None,
     }
 }
 
@@ -119,4 +120,67 @@ fn a_file_that_cannot_be_written_is_named() {
         panic!("a file that cannot be written does not open")
     };
     assert!(message.contains("cannot be written"), "{message}");
+}
+
+fn applied(connection: &str, steps: usize, done: bool) -> AppliedMigration {
+    AppliedMigration {
+        connection: connection.to_string(),
+        from: Some(VersionId(1)),
+        to: VersionId(2),
+        started_ms: 1,
+        updated_ms: 2,
+        steps: (0..steps)
+            .map(|at| SimulationStep {
+                name: format!("Load part {at}"),
+                passed: true,
+                elapsed_ms: 3,
+                message: None,
+            })
+            .collect(),
+        done,
+        schema_digest: done.then(|| "00ff".to_string()),
+    }
+}
+
+#[test]
+fn applied_migrations_keep_the_newest_record_of_each_connection() {
+    let (_directory, path) = project();
+    two_versions(&path);
+    let mut store = open(&path).must("the project opens");
+    store
+        .record_applied(&applied("dev", 1, false))
+        .must("a record");
+    store
+        .record_applied(&applied("test", 2, true))
+        .must("a record");
+    store
+        .record_applied(&applied("dev", 2, true))
+        .must("a record");
+    drop(store);
+    let mut store = open(&path).must("the project opens");
+    let records = store.applied().must("the records");
+    assert_eq!(
+        records,
+        vec![applied("dev", 2, true), applied("test", 2, true)]
+    );
+}
+
+#[test]
+fn a_refused_tag_makes_no_version() {
+    let (_directory, path) = project();
+    let mut store = FileShelf::default().create(&path).must("a new project");
+    let mut tagged = version("first");
+    tagged.tag = Some("v1".to_string());
+    assert_eq!(
+        store.commit(&sports(), &tagged).must("a commit"),
+        VersionId(1)
+    );
+    let mut refused = version("second");
+    refused.tag = Some("x".repeat(1_000));
+    assert!(store.commit(&Image::default(), &refused).is_err());
+    drop(store);
+    let store = open(&path).must("the project opens");
+    let versions = store.versions();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].tags, vec!["v1".to_string()]);
 }

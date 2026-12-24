@@ -1,4 +1,5 @@
 use std::path::{Component, Path};
+use std::sync::Arc;
 
 use oxabl_schema::{SchemaType, Table};
 use oxabl_schema_api::{
@@ -11,7 +12,11 @@ use oxabl_schema_store::StoredMigration;
 
 use crate::catalog::Parsed;
 use crate::schema::{Answer, Miss, SchemaSide, storage};
-use crate::{DatabaseJob, Run};
+use crate::{DatabaseJob, Record, Run, lock};
+
+fn refused(message: String) -> Miss {
+    Miss::Failure(Failure::new(FailureKind::Refused, message))
+}
 
 /// The most scripts of one migration.
 pub const SCRIPTS_MAX: usize = 256;
@@ -51,13 +56,13 @@ impl SchemaSide {
     }
 
     fn stored(&mut self, version: VersionId) -> Result<StoredMigration, Failure> {
-        let stored = self.work_mut()?.store.migration(version).map_err(storage)?;
+        let stored = self.work()?.store().migration(version).map_err(storage)?;
         Ok(stored.unwrap_or_default())
     }
 
     /// The version before `version`, or the empty schema for the first one.
     fn parent_of(&self, version: VersionId) -> Result<VersionRef, Failure> {
-        let versions = self.work()?.store.versions();
+        let versions = self.work()?.store().versions();
         let info = versions
             .iter()
             .find(|info| info.id == version)
@@ -75,6 +80,15 @@ impl SchemaSide {
         version: VersionId,
     ) -> Result<(Migration, Image, Image), Failure> {
         let from = self.parent_of(version)?;
+        self.migration_between(from, version)
+    }
+
+    /// The migration to `version` from `from`, with the scripts and renames of `version`.
+    fn migration_between(
+        &mut self,
+        from: VersionRef,
+        version: VersionId,
+    ) -> Result<(Migration, Image, Image), Failure> {
         let to = VersionRef::Version(version);
         let from_image = match &from {
             VersionRef::Version(id) => self.version_image(*id)?,
@@ -111,8 +125,8 @@ impl SchemaSide {
             renames: renames.to_vec(),
             scripts: scripts.to_vec(),
         };
-        self.work_mut()?
-            .store
+        self.work()?
+            .store()
             .save_migration(version, &stored)
             .map_err(storage)?;
         self.changed(events);
@@ -155,6 +169,7 @@ impl SchemaSide {
             to,
             rows,
             confirm: confirm.to_string(),
+            record: None,
         }))
     }
 
@@ -164,7 +179,61 @@ impl SchemaSide {
     }
 
     pub fn apply(&mut self, version: VersionId, confirm: &str) -> Answer {
-        let run = self.run_of(version, confirm)?;
+        let connected = self.shared.connected().ok_or_else(|| {
+            Failure::new(FailureKind::NotConnected, "Connect to a database first.")
+        })?;
+        let connection = connected.connection.name;
+        let store = Arc::clone(&self.work()?.store);
+        let previous = lock(&store)
+            .applied()
+            .map_err(storage)?
+            .into_iter()
+            .find(|record| record.connection == connection);
+        let from = match &previous {
+            None => self.parent_of(version)?,
+            Some(record) if record.done => {
+                if record.to == version {
+                    return Err(refused(format!(
+                        "The database of {connection} is already at version {}.",
+                        version.0
+                    )));
+                }
+                VersionRef::Version(record.to)
+            }
+            Some(record) => {
+                if record.to != version {
+                    return Err(refused(format!(
+                        "Version {} stopped in the database of {connection}. Apply it again to finish it.",
+                        record.to.0
+                    )));
+                }
+                record.from.map_or(VersionRef::Empty, VersionRef::Version)
+            }
+        };
+        let from_version = match from {
+            VersionRef::Version(id) => Some(id),
+            _ => None,
+        };
+        let (migration, from_image, to_image) = self.migration_between(from, version)?;
+        if let Some(blocker) = migration.blockers.first() {
+            return Err(refused(format!(
+                "A .df file cannot make this change: {blocker}. Change the version first."
+            )));
+        }
+        let run = Box::new(Run {
+            version,
+            migration,
+            from: from_image,
+            to: to_image,
+            rows: String::new(),
+            confirm: confirm.to_string(),
+            record: Some(Record {
+                store,
+                connection,
+                from: from_version,
+                previous,
+            }),
+        });
         Err(Miss::Step(Box::new(DatabaseJob::Apply(run))))
     }
 

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use oxabl_schema_api::{StoreStats, Telemetry, VersionId, VersionInfo};
+use oxabl_schema_api::{AppliedMigration, StoreStats, Telemetry, VersionId, VersionInfo};
 use oxabl_schema_image::Image;
 use oxabl_schema_store::{NewVersion, Shelf, Store, StoreError, StoredMigration};
 
@@ -11,6 +11,11 @@ pub const MEMORY_VERSIONS_MAX: usize = 10_000;
 
 /// The most measurements that one project in memory keeps.
 pub const MEMORY_HISTORY_MAX: usize = 10_000;
+
+/// The most connections with a record of an applied migration.
+pub const MEMORY_APPLIED_MAX: usize = 1_024;
+
+const TAG_BYTES_MAX: usize = 256;
 
 /// Project files that live in memory, for tests and simulations.
 #[derive(Clone, Default)]
@@ -25,6 +30,7 @@ struct File {
     draft: Option<Image>,
     migrations: BTreeMap<VersionId, StoredMigration>,
     history: VecDeque<Telemetry>,
+    applied: BTreeMap<String, AppliedMigration>,
 }
 
 struct MemoryStore {
@@ -74,6 +80,12 @@ impl Shelf for MemoryShelf {
             None => Err(StoreError::Io(format!("{} is not there.", path.display()))),
         }
     }
+
+    fn discard(&self, path: &Path, store: Box<dyn Store>) -> Result<(), StoreError> {
+        drop(store);
+        lock(&self.files).remove(path);
+        Ok(())
+    }
 }
 
 impl Drop for MemoryStore {
@@ -112,6 +124,9 @@ impl Store for MemoryStore {
         if file.versions.len() == MEMORY_VERSIONS_MAX {
             return Err(StoreError::Limit("versions"));
         }
+        if let Some(tag) = &version.tag {
+            check_tag(tag)?;
+        }
         let parent = file.versions.last();
         let empty = Image::default();
         let before = parent.map_or(&empty, |(_, image)| image);
@@ -123,7 +138,7 @@ impl Store for MemoryStore {
             created_ms: version.created_ms,
             author: version.author.clone(),
             message: version.message.clone(),
-            tags: Vec::new(),
+            tags: version.tag.iter().cloned().collect(),
             origin: version.origin.clone(),
             added,
             changed,
@@ -131,12 +146,18 @@ impl Store for MemoryStore {
             layer_bytes,
             has_migration: false,
         };
+        if let Some(tag) = &version.tag {
+            for (old, _) in &mut file.versions {
+                old.tags.retain(|old| old != tag);
+            }
+        }
         file.versions.push((info, image.clone()));
         file.draft = None;
         Ok(id)
     }
 
     fn tag(&mut self, version: VersionId, tag: &str) -> Result<(), StoreError> {
+        check_tag(tag)?;
         let mut file = lock(&self.file);
         for (info, _) in &mut file.versions {
             info.tags.retain(|old| old != tag);
@@ -197,6 +218,24 @@ impl Store for MemoryStore {
         Ok(file.history.iter().skip(skip).cloned().collect())
     }
 
+    fn record_applied(&mut self, applied: &AppliedMigration) -> Result<(), StoreError> {
+        let mut file = lock(&self.file);
+        let known = file.applied.contains_key(&applied.connection);
+        if applied.connection.is_empty() {
+            return Err(StoreError::Limit("connection name"));
+        }
+        if !known && file.applied.len() >= MEMORY_APPLIED_MAX {
+            return Err(StoreError::Limit("connections"));
+        }
+        file.applied
+            .insert(applied.connection.clone(), applied.clone());
+        Ok(())
+    }
+
+    fn applied(&mut self) -> Result<Vec<AppliedMigration>, StoreError> {
+        Ok(lock(&self.file).applied.values().cloned().collect())
+    }
+
     fn stats(&self) -> StoreStats {
         let file = lock(&self.file);
         let full_bytes = file
@@ -213,6 +252,13 @@ impl Store for MemoryStore {
             objects: u32::try_from(objects).unwrap_or(u32::MAX),
         }
     }
+}
+
+fn check_tag(tag: &str) -> Result<(), StoreError> {
+    if tag.is_empty() || tag.len() > TAG_BYTES_MAX {
+        return Err(StoreError::Limit("tag"));
+    }
+    Ok(())
 }
 
 fn count_changes(before: &Image, after: &Image) -> (u32, u32, u32, u64) {

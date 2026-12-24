@@ -30,6 +30,13 @@ impl Shelf for FileShelf {
         let disk = FileDisk::open(path)?;
         Ok(Box::new(FileStore::open(Box::new(disk), self.limits)?))
     }
+
+    fn discard(&self, path: &Path, store: Box<dyn crate::Store>) -> Result<(), StoreError> {
+        drop(store);
+        std::fs::remove_file(path).map_err(|error| {
+            StoreError::Io(format!("Could not remove {}: {error}", path.display()))
+        })
+    }
 }
 
 /// Opens the bytes of a project file in memory, such as the input of a fuzzer.

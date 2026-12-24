@@ -9,9 +9,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oxabl_schema_api::{
-    Access, AttributeEdit, Command, Connection, DatabaseFacts, Edit, Failure, FailureKind,
-    ObjectKind, ObjectName, Reply, RowPage, RowQuery, ScriptRun, SearchQuery, SearchResult,
-    Telemetry, VersionId, VersionRef,
+    Access, AppliedMigration, AttributeEdit, Command, Connection, ConnectionState, DatabaseFacts,
+    Edit, Failure, FailureKind, ObjectKind, ObjectName, Reply, RowPage, RowQuery, ScriptRun,
+    SearchQuery, SearchResult, Telemetry, VersionId, VersionRef,
 };
 use oxabl_schema_engine::synthetic::{MemoryWorld, Rng};
 use oxabl_schema_engine::{Engine, MemoryShelf, Parts, codepage};
@@ -90,6 +90,10 @@ impl Shelf for FaultyShelf {
         }))
     }
 
+    fn discard(&self, path: &Path, store: Box<dyn Store>) -> Result<(), StoreError> {
+        self.inner.discard(path, store)
+    }
+
     fn open(&self, path: &Path) -> Result<Box<dyn Store>, StoreError> {
         io_fault(&self.dice)?;
         let inner = self.inner.open(path)?;
@@ -147,6 +151,13 @@ impl Store for FaultyStore {
     }
     fn stats(&self) -> oxabl_schema_api::StoreStats {
         self.inner.stats()
+    }
+    fn record_applied(&mut self, applied: &AppliedMigration) -> Result<(), StoreError> {
+        io_fault(&self.dice)?;
+        self.inner.record_applied(applied)
+    }
+    fn applied(&mut self) -> Result<Vec<AppliedMigration>, StoreError> {
+        self.inner.applied()
     }
 }
 
@@ -257,6 +268,11 @@ impl Link for SimLink {
             .apply_df(df)
             .map_err(|e| LinkError::Refused(e.to_string()))?;
         *schema = loaded.image;
+        drop(schema);
+        if roll(&self.dice, FAULT_PER_MILLE / 2) {
+            self.lost = true;
+            return Err(LinkError::Lost("The runtime ended after the load.".into()));
+        }
         Ok(())
     }
     fn run(&mut self, _: &str, _: &Cancel) -> Result<ScriptRun, LinkError> {
@@ -278,6 +294,8 @@ struct Model {
     redo: Vec<Vec<u8>>,
     versions: Vec<Vec<u8>>,
     revision: u64,
+    /// The version whose apply stopped in the middle.
+    stopped: Option<VersionId>,
 }
 
 struct Sim {
@@ -287,6 +305,8 @@ struct Sim {
     model: Model,
     database: Arc<Mutex<Image>>,
     names: Vec<(String, Vec<String>)>,
+    dice: Dice,
+    shelf: MemoryShelf,
 }
 
 fn sports() -> Image {
@@ -302,10 +322,11 @@ impl Sim {
             armed: false,
         }));
         let database = Arc::new(Mutex::new(sports()));
+        let shelf = MemoryShelf::new();
         let parts = Parts {
             world: Box::new(world.clone()),
             shelf: Box::new(FaultyShelf {
-                inner: MemoryShelf::new(),
+                inner: shelf.clone(),
                 dice: Arc::clone(&dice),
             }),
             dialer: Box::new(SimDialer {
@@ -327,6 +348,8 @@ impl Sim {
             model: Model::default(),
             database,
             names: Vec::new(),
+            dice: Arc::clone(&dice),
+            shelf,
         };
         sim.start();
         dice.lock().unwrap_or_else(PoisonError::into_inner).armed = true;
@@ -447,7 +470,7 @@ impl Sim {
     }
 
     fn step(&mut self) {
-        let choice = self.rng.below(20);
+        let choice = self.rng.below(22);
         if !self.model.open {
             self.reopen();
             return;
@@ -464,6 +487,9 @@ impl Sim {
             13 => self.database(),
             14 => self.import_database(),
             15 => self.discard(),
+            16..=18 => self.apply(),
+            19 => self.create(),
+            20 => self.simulate_or_drift(),
             _ => self.read(),
         }
         self.check_project();
@@ -510,23 +536,28 @@ impl Sim {
     }
 
     fn commit(&mut self) {
-        let tag = (self.rng.below(2) == 0).then(|| format!("t{}", self.rng.below(5)));
+        let tag = match self.rng.below(6) {
+            0..=2 => None,
+            3 => Some("x".repeat(300)),
+            n => Some(format!("t{n}")),
+        };
         let unchanged = self.model.versions.last() == Some(&self.model.draft);
+        let bad_tag = tag.as_ref().is_some_and(|tag| tag.len() > 256);
         match self.run(Command::Commit {
             message: "step".into(),
             tag,
         }) {
             Ok(Reply::Committed(id)) => {
-                assert!(!unchanged, "a commit of nothing");
+                assert!(
+                    !unchanged && !bad_tag,
+                    "a commit of nothing or with a bad tag"
+                );
                 self.model.versions.push(self.model.draft.clone());
                 assert_eq!(id.0 as usize, self.model.versions.len());
             }
             Ok(other) => panic!("commit answered {other:?}"),
-            Err(failure) if failure.message.starts_with("Version") => {
-                self.model.versions.push(self.model.draft.clone());
-            }
             Err(failure) => assert!(
-                unchanged || failure.kind == FailureKind::Storage,
+                unchanged || bad_tag || failure.kind == FailureKind::Storage,
                 "a commit failed: {failure}"
             ),
         }
@@ -678,6 +709,202 @@ impl Sim {
         assert!(matches!(summary, Ok(Reply::Summary(_)) | Err(_)));
     }
 
+    fn database_image(&self) -> Image {
+        self.database
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn version_image(&mut self, version: VersionId) -> Image {
+        let export = Command::ExportDf {
+            version: VersionRef::Version(version),
+            path: "version.df".into(),
+        };
+        self.run(export).must();
+        let text = codepage::decode(&self.world.get("version.df").must()).must();
+        Image::from_df(&text).must().image
+    }
+
+    fn record(&mut self) -> Option<AppliedMigration> {
+        let Ok(Reply::Applied(records)) = self.run(Command::Applied) else {
+            panic!("the records")
+        };
+        assert!(records.len() <= 1, "one connection, one record");
+        records
+            .into_iter()
+            .find(|record| record.connection == "dev")
+    }
+
+    /// A migration into the database: a passed one leaves it at the version,
+    /// a stopped one is recorded, and nothing touches the draft.
+    fn apply(&mut self) {
+        let count = self.model.versions.len();
+        if count < 2 {
+            return;
+        }
+        let next = match self.record() {
+            Some(record) if record.done => record.to.0 + 1,
+            Some(record) => record.to.0,
+            None => 2,
+        };
+        let version = match self.rng.below(3) {
+            0 => VersionId(u32::try_from(self.pick(count - 1) + 2).must()),
+            _ => VersionId(next.min(u32::try_from(count).must())),
+        };
+        self.connected();
+        let draft = self.model.draft.clone();
+        let answer = self.run(Command::ApplyMigration {
+            version,
+            confirm: "dev".into(),
+        });
+        let record = self.record();
+        match answer {
+            Ok(Reply::Simulation(simulation)) => {
+                let record = record.clone().must();
+                assert_eq!((record.to, record.done), (version, simulation.passed));
+                assert_eq!(record.steps, simulation.steps);
+                if simulation.passed {
+                    self.check_database(version);
+                }
+            }
+            Ok(other) => panic!("apply answered {other:?}"),
+            Err(failure) => assert!(
+                !matches!(failure.kind, FailureKind::Invalid),
+                "apply failed: {failure}"
+            ),
+        }
+        self.model.stopped = record.filter(|r| !r.done).map(|r| r.to);
+        assert_eq!(self.draft(), draft, "an apply changed the draft");
+    }
+
+    /// Connects when the database is not connected, which may fail.
+    fn connected(&mut self) {
+        let state = self.run(Command::ConnectionState);
+        if !matches!(
+            state,
+            Ok(Reply::ConnectionState(ConnectionState::Connected { .. }))
+        ) {
+            let answer = self.run(Command::Connect { name: "dev".into() });
+            if let Err(failure) = answer {
+                assert_ne!(failure.kind, FailureKind::Invalid, "{failure}");
+            }
+        }
+    }
+
+    fn check_database(&mut self, version: VersionId) {
+        let wanted = self.version_image(version);
+        let changes = oxabl_schema_migrate::changes(&self.database_image(), &wanted, &[]);
+        assert!(
+            changes.objects.is_empty(),
+            "the database is not at version {}: {:?}",
+            version.0,
+            changes
+                .objects
+                .iter()
+                .map(|c| &c.object.name)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// A schema that changes outside the app stops the next apply.
+    fn simulate_or_drift(&mut self) {
+        let count = self.model.versions.len();
+        if self.rng.below(2) == 0 || count < 2 {
+            let version = VersionId(u32::try_from(self.pick(count) + 1).must());
+            let draft = self.model.draft.clone();
+            let answer = self.run(Command::SimulateMigration { version });
+            if let Err(failure) = answer {
+                assert_ne!(failure.kind, FailureKind::Invalid, "{failure}");
+            }
+            assert_eq!(self.draft(), draft);
+            return;
+        }
+        if self.model.stopped.is_some() {
+            return;
+        }
+        let before = self.database_image();
+        let drifted = before
+            .apply_df("ADD TABLE \"Drift\"\n  AREA \"Data\"\n\n")
+            .must()
+            .image;
+        *self.database.lock().unwrap_or_else(PoisonError::into_inner) = drifted.clone();
+        let version = VersionId(u32::try_from(self.pick(count - 1) + 2).must());
+        let answer = self.run(Command::ApplyMigration {
+            version,
+            confirm: "dev".into(),
+        });
+        assert!(
+            answer.is_err(),
+            "an apply ran over a changed database: {answer:?}"
+        );
+        assert!(
+            self.database_image() == drifted,
+            "a refused apply changed the database"
+        );
+        *self.database.lock().unwrap_or_else(PoisonError::into_inner) = before;
+    }
+
+    /// A new project: a failed one leaves no file, and a file that was there stays.
+    fn create(&mut self) {
+        let path = format!("other{}.oxs", self.rng.below(3));
+        let existed = self.shelf.open(Path::new(&path)).is_ok();
+        let answer = self.run(Command::CreateProject {
+            path: path.clone(),
+            df: Some("sports.df".into()),
+        });
+        let there = self.shelf.open(Path::new(&path)).is_ok() || answer.is_ok();
+        assert!(
+            !(existed && answer.is_ok()),
+            "a project was made over a file"
+        );
+        assert_eq!(
+            there,
+            existed || answer.is_ok(),
+            "a failed create left a file, or removed one"
+        );
+        let Ok(Reply::Project(project)) = self.run(Command::Project) else {
+            panic!("project")
+        };
+        if project.is_some_and(|project| project.path == PROJECT) {
+            return;
+        }
+        if answer.is_ok() {
+            self.run(Command::CloseProject).must();
+        }
+        self.model.open = false;
+        self.model.undo.clear();
+        self.model.redo.clear();
+    }
+
+    /// With no more faults, a migration that stopped finishes.
+    fn finish(&mut self) {
+        self.dice
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .armed = false;
+        if !self.model.open {
+            self.reopen();
+        }
+        self.run(Command::Connect { name: "dev".into() }).must();
+        let Some(version) = self.model.stopped else {
+            return;
+        };
+        let answer = self.run(Command::ApplyMigration {
+            version,
+            confirm: "dev".into(),
+        });
+        let Ok(Reply::Simulation(simulation)) = answer else {
+            panic!(
+                "the apply of version {} did not go on: {answer:?}",
+                version.0
+            )
+        };
+        assert!(simulation.passed, "{simulation:?}");
+        self.check_database(version);
+        assert!(self.record().must().done);
+    }
+
     fn check_project(&mut self) {
         let Ok(Reply::Project(project)) = self.run(Command::Project) else {
             panic!("project")
@@ -721,6 +948,7 @@ fn random_commands_keep_the_invariants() {
         for _ in 0..steps {
             sim.step();
         }
+        sim.finish();
     }
 }
 

@@ -37,6 +37,7 @@ fn version(at: usize) -> NewVersion {
         author: "someone".to_string(),
         message: format!("version {at}"),
         origin: Origin::Edit,
+        tag: None,
     }
 }
 

@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use oxabl_schema_api::{Command, Event, Failure, FailureKind, Reply};
+use oxabl_schema_api::{Command, ConnectionState, Event, Failure, FailureKind, Reply};
 use oxabl_schema_link::Cancel;
 
 use crate::database::DatabaseSide;
 use crate::schema::SchemaSide;
-use crate::{DatabaseJob, EVENTS_MAX, Engine, Parts, STEPS_MAX, Step, lock};
+use crate::{DatabaseJob, EVENTS_MAX, Engine, Parts, STEPS_MAX, Shared, Step, lock};
 
 /// The most requests that wait for the engine thread, and for the database thread.
 pub const REQUESTS_MAX: usize = 64;
@@ -111,6 +111,7 @@ impl Pending {
 }
 
 struct Inner {
+    shared: Arc<Shared>,
     to_engine: SyncSender<ToEngine>,
     listeners: Listeners,
     running: Arc<Mutex<Option<Cancel>>>,
@@ -149,9 +150,12 @@ impl Client {
     #[must_use]
     pub fn start(parts: Parts) -> Client {
         let (schema, database) = Engine::new(parts).split();
+        let shared = Arc::clone(&schema.shared);
         let (to_engine, engine_queue) = sync_channel(REQUESTS_MAX);
         let (to_database, database_queue) = sync_channel(REQUESTS_MAX);
         let listeners: Listeners = Arc::default();
+        let heard = Arc::clone(&listeners);
+        shared.set_notify(Arc::new(move |event| publish(&heard, &mut vec![event])));
         let running: Arc<Mutex<Option<Cancel>>> = Arc::default();
         let database_thread = DatabaseThread {
             side: database,
@@ -183,6 +187,7 @@ impl Client {
         threads.extend(spawn("database", Box::new(move || database_thread.run())));
         Client {
             inner: Arc::new(Inner {
+                shared,
                 to_engine,
                 listeners,
                 running,
@@ -192,6 +197,15 @@ impl Client {
     }
 
     fn submit(&self, command: Command, respond: Respond) -> Cancel {
+        let connecting = matches!(
+            self.inner.shared.state(),
+            ConnectionState::Connecting { .. }
+        );
+        if command == Command::Disconnect && connecting {
+            if let Some(running) = lock(&self.inner.running).as_ref() {
+                running.cancel();
+            }
+        }
         let cancel = Cancel::default();
         let request = Request {
             step: Step::first(command),

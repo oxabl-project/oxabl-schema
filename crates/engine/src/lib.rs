@@ -3,6 +3,7 @@
 //! [`Engine`] is one thread's state with its outside world behind traits.
 //! [`Client`] sends commands to an engine that runs on its own thread.
 
+mod apply;
 mod catalog;
 mod client;
 pub mod codepage;
@@ -22,12 +23,12 @@ mod views;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use oxabl_schema_api::{
-    Access, Command, Connection, DatabaseFacts, Event, Failure, FailureKind, Migration, Reply,
-    Telemetry, VersionId,
+    Access, AppliedMigration, Command, Connection, ConnectionState, DatabaseFacts, Event, Failure,
+    FailureKind, Migration, Reply, Telemetry, VersionId,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_link::{Cancel, Dialer};
-use oxabl_schema_store::Shelf;
+use oxabl_schema_store::{Shelf, Store};
 
 pub use client::{Client, Pending};
 pub use find::{FIND_LIMIT_MAX, FIND_TEXT_MAX};
@@ -73,10 +74,18 @@ impl Parts {
     }
 }
 
+/// Hears an event while a request still runs.
+pub(crate) type Notify = Arc<dyn Fn(Event) + Send + Sync>;
+
+/// A project file that both threads write.
+pub(crate) type StoreHandle = Arc<Mutex<Box<dyn Store>>>;
+
 /// What both threads of an engine read.
 pub(crate) struct Shared {
     world: Mutex<Box<dyn World>>,
     connected: Mutex<Option<Connected>>,
+    state: Mutex<ConnectionState>,
+    notify: Mutex<Option<Notify>>,
 }
 
 #[derive(Clone)]
@@ -102,6 +111,27 @@ impl Shared {
     pub fn set_connected(&self, connected: Option<Connected>) {
         *lock(&self.connected) = connected;
     }
+
+    pub fn state(&self) -> ConnectionState {
+        lock(&self.state).clone()
+    }
+
+    pub fn set_state(&self, state: ConnectionState) {
+        *lock(&self.state) = state;
+    }
+
+    pub fn set_notify(&self, notify: Notify) {
+        *lock(&self.notify) = Some(notify);
+    }
+
+    /// Tells the clients now when they listen, or at the end of the request.
+    pub fn announce(&self, event: Event, events: &mut Vec<Event>) {
+        let notify = lock(&self.notify).clone();
+        match notify {
+            Some(notify) => notify(event),
+            None => events.push(event),
+        }
+    }
 }
 
 /// A migration that runs in a database.
@@ -112,6 +142,17 @@ pub(crate) struct Run {
     pub to: Image,
     pub rows: String,
     pub confirm: String,
+    /// Where a migration that runs in the connected database is recorded.
+    pub record: Option<Record>,
+}
+
+/// What an apply records, and what it continues.
+pub(crate) struct Record {
+    pub store: StoreHandle,
+    pub connection: String,
+    pub from: Option<VersionId>,
+    /// The record of the connection before this apply.
+    pub previous: Option<AppliedMigration>,
 }
 
 pub(crate) enum DatabaseJob {
@@ -155,6 +196,8 @@ impl Engine {
         let shared = Arc::new(Shared {
             world: Mutex::new(parts.world),
             connected: Mutex::new(None),
+            state: Mutex::new(ConnectionState::Disconnected),
+            notify: Mutex::new(None),
         });
         Engine {
             schema: schema::SchemaSide::new(Arc::clone(&shared), parts.shelf),

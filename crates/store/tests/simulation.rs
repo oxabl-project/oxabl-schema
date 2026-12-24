@@ -297,6 +297,7 @@ fn choose(rng: &mut Rng, model: &Model, step: usize) -> Op {
                 1 => Origin::Restore(VersionId(1)),
                 _ => Origin::Edit,
             },
+            tag: None,
         };
         return Op::Commit(changed(rng, &base), version);
     }

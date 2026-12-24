@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{ObjectName, RenameHint, VersionRef};
+use crate::{ObjectName, RenameHint, VersionId, VersionRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,4 +120,24 @@ pub struct Forecast {
     pub measured: Vec<ForecastPoint>,
     pub limit: Option<u64>,
     pub limit_at_ms: Option<i64>,
+}
+
+/// What a migration did to the database of one saved connection.
+///
+/// The app writes it as each step ends, so a migration that stopped in the
+/// middle shows where.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedMigration {
+    pub connection: String,
+    /// The version that the database was at before. `None` for an empty one.
+    pub from: Option<VersionId>,
+    pub to: VersionId,
+    /// Milliseconds since 1970 in UTC.
+    pub started_ms: i64,
+    pub updated_ms: i64,
+    pub steps: Vec<SimulationStep>,
+    /// Whether every step passed.
+    pub done: bool,
+    /// The digest of the schema that the database had when the migration was done.
+    pub schema_digest: Option<String>,
 }

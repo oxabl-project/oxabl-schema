@@ -12,7 +12,8 @@ mod state;
 use std::path::Path;
 
 use oxabl_schema_api::{
-    MigrationScript, Origin, RenameHint, StoreStats, Telemetry, VersionId, VersionInfo,
+    AppliedMigration, MigrationScript, Origin, RenameHint, StoreStats, Telemetry, VersionId,
+    VersionInfo,
 };
 use oxabl_schema_image::Image;
 
@@ -47,6 +48,8 @@ pub struct NewVersion {
     pub author: String,
     pub message: String,
     pub origin: Origin,
+    /// A tag that the version gets in the same write, or no version is made.
+    pub tag: Option<String>,
 }
 
 /// The parts of a migration that cannot be made again from the two schemas.
@@ -109,10 +112,17 @@ pub trait Store: Send {
     /// The newest `limit` measurements, oldest first.
     fn history(&mut self, limit: u32) -> Result<Vec<Telemetry>, StoreError>;
     fn stats(&self) -> StoreStats;
+    /// Keeps what a migration did to the database of a connection, in place
+    /// of the record of that connection before.
+    fn record_applied(&mut self, applied: &AppliedMigration) -> Result<(), StoreError>;
+    /// The newest record of each connection, in the order of names.
+    fn applied(&mut self) -> Result<Vec<AppliedMigration>, StoreError>;
 }
 
 /// Where project files are.
 pub trait Shelf: Send {
     fn create(&self, path: &Path) -> Result<Box<dyn Store>, StoreError>;
     fn open(&self, path: &Path) -> Result<Box<dyn Store>, StoreError>;
+    /// Removes the file of a store that [`Shelf::create`] made just now.
+    fn discard(&self, path: &Path, store: Box<dyn Store>) -> Result<(), StoreError>;
 }

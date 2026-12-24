@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use oxabl_schema_api::{
-    Access, Command, Connection, ConnectionState, Event, Failure, FailureKind, Reply, ScriptPhase,
-    Simulation, SimulationStep,
+    Access, Command, Connection, ConnectionState, Event, Failure, FailureKind, Migration, Reply,
+    ScriptPhase, Simulation, SimulationStep,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_link::{Cancel, Dialer, Link, LinkError};
@@ -25,7 +25,6 @@ pub fn owns(command: &Command) -> bool {
             | Command::RemoveConnection { .. }
             | Command::Connect { .. }
             | Command::Disconnect
-            | Command::ConnectionState
             | Command::Rows { .. }
             | Command::SearchRows { .. }
             | Command::Measure
@@ -46,10 +45,9 @@ fn world_failure(message: String) -> Failure {
 }
 
 pub struct DatabaseSide {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     dialer: Box<dyn Dialer>,
-    link: Option<Box<dyn Link>>,
-    state: ConnectionState,
+    pub(crate) link: Option<Box<dyn Link>>,
 }
 
 impl DatabaseSide {
@@ -58,7 +56,6 @@ impl DatabaseSide {
             shared,
             dialer,
             link: None,
-            state: ConnectionState::Disconnected,
         }
     }
 
@@ -96,7 +93,6 @@ impl DatabaseSide {
                 self.disconnect(events);
                 Ok(Reply::Done)
             }
-            Command::ConnectionState => Ok(Reply::ConnectionState(self.state.clone())),
             Command::Rows { query } => {
                 check_limit(query.limit)?;
                 let page = self.with_link(events, |link| link.rows(&query, cancel))?;
@@ -181,14 +177,19 @@ impl DatabaseSide {
                 )
             })?;
         self.disconnect(events);
+        self.shared.set_state(ConnectionState::Connecting {
+            name: connection.name.clone(),
+        });
+        self.shared.announce(Event::ConnectionChanged, events);
         match self.dialer.dial(&connection, cancel) {
             Ok(link) => {
                 let facts = link.facts().clone();
-                self.state = ConnectionState::Connected {
+                let state = ConnectionState::Connected {
                     name: connection.name.clone(),
                     access: connection.access,
                     facts: facts.clone(),
                 };
+                self.shared.set_state(state.clone());
                 self.shared.set_connected(Some(Connected {
                     access: connection.access,
                     connection,
@@ -196,34 +197,36 @@ impl DatabaseSide {
                 }));
                 self.link = Some(link);
                 events.push(Event::ConnectionChanged);
-                Ok(Reply::ConnectionState(self.state.clone()))
+                Ok(Reply::ConnectionState(state))
             }
             Err(error) => {
                 let failure = link_failure(&error);
-                if error != LinkError::Cancelled {
-                    self.state = ConnectionState::Failed {
+                self.shared.set_state(if error == LinkError::Cancelled {
+                    ConnectionState::Disconnected
+                } else {
+                    ConnectionState::Failed {
                         name: name.to_string(),
                         message: failure.message.clone(),
-                    };
-                    events.push(Event::ConnectionChanged);
-                }
+                    }
+                });
+                events.push(Event::ConnectionChanged);
                 Err(failure)
             }
         }
     }
 
     fn disconnect(&mut self, events: &mut Vec<Event>) {
-        if self.state == ConnectionState::Disconnected {
+        if self.shared.state() == ConnectionState::Disconnected {
             return;
         }
         self.link = None;
         self.shared.set_connected(None);
-        self.state = ConnectionState::Disconnected;
+        self.shared.set_state(ConnectionState::Disconnected);
         events.push(Event::ConnectionChanged);
     }
 
     /// Runs `request` on the link. A lost link is closed.
-    fn with_link<T>(
+    pub(crate) fn with_link<T>(
         &mut self,
         events: &mut Vec<Event>,
         request: impl FnOnce(&mut dyn Link) -> Result<T, LinkError>,
@@ -234,17 +237,17 @@ impl DatabaseSide {
                 let name = self.shared.connected().map(|c| c.connection.name);
                 self.link = None;
                 self.shared.set_connected(None);
-                self.state = ConnectionState::Failed {
+                self.shared.set_state(ConnectionState::Failed {
                     name: name.unwrap_or_default(),
                     message: message.clone(),
-                };
+                });
                 events.push(Event::ConnectionChanged);
             }
             link_failure(&error)
         })
     }
 
-    fn develop(&self, confirm: &str) -> Result<Connected, Failure> {
+    pub(crate) fn develop(&self, confirm: &str) -> Result<Connected, Failure> {
         let connected = self.shared.connected().ok_or_else(not_connected)?;
         if connected.access != Access::Develop {
             return Err(failure(
@@ -269,7 +272,11 @@ impl DatabaseSide {
         self.with_link(events, |link| link.measure(cancel))
     }
 
-    fn dump(&mut self, cancel: &Cancel, events: &mut Vec<Event>) -> Result<Image, Failure> {
+    pub(crate) fn dump(
+        &mut self,
+        cancel: &Cancel,
+        events: &mut Vec<Event>,
+    ) -> Result<Image, Failure> {
         let text = self.with_link(events, |link| link.dump(cancel))?;
         load(&text)
     }
@@ -277,6 +284,14 @@ impl DatabaseSide {
     fn simulate(&mut self, run: &Run, cancel: &Cancel) -> Result<Reply, Failure> {
         let connected = self.shared.connected().ok_or_else(not_connected)?;
         let mut steps = Steps::default();
+        let blockers = &run.migration.blockers;
+        let checked = steps.step("Check the migration", || match blockers.first() {
+            Some(blocker) => Err(format!("A .df file cannot make this change: {blocker}.")),
+            None => Ok(()),
+        });
+        if checked.is_none() {
+            return Ok(steps.reply());
+        }
         let scratch = steps.step("Make a test database", || {
             self.dialer
                 .dial_scratch(&connected.connection, cancel)
@@ -299,70 +314,63 @@ impl DatabaseSide {
                     .and_then(|text| load(&text).map_err(|f| f.message))
             });
             if let Some(image) = dumped {
-                steps.step("Compare with the new version", || same(&image, &run.to));
+                steps.step("Compare with the new version", || differ(&image, &run.to));
             }
         }
-        Ok(steps.reply())
-    }
-
-    fn apply(
-        &mut self,
-        run: &Run,
-        cancel: &Cancel,
-        events: &mut Vec<Event>,
-    ) -> Result<Reply, Failure> {
-        self.develop(&run.confirm)?;
-        let current = self.dump(cancel, events)?;
-        if let Err(message) = same(&current, &run.from) {
-            return Err(failure(
-                FailureKind::Refused,
-                format!(
-                    "The database is not at the version before {}. {message}",
-                    run.version.0
-                ),
-            ));
-        }
-        let link = self.link.as_deref_mut().ok_or_else(not_connected)?;
-        let mut steps = Steps::default();
-        run_migration(&mut steps, link, run, cancel);
-        events.push(Event::ConnectionChanged);
         Ok(steps.reply())
     }
 }
 
 /// Runs the scripts and sections of a migration. `false` when a step failed.
 fn run_migration(steps: &mut Steps, link: &mut dyn Link, run: &Run, cancel: &Cancel) -> bool {
-    let migration = &run.migration;
-    let scripts = |phase: ScriptPhase| migration.scripts.iter().filter(move |s| s.phase == phase);
-    for script in scripts(ScriptPhase::Before) {
-        let name = format!("Run {}", script.name);
-        if steps
-            .step(&name, || run_abl(link, &script.abl, cancel))
-            .is_none()
-        {
-            return false;
-        }
-    }
-    let mut sections: Vec<&str> = migration.sections.iter().map(|s| s.df.as_str()).collect();
-    if sections.is_empty() && !migration.up.is_empty() {
-        sections.push(&migration.up);
-    }
-    for (at, df) in sections.into_iter().enumerate() {
-        let name = format!("Load part {}", at + 1);
-        if steps.step(&name, || load_df(link, df, cancel)).is_none() {
-            return false;
-        }
-    }
-    for script in scripts(ScriptPhase::After) {
-        let name = format!("Run {}", script.name);
-        if steps
-            .step(&name, || run_abl(link, &script.abl, cancel))
-            .is_none()
-        {
+    for planned in planned(&run.migration) {
+        let done = steps.step(&planned.name, || match planned.action {
+            Action::Script(abl) => run_abl(link, abl, cancel),
+            Action::Load(df) => load_df(link, df, cancel),
+        });
+        if done.is_none() {
             return false;
         }
     }
     true
+}
+
+/// What one step of a migration does.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Action<'m> {
+    Script(&'m str),
+    Load(&'m str),
+}
+
+pub(crate) struct Planned<'m> {
+    pub name: String,
+    pub action: Action<'m>,
+}
+
+/// The steps of a migration in the order that they run.
+pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
+    let scripts = |phase: ScriptPhase| {
+        migration
+            .scripts
+            .iter()
+            .filter(move |s| s.phase == phase)
+            .map(|script| Planned {
+                name: format!("Run {}", script.name),
+                action: Action::Script(&script.abl),
+            })
+    };
+    let mut sections: Vec<&str> = migration.sections.iter().map(|s| s.df.as_str()).collect();
+    if sections.is_empty() && !migration.up.is_empty() {
+        sections.push(&migration.up);
+    }
+    let loads = sections.into_iter().enumerate().map(|(at, df)| Planned {
+        name: format!("Load part {}", at + 1),
+        action: Action::Load(df),
+    });
+    scripts(ScriptPhase::Before)
+        .chain(loads)
+        .chain(scripts(ScriptPhase::After))
+        .collect()
 }
 
 #[derive(Default)]
@@ -397,12 +405,12 @@ impl Steps {
     }
 }
 
-fn load_df(link: &mut dyn Link, df: &str, cancel: &Cancel) -> Result<(), String> {
+pub(crate) fn load_df(link: &mut dyn Link, df: &str, cancel: &Cancel) -> Result<(), String> {
     link.load(df, cancel)
         .map_err(|error| link_failure(&error).message)
 }
 
-fn run_abl(link: &mut dyn Link, abl: &str, cancel: &Cancel) -> Result<(), String> {
+pub(crate) fn run_abl(link: &mut dyn Link, abl: &str, cancel: &Cancel) -> Result<(), String> {
     match link.run(abl, cancel) {
         Ok(run) if run.passed => Ok(()),
         Ok(run) => Err(run.output),
@@ -410,21 +418,26 @@ fn run_abl(link: &mut dyn Link, abl: &str, cancel: &Cancel) -> Result<(), String
     }
 }
 
-fn load(text: &str) -> Result<Image, Failure> {
+pub(crate) fn load(text: &str) -> Result<Image, Failure> {
     Image::from_df(text)
         .map(|loaded| loaded.image)
         .map_err(|error| failure(FailureKind::Database, error.to_string()))
 }
 
-/// `Ok` when the two images hold the same objects.
-fn same(found: &Image, wanted: &Image) -> Result<(), String> {
+/// `Ok` when the two schemas have no change between them.
+pub(crate) fn differ(found: &Image, wanted: &Image) -> Result<(), String> {
     const NAMES_MAX: usize = 5;
-    let keys = found.changed_keys(wanted);
-    if keys.is_empty() {
+    let changes = oxabl_schema_migrate::changes(found, wanted, &[]);
+    if changes.objects.is_empty() {
         return Ok(());
     }
-    let names: Vec<&str> = keys.iter().take(NAMES_MAX).map(|key| key.name()).collect();
-    let more = keys.len().saturating_sub(NAMES_MAX);
+    let names: Vec<&str> = changes
+        .objects
+        .iter()
+        .take(NAMES_MAX)
+        .map(|change| change.object.name.as_str())
+        .collect();
+    let more = changes.objects.len().saturating_sub(NAMES_MAX);
     let tail = if more > 0 {
         format!(" and {more} more")
     } else {
@@ -462,7 +475,7 @@ pub fn link_failure(error: &LinkError) -> Failure {
 impl DatabaseSide {
     /// Forgets the link after a panic left it in a state that is not known.
     pub fn reset(&mut self, events: &mut Vec<Event>) {
-        self.state = ConnectionState::Disconnected;
+        self.shared.set_state(ConnectionState::Disconnected);
         self.link = None;
         self.shared.set_connected(None);
         events.push(Event::ConnectionChanged);

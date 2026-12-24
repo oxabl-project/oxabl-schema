@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Connection, ConnectionState, Edit, Finding, Forecast, Migration, MigrationScript, Project,
-    Relation, RenameHint, RowPage, RowQuery, SchemaChanges, SchemaSummary, ScriptRun, SearchMatch,
-    SearchQuery, SearchResult, Simulation, StoreStats, TableView, Telemetry, VersionId,
-    VersionInfo, VersionRef,
+    AppliedMigration, Connection, ConnectionState, Edit, Finding, Forecast, Migration,
+    MigrationScript, Project, Relation, RenameHint, RowPage, RowQuery, SchemaChanges,
+    SchemaSummary, ScriptRun, SearchMatch, SearchQuery, SearchResult, Simulation, StoreStats,
+    TableView, Telemetry, VersionId, VersionInfo, VersionRef,
 };
 
 /// One operation of the app.
@@ -97,6 +97,8 @@ pub enum Command {
         version: VersionId,
         confirm: String,
     },
+    /// What migrations did to the databases of the saved connections.
+    Applied,
     Findings,
     Fix {
         code: String,
@@ -149,6 +151,7 @@ pub enum Reply {
     Migration(Box<Migration>),
     Files(Vec<String>),
     Simulation(Simulation),
+    Applied(Vec<AppliedMigration>),
     Findings(Vec<Finding>),
     Forecasts(Vec<Forecast>),
     Connections(Vec<Connection>),

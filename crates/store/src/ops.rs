@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use oxabl_schema_api::{
-    MigrationScript, RenameHint, StoreStats, Telemetry, VersionId, VersionInfo,
+    AppliedMigration, MigrationScript, RenameHint, StoreStats, Telemetry, VersionId, VersionInfo,
 };
 use oxabl_schema_image::Image;
 
@@ -9,7 +9,7 @@ use crate::file::FileStore;
 use crate::format::{self, Facts, TEXT_BYTES_MAX};
 use crate::frame::{self, Kind};
 use crate::scan::damaged;
-use crate::state::{TAGS_MAX, VERSIONS_MAX};
+use crate::state::{APPLIED_MAX, TAGS_MAX, VERSIONS_MAX};
 use crate::{NewVersion, Store, StoreError, StoredMigration};
 
 /// A flat list of every object every this many versions.
@@ -48,6 +48,9 @@ impl Store for FileStore {
     fn commit(&mut self, image: &Image, version: &NewVersion) -> Result<VersionId, StoreError> {
         self.usable()?;
         check_version(version)?;
+        if let Some(tag) = &version.tag {
+            self.check_tag(tag)?;
+        }
         if self.state.versions.len() >= VERSIONS_MAX {
             return Err(StoreError::Limit("versions"));
         }
@@ -77,6 +80,9 @@ impl Store for FileStore {
         if let Some(map) = &manifest {
             records.push(frame::encode(Kind::Manifest, id, &format::encode_map(map))?);
         }
+        if let Some(tag) = &version.tag {
+            records.push(frame::encode(Kind::Tag, id, &format::encode_text(tag))?);
+        }
         let spans = self.write(&records)?;
         self.add_blobs(&plan, &spans);
         let mut rest = spans[plan.blobs.len()..].iter().copied();
@@ -92,19 +98,24 @@ impl Store for FileStore {
             let added = self.state.add_manifest(id, next());
             assert!(added.is_ok(), "a new manifest is of the head");
         }
+        if let Some(tag) = &version.tag {
+            let added = self.state.add_tag(id, tag, next());
+            assert!(added.is_ok(), "the tag was checked");
+        }
         Ok(VersionId(id))
     }
 
     fn tag(&mut self, version: VersionId, tag: &str) -> Result<(), StoreError> {
         self.usable()?;
         self.known(version)?;
-        if tag.is_empty() || tag.len() > TAG_BYTES_MAX {
-            return Err(StoreError::Limit("tag"));
-        }
-        match self.state.tags.get(tag) {
-            Some((id, _)) if *id == version.0 => return Ok(()),
-            None if self.state.tags.len() >= TAGS_MAX => return Err(StoreError::Limit("tags")),
-            _ => {}
+        self.check_tag(tag)?;
+        if self
+            .state
+            .tags
+            .get(tag)
+            .is_some_and(|(id, _)| *id == version.0)
+        {
+            return Ok(());
         }
         let record = frame::encode(Kind::Tag, version.0, &format::encode_text(tag))?;
         let spans = self.write(&[record])?;
@@ -211,9 +222,48 @@ impl Store for FileStore {
     fn stats(&self) -> StoreStats {
         FileStore::stats(self)
     }
+
+    fn record_applied(&mut self, applied: &AppliedMigration) -> Result<(), StoreError> {
+        self.usable()?;
+        let known = self.state.applied.contains_key(&applied.connection);
+        if applied.connection.is_empty() || applied.connection.len() > TEXT_BYTES_MAX {
+            return Err(StoreError::Limit("connection name"));
+        }
+        if !known && self.state.applied.len() >= APPLIED_MAX {
+            return Err(StoreError::Limit("connections"));
+        }
+        let body = serde_json::to_vec(applied)
+            .map_err(|error| StoreError::Io(format!("Could not keep the record: {error}.")))?;
+        let record = frame::encode(Kind::Applied, 0, &body)?;
+        let spans = self.write(&[record])?;
+        let added = self.state.add_applied(&applied.connection, spans[0]);
+        assert!(added.is_ok(), "the connection was checked");
+        self.compact_if_due()
+    }
+
+    fn applied(&mut self) -> Result<Vec<AppliedMigration>, StoreError> {
+        let spans: Vec<_> = self.state.applied.values().copied().collect();
+        spans
+            .into_iter()
+            .map(|span| {
+                let body = self.read_body(span, Kind::Applied)?;
+                serde_json::from_slice(&body).map_err(|_| damaged(span.at))
+            })
+            .collect()
+    }
 }
 
 impl FileStore {
+    fn check_tag(&self, tag: &str) -> Result<(), StoreError> {
+        if tag.is_empty() || tag.len() > TAG_BYTES_MAX {
+            return Err(StoreError::Limit("tag"));
+        }
+        if !self.state.tags.contains_key(tag) && self.state.tags.len() >= TAGS_MAX {
+            return Err(StoreError::Limit("tags"));
+        }
+        Ok(())
+    }
+
     fn is_head(&self, image: &Image) -> bool {
         match self.state.versions.last() {
             Some(head) => {

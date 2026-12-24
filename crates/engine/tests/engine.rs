@@ -1,8 +1,8 @@
 //! A project goes through its life by commands to a client.
 
 use oxabl_schema_api::{
-    AttributeEdit, ChangeKind, Command, Connection, Edit, Event, FailureKind, ObjectKind,
-    ObjectName, Project, Reply, VersionId, VersionRef,
+    AttributeEdit, ChangeKind, Command, Connection, ConnectionState, Edit, Event, FailureKind,
+    ObjectKind, ObjectName, Project, Reply, VersionId, VersionRef,
 };
 use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, World};
@@ -237,13 +237,42 @@ fn a_stuck_database_holds_no_schema_command_and_a_panic_is_a_failure() {
         dialer: Box::new(StuckDialer),
     };
     let client = Client::start(parts);
-    let mut pending = client.send(Command::Connect {
+    let events = client.events();
+    let connect = || Command::Connect {
         name: "stuck".into(),
-    });
+    };
+    let mut pending = client.send(connect());
+    let heard = events.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(heard, Ok(Event::ConnectionChanged));
+    let connecting = ConnectionState::Connecting {
+        name: "stuck".into(),
+    };
+    assert_eq!(
+        call(&client, Command::ConnectionState),
+        Reply::ConnectionState(connecting)
+    );
     assert_eq!(call(&client, Command::Project), Reply::Project(None));
     assert!(pending.try_take().is_none());
     pending.cancel();
     assert_eq!(pending.wait().unwrap_err().kind, FailureKind::Cancelled);
+    let pending = client.send(connect());
+    for _ in 0..10 {
+        let heard = events.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(heard, Ok(Event::ConnectionChanged));
+        let state = call(&client, Command::ConnectionState);
+        if matches!(
+            state,
+            Reply::ConnectionState(ConnectionState::Connecting { .. })
+        ) {
+            break;
+        }
+    }
+    call(&client, Command::Disconnect);
+    assert_eq!(pending.wait().unwrap_err().kind, FailureKind::Cancelled);
+    assert_eq!(
+        call(&client, Command::ConnectionState),
+        Reply::ConnectionState(ConnectionState::Disconnected)
+    );
     let broken = client
         .call(Command::Connect {
             name: "panic".into(),

@@ -1,6 +1,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
+
+use oxabl_schema_advise::Reading;
 
 use oxabl_schema_api::{
     Command, Event, Failure, FailureKind, Finding, Origin, Reply, Telemetry, VersionId, VersionRef,
@@ -11,7 +13,7 @@ use oxabl_schema_store::{Shelf, Store, StoreError};
 
 use crate::catalog::Catalog;
 use crate::find::Finder;
-use crate::{DatabaseJob, SchemaJob, Shared, Step};
+use crate::{DatabaseJob, SchemaJob, Shared, Step, StoreHandle, lock};
 
 /// The most stored images that the engine keeps besides the head.
 const VERSIONS_CACHED_MAX: usize = 16;
@@ -39,7 +41,7 @@ pub type Answer = Result<Reply, Miss>;
 /// The open project and its working copy.
 pub struct Work {
     pub path: PathBuf,
-    pub store: Box<dyn Store>,
+    pub store: StoreHandle,
     pub head: Option<VersionId>,
     pub head_image: Image,
     pub draft: Image,
@@ -50,8 +52,18 @@ pub struct Work {
     pub versions: HashMap<VersionId, Image>,
 }
 
+impl Work {
+    pub fn store(&self) -> MutexGuard<'_, Box<dyn Store>> {
+        lock(&self.store)
+    }
+}
+
+/// The most images whose reading the engine keeps.
+pub const READINGS_MAX: usize = 4;
+
 #[derive(Default)]
 pub struct Caches {
+    pub readings: VecDeque<(Digest, Arc<Reading>)>,
     pub catalog: Catalog,
     pub finder: Finder,
     pub findings: Option<(Digest, u64, Arc<Vec<Finding>>)>,
@@ -161,7 +173,8 @@ impl SchemaSide {
             Command::ImportDatabase => self.import_database(events),
             Command::ExportDf { version, path } => self.export_df(version, path),
             Command::Commit { message, tag } => self.commit(message, tag.as_deref(), events),
-            Command::Versions => Ok(Reply::Versions(self.work()?.store.versions())),
+            Command::Versions => Ok(Reply::Versions(self.work()?.store().versions())),
+            Command::ConnectionState => Ok(Reply::ConnectionState(self.shared.state())),
             Command::Tag { version, tag } => self.tag(*version, tag, events),
             Command::Restore { version } => self.restore(*version, events),
             Command::Compare { from, to, renames } => self.compare(from, to, renames),
@@ -187,7 +200,11 @@ impl SchemaSide {
             Command::Fix { code, object } => self.fix(code, object, events),
             Command::Forecasts => self.forecasts(),
             Command::History { limit } => self.history(*limit),
-            Command::StoreStats => Ok(Reply::StoreStats(self.work()?.store.stats())),
+            Command::StoreStats => Ok(Reply::StoreStats(self.work()?.store().stats())),
+            Command::Applied => {
+                let applied = self.work()?.store().applied().map_err(storage)?;
+                Ok(Reply::Applied(applied))
+            }
             _ => Err(Failure::new(FailureKind::Invalid, "This command is not ready.").into()),
         }
     }
@@ -233,7 +250,7 @@ impl SchemaSide {
 
     pub fn tagged(&self, tag: &str) -> Result<VersionId, Failure> {
         self.work()?
-            .store
+            .store()
             .versions()
             .into_iter()
             .find(|info| info.tags.iter().any(|t| t == tag))
@@ -249,7 +266,7 @@ impl SchemaSide {
         if let Some(image) = work.versions.get(&id) {
             return Ok(image.clone());
         }
-        let image = work.store.image(id).map_err(storage)?;
+        let image = work.store().image(id).map_err(storage)?;
         if work.versions.len() >= VERSIONS_CACHED_MAX {
             work.versions.clear();
         }
@@ -274,6 +291,21 @@ impl SchemaSide {
         crate::codepage::decode(&bytes)
     }
 
+    /// The reading of an image, kept by its digest.
+    pub fn reading(&mut self, image: &Image) -> Arc<Reading> {
+        let digest = image.digest();
+        let readings = &mut self.caches.readings;
+        if let Some((_, reading)) = readings.iter().find(|(d, _)| *d == digest) {
+            return Arc::clone(reading);
+        }
+        let reading = Arc::new(Reading::new(image));
+        if readings.len() >= READINGS_MAX {
+            readings.pop_front();
+        }
+        readings.push_back((digest, Arc::clone(&reading)));
+        reading
+    }
+
     pub fn draft_unsaved(&self) -> bool {
         self.work.as_ref().is_some_and(|work| work.unsaved)
     }
@@ -286,7 +318,7 @@ impl SchemaSide {
             return Ok(());
         }
         let draft = (work.draft != work.head_image).then_some(&work.draft);
-        work.store.save_draft(draft).map_err(storage)?;
+        work.store().save_draft(draft).map_err(storage)?;
         work.unsaved = false;
         Ok(())
     }
@@ -297,7 +329,7 @@ impl SchemaSide {
         events: &mut Vec<Event>,
     ) -> Result<Reply, Failure> {
         if let Some(work) = self.work.as_mut() {
-            work.store.record(&telemetry).map_err(storage)?;
+            work.store().record(&telemetry).map_err(storage)?;
             self.measures += 1;
         }
         events.push(Event::Measured);

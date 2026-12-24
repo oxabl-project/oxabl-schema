@@ -25,9 +25,10 @@ pub(crate) enum Kind {
     Tag,
     Migration,
     Telemetry,
+    Applied,
 }
 
-const KINDS: [Kind; 7] = [
+const KINDS: [Kind; 8] = [
     Kind::Objects,
     Kind::Layer,
     Kind::Manifest,
@@ -35,6 +36,7 @@ const KINDS: [Kind; 7] = [
     Kind::Tag,
     Kind::Migration,
     Kind::Telemetry,
+    Kind::Applied,
 ];
 
 impl Kind {
@@ -49,7 +51,7 @@ impl Kind {
     pub(crate) fn ratio(self) -> usize {
         match self {
             Kind::Layer | Kind::Manifest | Kind::Draft | Kind::Tag => INDEX_RATIO,
-            Kind::Objects | Kind::Migration | Kind::Telemetry => TEXT_RATIO,
+            Kind::Objects | Kind::Migration | Kind::Telemetry | Kind::Applied => TEXT_RATIO,
         }
     }
 

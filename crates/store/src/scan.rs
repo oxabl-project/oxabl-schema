@@ -1,3 +1,5 @@
+use oxabl_schema_api::AppliedMigration;
+
 use crate::codec::Bad;
 use crate::disk::Disk;
 use crate::format::{decode_draft, decode_layer, decode_text};
@@ -116,6 +118,11 @@ fn apply(
         Kind::Draft => {
             let body = frame::body(payload, kind).ok_or(Bad)?;
             state.set_draft(decode_draft(&body)?, span)
+        }
+        Kind::Applied => {
+            let body = frame::body(payload, kind).ok_or(Bad)?;
+            let applied: AppliedMigration = serde_json::from_slice(&body).map_err(|_| Bad)?;
+            state.add_applied(&applied.connection, span)
         }
         Kind::Tag => {
             let body = frame::body(payload, kind).ok_or(Bad)?;
