@@ -32,7 +32,7 @@ pub fn adjust(tool: &str, args: &Args<'_>, data: &mut Value) -> Result<(), Strin
 }
 
 /// Several tables in one answer. `None` when the client went away.
-pub fn tables(call: &Call<'_>, args: &Args<'_>) -> Option<Value> {
+pub fn tables(call: &Call<'_>, args: &Args<'_>, offset: usize) -> Option<Value> {
     let names: Vec<String> = match args.parsed("names") {
         Ok(names) => names,
         Err(message) => return Some(answer::error("invalid", &message)),
@@ -60,7 +60,12 @@ pub fn tables(call: &Call<'_>, args: &Args<'_>) -> Option<Value> {
         }
         tables.push(data);
     }
-    Some(answer::shaped(Value::Array(tables), Some(""), 0, false))
+    Some(answer::shaped(
+        Value::Array(tables),
+        Some(""),
+        offset,
+        false,
+    ))
 }
 
 fn include_df(args: &Args<'_>) -> Result<bool, String> {

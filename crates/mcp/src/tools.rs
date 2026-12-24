@@ -179,7 +179,8 @@ const READ_TOOLS: [Tool; 16] = [
             "table",
             "Table",
             "Tables in full: their fields with data types, formats, labels and initial \
-             values, their indexes and triggers. Give names to read up to 20 tables at once.",
+             values, their indexes and triggers. Give names to read up to 20 tables at once; a \
+             long answer comes in pages, so call again with next_offset as offset.",
         ),
         &[
             optional("name", Kind::Text, "The name of the table."),
@@ -1069,7 +1070,7 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
         return Ok(Some(guide(&args)));
     };
     if tool.name == "table" && args.present("names").is_some() {
-        return Ok(shape::tables(call, &args));
+        return Ok(shape::tables(call, &args, offset));
     }
     let command = match build(&args) {
         Ok(command) => command,

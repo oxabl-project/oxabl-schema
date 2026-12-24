@@ -31,8 +31,9 @@ pub const DEFAULT_PORT: u16 = 7431;
 /// The most connections at once. Each has one thread of a fixed pool.
 pub const CONNECTIONS_MAX: usize = 16;
 
-/// The most bytes of the answer of one tool.
-pub const ANSWER_BYTES_MAX: usize = 100 * 1024;
+/// The most bytes of the answer of one tool. Some clients keep a larger answer out of the
+/// model's sight.
+pub const ANSWER_BYTES_MAX: usize = 40 * 1024;
 
 pub struct ServerOptions {
     /// 0 for any free port. The server listens on the loopback address only.

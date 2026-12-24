@@ -1,5 +1,5 @@
 //! Bytes to the MCP server with no socket: as a whole HTTP request, as a JSON-RPC message, and
-//! as the arguments of a tool over the sample schema in memory. Every answer is HTTP or JSON
+//! as `name NUL arguments` of a tool over the sample schema in memory. Every answer is HTTP or JSON
 //! and a tool's answer stays within its bound.
 #![no_main]
 
@@ -76,14 +76,20 @@ fn message(body: &[u8]) {
 }
 
 fn tool(data: &[u8]) {
-    let Some((&pick, arguments)) = data.split_first() else {
-        return;
-    };
+    let split = data
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(data.len());
+    let (name, arguments) = data.split_at(split);
     let names = tool_names();
-    let name = names[usize::from(pick) % names.len()];
+    let name = match std::str::from_utf8(name) {
+        Ok(name) if names.contains(&name) => name,
+        _ => names[name.len() % names.len()],
+    };
     if SKIPPED.contains(&name) {
         return;
     }
+    let arguments = arguments.get(1..).unwrap_or_default();
     let arguments: Value = serde_json::from_slice(arguments).unwrap_or(Value::Null);
     let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": name, "arguments": arguments } });
