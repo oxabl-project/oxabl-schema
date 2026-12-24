@@ -1,5 +1,5 @@
 use oxabl_schema::{
-    AttrText, DfEdit, Field, ObjectKind, ObjectRef, SchemaType, attribute_keywords, fold_atom,
+    AttrText, DfEdit, Field, ObjectKind, ObjectRef, SchemaType, attribute_keywords,
     parse_display_format, parse_initial,
 };
 
@@ -180,11 +180,6 @@ impl Image {
                 format!("{plain} is not a format for {kind} fields."),
             )),
             "INITIAL" => {
-                let marker = fold_atom(Field::INITIAL_QUOTED);
-                field.extras.retain(|(key, _)| *key != marker);
-                if value != "?" && plain == "?" {
-                    field.extras.push((marker, "1".to_owned()));
-                }
                 field.initial = Some(plain.clone());
                 match parse_initial(&field) {
                     Ok(_) => Ok(()),

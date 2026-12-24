@@ -84,7 +84,12 @@ impl Image {
         for object in part.objects() {
             let replaced = objects.insert(object.key().clone(), object.clone());
             if replaced.is_some() {
-                return Err(EditProblem::NameTaken(object.key().name().to_string()));
+                let name = object
+                    .text()
+                    .split('"')
+                    .nth(1)
+                    .unwrap_or(object.key().name());
+                return Err(EditProblem::NameTaken(name.to_owned()));
             }
         }
         let codepage = self.codepage.clone();

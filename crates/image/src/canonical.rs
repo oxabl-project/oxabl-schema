@@ -28,28 +28,22 @@ pub(crate) fn settle(key: &ObjectKey, text: String) -> Option<String> {
 /// Whether each line is a directive or an indented attribute that no load can read in another
 /// way: no string runs over a line and no attribute starts with a directive word.
 fn plain(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut start = 0;
-    let mut quotes = 0_usize;
-    for (at, byte) in bytes.iter().enumerate() {
-        if *byte == b'"' {
-            quotes += 1;
-        } else if *byte == b'\n' {
-            if !quotes.is_multiple_of(2) || !plain_line(&bytes[start..at]) {
-                return false;
-            }
-            start = at + 1;
-            quotes = 0;
-        }
-    }
-    quotes.is_multiple_of(2) && plain_line(&bytes[start..])
+    text.as_bytes().split(|byte| *byte == b'\n').all(plain_line)
 }
 
-/// A line with an even count of quotes: empty, a directive, or an indented attribute keyword
-/// that is no directive word.
+/// An empty line, or one with an even count of quotes that is a directive or an indented
+/// attribute keyword other than a directive word.
 fn plain_line(line: &[u8]) -> bool {
     if line.is_empty() {
         return true;
+    }
+    if !line
+        .iter()
+        .filter(|byte| **byte == b'"')
+        .count()
+        .is_multiple_of(2)
+    {
+        return false;
     }
     if let Some(rest) = line.strip_prefix(b"ADD ") {
         return rest.first() != Some(&b' ');

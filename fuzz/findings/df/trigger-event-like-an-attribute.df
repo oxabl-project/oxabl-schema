@@ -1,0 +1,5 @@
+ADD TABLE "t"
+
+ADD FIELD "f" OF "t" AS character
+  FIELD-TRIGGER "
+  LABEL x" NO-OVERRIDE PROCEDURE "p.p" CRC "?"

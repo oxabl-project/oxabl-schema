@@ -54,7 +54,10 @@ fn a_rename_moves_the_object_and_refuses_a_name_in_use() {
     assert_eq!(renamed.len(), image.len());
     assert!(renamed.table("customer").is_none());
     assert!(renamed.table("buyer").is_some());
-    assert!(image.edit(&[rename("Item")]).is_err());
+    let taken = image
+        .edit(&[rename("Item")])
+        .map_err(|problem| problem.to_string());
+    assert_eq!(taken, Err("Item is already there.".to_owned()));
 }
 
 #[test]
@@ -199,4 +202,223 @@ fn a_field_changes_its_type_in_place() {
         Err("The word index Comments needs Comments to stay character.".to_owned())
     );
     assert!(image.set_type(&number, "blob").is_err());
+}
+
+#[test]
+fn an_image_rebuilds_from_its_parts() {
+    let image = load(SPORTS);
+    assert!(!image.is_empty() && Image::default().is_empty());
+    let tables = image.objects().filter(|o| o.key().is_table()).count();
+    assert_eq!((tables, image.len() - tables), (25, 13));
+    let Ok(again) = Image::from_schema(&image.schema(), Some("UTF-8".into())) else {
+        panic!("the schema has few objects");
+    };
+    assert_eq!(again.digest(), image.digest());
+    assert_eq!(again.print_options().codepage.as_deref(), Some("UTF-8"));
+    let objects = image.objects().cloned().collect::<Vec<_>>();
+    let codepage = image.codepage().map(str::to_owned);
+    assert_eq!(Image::from_objects(objects, codepage), Ok(image.clone()));
+    let customer = image.object(&ObjectKey::table("CUSTOMER"));
+    assert!(customer.is_some_and(|object| object.text().starts_with("ADD TABLE \"Customer\"")));
+}
+
+#[test]
+fn the_code_page_comes_from_a_whole_trailer() {
+    let cases = [
+        (".\nPSC\ncpstream=UTF-8\n.\n0000000000\n", Some("UTF-8")),
+        (
+            ".\nPSC\nbufpool=yes\ncpstream=ISO8859-15\nnumformat=44,46\n.\n0000000042\n",
+            Some("ISO8859-15"),
+        ),
+        (".\nPSC\ncpstream=UTF-8\n.\n", None),
+        (".\nPSC\ncpstream=UTF-8\n.\n00000000001\n", None),
+        (".\nPSC\ncpstream=UTF-8\n.\n00x\n", None),
+        ("PSC\ncpstream=UTF-8\n.\n0000000000\n", None),
+        (".\nPSC\nnote=\"x\"\ncpstream=UTF-8\n.\n0000000000\n", None),
+        (".\nPSC\ncpstream=UTF 8\n.\n0000000000\n", None),
+        (
+            ".\nPSC\ncpstream=windows-1252\n.\n0000000000\n",
+            Some("windows-1252"),
+        ),
+    ];
+    let long = format!(".\nPSC\ncpstream={}\n.\n0000000000\n", "u".repeat(65));
+    let cases = cases
+        .iter()
+        .map(|(t, c)| (t.to_string(), *c))
+        .chain([(long, None)]);
+    for (trailer, codepage) in cases {
+        let text = format!("ADD SEQUENCE \"s\"\n  INITIAL 0\n\n{trailer}");
+        let Ok(loaded) = Image::from_df(&text) else {
+            panic!("the text is in the limits");
+        };
+        assert_eq!(loaded.image.codepage(), codepage, "{trailer}");
+    }
+}
+
+/// The text of the object after `keyword` is set to `value`, or the problem.
+fn set_value(
+    image: &Image,
+    object: &ObjectRef,
+    keyword: &str,
+    value: Option<&str>,
+) -> Result<String, String> {
+    let key = match object.kind {
+        oxabl_schema::ObjectKind::Sequence => ObjectKey::sequence(&object.name),
+        _ => ObjectKey::table(object.table.as_deref().unwrap_or(&object.name)),
+    };
+    image
+        .set_attribute(object, keyword, value)
+        .map(|edited| {
+            edited
+                .object(&key)
+                .map(|o| o.text().to_owned())
+                .unwrap_or_default()
+        })
+        .map_err(|problem| problem.to_string())
+}
+
+#[test]
+fn every_kind_of_value_is_written_its_own_way() {
+    let image = load(SPORTS);
+    let sequence = ObjectRef::sequence("NextCustNum");
+    let table = ObjectRef::table("Customer");
+    let set = |object: &ObjectRef, keyword: &str, value: Option<&str>| {
+        set_value(&image, object, keyword, value)
+    };
+    let written = [
+        (&sequence, "INITIAL", Some("-5"), "INITIAL -5"),
+        (&sequence, "MAX-VAL", Some("5000"), "MAX-VAL 5000"),
+        (
+            &sequence,
+            "CYCLE-ON-LIMIT",
+            Some("yes"),
+            "CYCLE-ON-LIMIT yes",
+        ),
+        (&table, "DUMP-NAME", Some("buyers"), "DUMP-NAME \"buyers\""),
+        (&table, "FROZEN", None, "FROZEN"),
+    ];
+    for (object, keyword, value, text) in written {
+        let result = set(object, keyword, value);
+        assert!(
+            result.as_ref().is_ok_and(|t| t.contains(text)),
+            "{keyword}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn values_that_do_not_fit_are_refused() {
+    let image = load(SPORTS);
+    let sequence = ObjectRef::sequence("NextCustNum");
+    let table = ObjectRef::table("Customer");
+    let set = |object: &ObjectRef, keyword: &str, value: Option<&str>| {
+        set_value(&image, object, keyword, value)
+    };
+    let refused = [
+        (
+            &sequence,
+            "INITIAL",
+            Some("?"),
+            "INITIAL takes a whole number.",
+        ),
+        (
+            &sequence,
+            "INCREMENT",
+            Some("1.5"),
+            "INCREMENT takes a whole number.",
+        ),
+        (
+            &sequence,
+            "CYCLE-ON-LIMIT",
+            Some("maybe"),
+            "CYCLE-ON-LIMIT takes yes or no.",
+        ),
+        (
+            &table,
+            "CIPHER-NAME",
+            Some("AES CBC"),
+            "CIPHER-NAME takes one word.",
+        ),
+        (
+            &table,
+            "CIPHER-NAME",
+            Some(""),
+            "CIPHER-NAME takes one word.",
+        ),
+        (
+            &table,
+            "TABLE-TRIGGER",
+            Some("CREATE"),
+            "TABLE-TRIGGER has several parts. Change it in the .df text of the table.",
+        ),
+    ];
+    for (object, keyword, value, message) in refused {
+        assert_eq!(
+            set(object, keyword, value),
+            Err(message.to_owned()),
+            "{keyword}"
+        );
+    }
+    let long = "x".repeat(32_001);
+    assert!(set(&table, "LABEL", Some(&long)).is_err());
+    assert!(set(&table, "LABEL", Some(&long[1..])).is_ok());
+    let field = ObjectRef::field("Customer", "Name");
+    let unknown = image.set_attribute(&field, "INITIAL", Some("?"));
+    let text = unknown.map(|edited| field_text(&edited, "Customer", "Name"));
+    assert!(
+        text.as_ref().is_ok_and(|t| t.contains("INITIAL ?")),
+        "{text:?}"
+    );
+}
+
+#[test]
+fn a_new_type_brings_its_own_defaults() {
+    let image = load(SPORTS);
+    let name = ObjectRef::field("Customer", "Name");
+    let cases = [
+        ("decimal", "FORMAT \"->>,>>9.99\"", "INITIAL \"0\""),
+        ("logical", "FORMAT \"yes/no\"", "INITIAL \"no\""),
+        ("date", "FORMAT \"99/99/99\"", "INITIAL ?"),
+        (
+            "datetime",
+            "FORMAT \"99/99/9999 HH:MM:SS.SSS\"",
+            "INITIAL ?",
+        ),
+        (
+            "datetime-tz",
+            "FORMAT \"99/99/9999 HH:MM:SS.SSS+HH:MM\"",
+            "INITIAL ?",
+        ),
+        ("recid", "FORMAT \"x(30)\"", "INITIAL ?"),
+    ];
+    for (data_type, format, initial) in cases {
+        let Ok(edited) = image.set_type(&name, data_type) else {
+            panic!("Name becomes {data_type}");
+        };
+        let text = field_text(&edited, "Customer", "Name");
+        assert!(
+            text.contains(format) && text.contains(initial),
+            "{data_type}: {text}"
+        );
+        assert_eq!(
+            text.contains("DECIMALS 2"),
+            data_type == "decimal",
+            "{text}"
+        );
+    }
+    let balance = ObjectRef::field("Customer", "Balance");
+    let Ok(text) = image.set_type(&balance, "character") else {
+        panic!("Balance becomes character");
+    };
+    let text = field_text(&text, "Customer", "Balance");
+    assert!(!text.contains("DECIMALS"), "{text}");
+    assert!(
+        text.contains("INITIAL \"0\""),
+        "a character field keeps the text 0: {text}"
+    );
+    let comments = ObjectRef::field("Customer", "Comments");
+    let Ok(text) = image.set_type(&comments, "character") else {
+        panic!("a field keeps its own type");
+    };
+    assert_eq!(text, image);
 }

@@ -32,7 +32,6 @@ fn defaults(data_type: &SchemaType) -> (&'static str, &'static str) {
         SchemaType::Date => ("99/99/99", "?"),
         SchemaType::Datetime => ("99/99/9999 HH:MM:SS.SSS", "?"),
         SchemaType::DatetimeTz => ("99/99/9999 HH:MM:SS.SSS+HH:MM", "?"),
-        SchemaType::Recid => (">>>>>>9", "?"),
         _ => ("x(8)", "?"),
     }
 }
@@ -109,7 +108,9 @@ fn retype(field: &mut Field, data_type: SchemaType) {
     let format_fits = field
         .format
         .as_deref()
-        .is_some_and(|text| parse_display_format(text, &data_type).is_ok());
+        .is_some_and(|text| parse_display_format(text, &data_type).is_ok())
+        && (data_type != SchemaType::Logical
+            || field.format.as_deref().is_some_and(|f| f.contains('/')));
     if !format_fits {
         field.format = Some(format.to_owned());
     }
