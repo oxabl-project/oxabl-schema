@@ -78,6 +78,8 @@ pub enum SessionEvent {
     Changed,
     Committed(VersionId),
     Show(Show),
+    /// Text for a screen reader, such as the result of a search.
+    Announce(String),
 }
 
 pub struct Session {
@@ -399,6 +401,11 @@ impl Session {
         cx.emit(SessionEvent::Show(show));
     }
 
+    /// Tells a screen reader about a result without moving the focus.
+    pub fn announce(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        cx.emit(SessionEvent::Announce(text.into()));
+    }
+
     pub fn fail(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         cx.emit(SessionEvent::Failed(Failure::new(
             FailureKind::Invalid,
@@ -419,7 +426,7 @@ impl Session {
                     project |= known != Some(revision);
                 }
                 Ok(Event::ConnectionChanged) => connection = true,
-                Ok(Event::Measured) => {}
+                Ok(Event::Measured | Event::StepStarted { .. } | Event::StepEnded { .. }) => {}
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.events = None;

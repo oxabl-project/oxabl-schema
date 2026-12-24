@@ -260,6 +260,21 @@ fn assert_named(window: &Window, place: &str) {
 }
 
 #[test]
+fn high_contrast_text_meets_aaa_contrast() {
+    for p in [theme::Palette::high_light(), theme::Palette::high_dark()] {
+        let surfaces = [p.background, p.surface, p.raised, p.hover, p.selection];
+        for (name, text, back) in p.text_pairs() {
+            let ratio = theme::contrast(text, back);
+            let least = if surfaces.contains(&back) { 7.0 } else { 4.5 };
+            assert!(
+                ratio >= least,
+                "{name} #{text:06x} on #{back:06x} is {ratio:.2}:1"
+            );
+        }
+    }
+}
+
+#[test]
 fn every_text_color_meets_aa_contrast() {
     for palette in [theme::Palette::light(), theme::Palette::dark()] {
         for (name, text, back) in palette.text_pairs() {

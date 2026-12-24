@@ -4,6 +4,7 @@ use std::rc::Rc;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
@@ -32,6 +33,9 @@ use crate::theme::{self, Appearance, Look, SCALE_MAX, SCALE_MIN, SCALE_STEP};
 use crate::widgets::palette::{Palette, PaletteEvent};
 use crate::widgets::{commit, count, icon_button};
 
+/// Below this width the guide beside a screen takes the room of its side panels.
+const CROWDED_PX: f32 = 1600.0;
+
 /// The window: title bar, navigation rail, the screen, and status bar.
 pub struct Shell {
     session: Entity<Session>,
@@ -41,6 +45,10 @@ pub struct Shell {
     palette_open: bool,
     /// Whether the guide shows beside the screen.
     guide_open: bool,
+    announcement: SharedString,
+    alert: SharedString,
+    said: u64,
+    connection_seen: Option<String>,
     /// The project that the window title names.
     titled: Option<String>,
     focus: FocusHandle,
@@ -76,6 +84,7 @@ impl Shell {
         Prefs::init(options.settings.clone(), cx);
         let settings = Prefs::get(cx).clone();
         theme::apply(settings.appearance, settings.scale, Some(window), cx);
+        theme::set_contrast(Some(settings.contrast), None, cx);
         let session = cx.new(|cx| Session::new(client, cx));
         let palette = cx.new(|cx| Palette::new(session.clone(), window, cx));
         let subscriptions = vec![
@@ -120,6 +129,10 @@ impl Shell {
             palette,
             palette_open: false,
             guide_open: false,
+            announcement: SharedString::default(),
+            alert: SharedString::default(),
+            said: 0,
+            connection_seen: None,
             titled: None,
             focus,
             _subscriptions: subscriptions,
@@ -150,20 +163,64 @@ impl Shell {
     ) {
         match event {
             SessionEvent::Failed(failure) => {
+                self.alert = failure.message.clone().into();
                 window.push_notification(Notification::error(failure.message.clone()), cx);
             }
             SessionEvent::Opened => {
                 self.screen = Screen::Schema;
+                self.say("Project opened.");
             }
+            SessionEvent::Announce(text) => self.say(text),
             SessionEvent::Closed => {}
             SessionEvent::Committed(id) => {
                 let text = format!("Version {} made.", id.0);
+                self.say(&text);
                 window.push_notification(Notification::success(text), cx);
             }
             SessionEvent::Changed => {}
             SessionEvent::Show(show) => self.show(show.clone(), window, cx),
         }
         cx.notify();
+    }
+
+    fn announce_connection(&mut self, cx: &App) {
+        let text = match &self.session.read(cx).connection {
+            ConnectionState::Connected { name, .. } => Some(format!("Connected to {name}.")),
+            ConnectionState::Failed { name, message } => Some(format!("{name} failed: {message}")),
+            ConnectionState::Disconnected | ConnectionState::Connecting { .. } => None,
+        };
+        if text != self.connection_seen {
+            if let Some(text) = &text {
+                self.say(text);
+            }
+            self.connection_seen = text;
+        }
+    }
+
+    /// What a screen reader announces: results politely, errors at once.
+    fn live_regions(&self) -> [LiveRegion; 2] {
+        [
+            LiveRegion::new("announce", self.announcement.clone())
+                .absolute()
+                .size_0()
+                .overflow_hidden(),
+            LiveRegion::new("alert", self.alert.clone())
+                .assertive()
+                .absolute()
+                .size_0()
+                .overflow_hidden(),
+        ]
+    }
+
+    /// Announces `text` politely. The same text twice is announced twice.
+    fn say(&mut self, text: &str) {
+        self.said = self.said.wrapping_add(1);
+        let pad = if self.said.is_multiple_of(2) {
+            ""
+        } else {
+            "\u{200b}"
+        };
+        self.announcement = format!("{text}{pad}").into();
     }
 
     fn on_palette(
@@ -336,6 +393,10 @@ impl Shell {
 
     fn guide_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let open = self.guide_open && self.screen != Screen::Guide;
+        let crowded = open && window.viewport_size().width < px(CROWDED_PX);
+        if let Some(schema) = self.screens.schema.clone() {
+            schema.update(cx, |schema, _| schema.set_crowded(crowded));
+        }
         let guide = self.guide(window, cx);
         guide.update(cx, |guide, _| guide.set_compact(open));
         if !open {
@@ -714,7 +775,7 @@ impl Shell {
             .border_r_1()
             .border_color(look.c(|p| p.border))
             .children(Screen::ALL.into_iter().map(|screen| {
-                let selected = screen == current;
+                let selected = screen == current && (has_project || !screen.needs_project());
                 let disabled = screen.needs_project() && !has_project;
                 let tip: SharedString = if disabled {
                     format!("{}: open a project first", screen.name()).into()
@@ -875,6 +936,7 @@ fn find_button(cx: &App) -> impl IntoElement {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.remember_project(window, cx);
+        self.announce_connection(cx);
         let look = *Look::global(cx);
         let content = self.content(window, cx);
         let guide_panel = self.guide_panel(window, cx);
@@ -909,6 +971,7 @@ impl Render for Shell {
                 .children(guide_panel),
         )
         .child(self.status_bar(cx))
+        .children(self.live_regions())
         .when(self.palette_open, |this| {
             this.child(
                 div()

@@ -7,6 +7,16 @@ use gpui_kit::{AppContext as _, Context};
 use oxabl_schema_engine::Client;
 use oxabl_schema_mcp::{DEFAULT_PORT, Permissions, Server, ServerOptions, token};
 
+/// The program of the command line on this system.
+pub const CLI_PROGRAM: &str = if cfg!(windows) {
+    "oxabl-schema-cli"
+} else {
+    "oxabl-schema"
+};
+
+/// What the window shows in place of the token.
+const HIDDEN: &str = "••••••••••••";
+
 pub struct Mcp {
     client: Client,
     server: Option<Server>,
@@ -123,14 +133,22 @@ impl Mcp {
         .detach();
     }
 
-    /// The line that adds the server to Claude Code.
+    /// The line that adds the server to Claude Code, with the token or with dots.
     #[must_use]
-    pub fn claude_line(&self) -> Option<String> {
+    pub fn claude_line(&self, reveal: bool) -> Option<String> {
         let url = self.url.as_ref()?;
         let token = self.token.as_ref()?;
+        let token = if reveal { token.as_str() } else { HIDDEN };
         Some(format!(
             "claude mcp add --transport http oxabl-schema {url} --header \"Authorization: Bearer {token}\""
         ))
+    }
+
+    /// The command that bridges a client that starts programs to this server.
+    #[must_use]
+    pub fn stdio_line(&self) -> Option<String> {
+        let url = self.url.as_ref()?;
+        Some(format!("{CLI_PROGRAM} mcp-stdio --url {url}"))
     }
 }
 

@@ -6,7 +6,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Action, AnyElement, App, ClipboardItem, Context, ElementId, Entity, Role, SharedString,
@@ -20,11 +20,13 @@ use crate::mcp::Mcp;
 use crate::screens::connect;
 use crate::session::Session;
 use crate::settings::Prefs;
-use crate::theme::{Appearance, Look};
-use crate::widgets::{caption, quiet};
+use crate::theme::{self, Appearance, Contrast, Look};
+use crate::widgets::{caption, icon_button, quiet};
 
 pub struct SettingsScreen {
     session: Entity<Session>,
+    /// Whether the token shows in clear.
+    reveal: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -38,6 +40,7 @@ impl SettingsScreen {
         session.update(cx, |s, cx| s.load_connections(cx));
         SettingsScreen {
             session,
+            reveal: false,
             _subscriptions: subscriptions,
         }
     }
@@ -126,12 +129,41 @@ fn choice(id: &'static str, title: &'static str, on: bool, action: Box<dyn Actio
 }
 
 impl SettingsScreen {
-    fn appearance(&self, cx: &App) -> impl IntoElement {
+    fn contrast(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let current = Prefs::get(cx).contrast;
+        let choices = [
+            ("contrast-system", "System", Contrast::System),
+            ("contrast-high", "High", Contrast::High),
+            ("contrast-normal", "Normal", Contrast::Normal),
+        ];
+        div()
+            .flex()
+            .gap(look.grid(1))
+            .children(choices.into_iter().map(|(id, title, contrast)| {
+                let on = contrast == current;
+                Button::new(id)
+                    .label(title)
+                    .small()
+                    .when(on, |b| b.outline())
+                    .when(!on, |b| b.ghost())
+                    .aria_selected(on)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        Prefs::update(cx, |s| s.contrast = contrast);
+                        theme::set_contrast(Some(contrast), None, cx);
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    fn appearance(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let contrast = self.contrast(cx);
         let look = *Look::global(cx);
         let settings = Prefs::get(cx);
         let theme = settings.appearance;
         let scale = settings.scale;
         section("settings-look", "Appearance", cx)
+            .child(line("High contrast", contrast, cx))
             .child(line(
                 "Theme",
                 div()
@@ -191,7 +223,9 @@ impl SettingsScreen {
         let mcp = self.mcp(cx).read(cx);
         let on = mcp.is_on() || mcp.starting;
         let url = mcp.url.clone();
-        let line_text = mcp.claude_line();
+        let line_text = mcp.claude_line(self.reveal);
+        let secret = mcp.claude_line(true);
+        let stdio = mcp.stdio_line();
         let error = mcp.error.clone();
         let permissions = mcp.permissions;
         let mut body = section("settings-mcp", "AI assistants", cx)
@@ -217,25 +251,74 @@ impl SettingsScreen {
                     .child(SharedString::from(error)),
             );
         }
-        if let (Some(url), Some(line_text)) = (url, line_text) {
-            body = body
-                .child(copy_row("mcp-url", "Address", url, cx))
-                .child(copy_row("mcp-claude", "Claude Code", line_text, cx))
-                .child(self.switches(permissions, cx))
-                .child(
-                    div().flex().child(
-                        Button::new("mcp-token")
-                            .label("New token")
-                            .small()
-                            .outline()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let path = Prefs::token_path(cx);
-                                this.mcp(cx).update(cx, |mcp, cx| mcp.renew_token(path, cx));
-                            })),
-                    ),
-                );
+        if let (Some(url), Some(line_text), Some(secret), Some(stdio)) =
+            (url, line_text, secret, stdio)
+        {
+            body =
+                body.child(self.server_details((url, line_text, secret, stdio), permissions, cx));
         }
         body.into_any_element()
+    }
+
+    fn server_details(
+        &self,
+        (url, line_text, secret, stdio): (String, String, String, String),
+        permissions: Permissions,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = *Look::global(cx);
+        let reveal = self.reveal;
+        let eye = icon_button(
+            "mcp-reveal",
+            if reveal {
+                IconName::EyeOff
+            } else {
+                IconName::Eye
+            },
+            if reveal {
+                "Hide the token"
+            } else {
+                "Show the token"
+            },
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.reveal = !this.reveal;
+            cx.notify();
+        }))
+        .into_any_element();
+        div()
+            .flex()
+            .flex_col()
+            .gap(look.grid(3))
+            .child(copy_row(("mcp-url", "Address"), url.clone(), url, None, cx))
+            .child(copy_row(
+                ("mcp-claude", "Claude Code"),
+                line_text,
+                secret,
+                Some(eye),
+                cx,
+            ))
+            .child(copy_row(
+                ("mcp-stdio", "Other clients"),
+                stdio.clone(),
+                stdio,
+                None,
+                cx,
+            ))
+            .child(self.switches(permissions, cx))
+            .child(
+                div().flex().child(
+                    Button::new("mcp-token")
+                        .label("New token")
+                        .small()
+                        .outline()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let path = Prefs::token_path(cx);
+                            this.mcp(cx).update(cx, |mcp, cx| mcp.renew_token(path, cx));
+                        })),
+                ),
+            )
+            .into_any_element()
     }
 
     fn switches(&self, permissions: Permissions, cx: &mut Context<Self>) -> impl IntoElement {
@@ -463,10 +546,15 @@ impl SettingsScreen {
     }
 }
 
-fn copy_row(id: &'static str, title: &'static str, text: String, cx: &App) -> impl IntoElement {
+fn copy_row(
+    (id, title): (&'static str, &'static str),
+    text: String,
+    value: String,
+    extra: Option<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
     let look = *Look::global(cx);
     let copy_id = SharedString::from(format!("{id}-copy"));
-    let value = text.clone();
     div()
         .flex()
         .flex_col()
@@ -498,6 +586,7 @@ fn copy_row(id: &'static str, title: &'static str, text: String, cx: &App) -> im
                         .text_xs()
                         .child(SharedString::from(text)),
                 )
+                .children(extra)
                 .child(
                     Button::new(copy_id)
                         .label("Copy")

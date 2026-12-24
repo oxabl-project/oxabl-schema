@@ -80,7 +80,12 @@ impl GuideScreen {
     }
 
     /// Opens a page, as `slug` or `slug#anchor`. An unknown slug opens the first page.
-    pub fn show(&mut self, target: &str, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn show(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compact && !self.hits.is_empty() {
+            self.hits.clear();
+            self.search
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
         let href = if target.contains(".md") {
             target.to_string()
         } else {
@@ -449,6 +454,46 @@ fn row(
         }))
 }
 
+impl GuideScreen {
+    fn searching(&self, cx: &App) -> bool {
+        !self.search.read(cx).value().trim().is_empty()
+    }
+
+    fn compact_search(&self, cx: &App) -> impl IntoElement {
+        let look = *Look::global(cx);
+        div().px(look.grid(3)).py(look.grid(2)).child(
+            Input::new(&self.search)
+                .id("guide-search")
+                .aria_label("Search the guide")
+                .small()
+                .prefix(gpui_kit::component::Icon::new(IconName::Search).small()),
+        )
+    }
+
+    fn compact_hits(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let rows: Vec<AnyElement> = self
+            .hits
+            .iter()
+            .enumerate()
+            .map(|(i, hit)| self.hit_row(i, hit, cx))
+            .collect();
+        let empty = rows.is_empty();
+        div()
+            .id("guide-hits")
+            .test_support()
+            .role(Role::List)
+            .aria_label("Results")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(look.grid(2))
+            .when(empty, |this| this.child(quiet("Nothing found.", cx)))
+            .children(rows)
+            .into_any_element()
+    }
+}
+
 impl Render for GuideScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(page) = self.page() else {
@@ -475,14 +520,18 @@ impl Render for GuideScreen {
                     .flex()
                     .flex_col()
                     .child(self.toolbar(page, cx))
-                    .child(
+                    .when(compact, |this| this.child(self.compact_search(cx)))
+                    .child(if compact && self.searching(cx) {
+                        self.compact_hits(cx)
+                    } else {
                         div()
                             .flex_1()
                             .min_h_0()
                             .flex()
                             .child(self.body(page, cx))
-                            .when(wide && !compact, |this| this.child(self.outline(page, cx))),
-                    ),
+                            .when(wide && !compact, |this| this.child(self.outline(page, cx)))
+                            .into_any_element()
+                    }),
             )
             .into_any_element()
     }

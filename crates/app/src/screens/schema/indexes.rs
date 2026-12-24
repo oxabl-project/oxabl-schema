@@ -15,7 +15,7 @@ use gpui_kit::{
 use oxabl_schema_api::{Edit, IndexFieldView, IndexView, TableView};
 
 use super::df;
-use crate::actions::{CellDown, CellFirst, CellLast, CellUp, GRID};
+use crate::actions::{CellDown, CellFirst, CellLast, CellNext, CellPrevious, CellUp, GRID};
 use crate::session::Session;
 use crate::theme::Look;
 use crate::widgets::{caption, icon_button, quiet};
@@ -251,6 +251,8 @@ impl IndexPanel {
             .border_r_1()
             .border_color(look.c(|p| p.border))
             .p(look.grid(1))
+            .on_action(|_: &CellNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &CellPrevious, window, cx| window.focus_prev(cx))
             .on_action(cx.listener(|this, _: &CellUp, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &CellDown, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &CellFirst, _, cx| this.step(-(1 << 20), cx)))

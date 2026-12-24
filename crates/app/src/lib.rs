@@ -89,6 +89,7 @@ pub fn run(options: Options, client: Client) {
                 shell
             })
             .detach_and_log_err(cx);
+            theme::follow_system_contrast(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

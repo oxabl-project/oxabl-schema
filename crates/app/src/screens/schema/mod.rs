@@ -84,6 +84,7 @@ pub struct SchemaScreen {
     float_objects: bool,
     float_inspector: bool,
     pending: Option<Pending>,
+    crowded: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -136,6 +137,7 @@ impl SchemaScreen {
             float_objects: false,
             float_inspector: false,
             pending: None,
+            crowded: false,
             _subscriptions: subscriptions,
         }
     }
@@ -433,11 +435,16 @@ impl SchemaScreen {
     }
 
     fn is_narrow_objects(&self, window: &Window, cx: &App) -> bool {
-        narrow(NARROW_OBJECTS_PX, window, cx)
+        self.crowded || narrow(NARROW_OBJECTS_PX, window, cx)
     }
 
     fn is_narrow_inspector(&self, window: &Window, cx: &App) -> bool {
-        narrow(NARROW_INSPECTOR_PX, window, cx)
+        self.crowded || narrow(NARROW_INSPECTOR_PX, window, cx)
+    }
+
+    /// Whether a panel beside the screen takes its room, such as the guide.
+    pub fn set_crowded(&mut self, crowded: bool) {
+        self.crowded = crowded;
     }
 
     fn apply_text(&mut self, cx: &mut Context<Self>) {

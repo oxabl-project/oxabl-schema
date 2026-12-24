@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{App, AppContext as _, Global};
 use serde::{Deserialize, Serialize};
 
-use crate::theme::{Appearance, SCALE_MAX, SCALE_MIN};
+use crate::theme::{Appearance, Contrast, SCALE_MAX, SCALE_MIN};
 
 /// The most recent projects that the start screen lists.
 pub const RECENT_MAX: usize = 10;
@@ -16,6 +16,7 @@ const FILE_BYTES_MAX: u64 = 64 * 1024;
 #[serde(default)]
 pub struct Settings {
     pub appearance: Appearance,
+    pub contrast: Contrast,
     /// The text scale in percent.
     pub scale: u16,
     pub recent: Vec<String>,
@@ -29,6 +30,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             appearance: Appearance::System,
+            contrast: Contrast::System,
             scale: 100,
             recent: Vec::new(),
             mcp: false,

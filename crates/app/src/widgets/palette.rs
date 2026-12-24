@@ -8,7 +8,7 @@ use gpui_kit::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role,
 use oxabl_schema_api::{ObjectKind, ObjectName, SearchMatch};
 
 use crate::actions::PALETTE;
-use crate::session::Session;
+use crate::session::{Session, SessionEvent};
 use crate::theme::Look;
 
 /// The most objects that one search shows.
@@ -63,6 +63,12 @@ impl Palette {
         let this = cx.entity().downgrade();
         self.session.update(cx, |session, cx| {
             session.find(text.to_string(), MATCHES_MAX, cx, move |matches, cx| {
+                let said = match matches.len() {
+                    0 => "Nothing found.".to_string(),
+                    1 => "1 match.".to_string(),
+                    n => format!("{n} matches."),
+                };
+                cx.emit(SessionEvent::Announce(said));
                 this.update(cx, |palette, cx| {
                     if palette.query == query {
                         palette.matches = matches;

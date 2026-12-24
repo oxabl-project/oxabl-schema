@@ -171,15 +171,55 @@ fn opens_the_guide_beside_a_screen_searches_and_goes_back(cx: &mut TestAppContex
     wait_until(cx, handle, "the project", |window, _| {
         window.try_find_by_label("Customer").is_some()
     });
+    act(cx, handle, |window, cx| {
+        let path = window.find_by_label("Customer").path().to_vec();
+        if let Some(id) = path.last().cloned() {
+            window.click(id, cx);
+        }
+    });
+    wait_until(cx, handle, "the inspector", |window, _| {
+        window.try_find("inspector-panel").is_some()
+    });
     act(cx, handle, |window, cx| window.press("f1", cx));
     wait_until(cx, handle, "the guide", |window, _| {
         window.try_find("guide-panel").is_some() && label(window, "guide-body") == "Edit"
     });
+    act(cx, handle, |window, cx| {
+        assert!(window.try_find("inspector-panel").is_none());
+        for column in 0..4 {
+            let header = window.find(ElementId::NamedInteger("grid-column".into(), column));
+            let panel = window.find("guide-panel").bounds();
+            assert!(
+                header.visible() && header.bounds().right() <= panel.left(),
+                "{column}"
+            );
+        }
+        click(window, "guide-search", cx);
+        window.input("password", cx);
+    });
+    wait_until(cx, handle, "a hit in the panel", |window, _| {
+        window
+            .try_find(ElementId::NamedInteger("guide-hit".into(), 0))
+            .is_some()
+    });
+    act(cx, handle, |window, cx| window.press("enter", cx));
+    act(cx, handle, |window, _| {
+        assert!(window.try_find("guide-hits").is_none());
+        assert_ne!(label(window, "guide-body"), "Edit");
+    });
+    act(cx, handle, |window, cx| window.press("escape", cx));
+    act(cx, handle, |window, _| {
+        assert!(window.try_find("guide-panel").is_none());
+        assert!(window.try_find("inspector-panel").is_some());
+    });
     act(cx, handle, |window, cx| click(window, "go-guide", cx));
+    let before = cx
+        .update_window(handle, |_, window, _| label(window, "guide-body"))
+        .unwrap_or_default();
     act(cx, handle, |window, cx| {
         assert!(window.try_find("guide-panel").is_none());
         click(window, "guide-search", cx);
-        window.input("rename", cx);
+        window.input("undo", cx);
     });
     wait_until(cx, handle, "a hit", |window, _| {
         window
@@ -192,7 +232,9 @@ fn opens_the_guide_beside_a_screen_searches_and_goes_back(cx: &mut TestAppContex
         .unwrap_or_default();
     act(cx, handle, |window, cx| {
         click(window, "guide-back", cx);
-        assert_eq!(label(window, "guide-body"), "Edit");
+        if opened != before {
+            assert_eq!(label(window, "guide-body"), before);
+        }
     });
     assert!(!opened.is_empty());
 }
@@ -216,13 +258,31 @@ fn changes_the_theme_and_turns_on_the_mcp_server(cx: &mut TestAppContext) {
             .starts_with("claude mcp add --transport http oxabl-schema http://127.0.0.1:")
     });
     act(cx, handle, |window, cx| {
-        let switch = window.find("mcp-rows");
-        assert!(switch.visible(), "{:?}", switch.bounds());
+        let line = label(window, "mcp-claude");
+        assert!(line.contains("Bearer ••••"), "{line}");
+        click(window, "mcp-claude-copy", cx);
+    });
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert!(
+        copied.contains("Bearer ") && !copied.contains('•'),
+        "{copied}"
+    );
+    act(cx, handle, |window, cx| click(window, "mcp-reveal", cx));
+    act(cx, handle, |window, _| {
+        assert_eq!(label(window, "mcp-claude"), copied);
+    });
+    act(cx, handle, |window, cx| {
         window.scroll(
             "settings",
             gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-300.))),
             cx,
         );
+        window.render_frame(cx);
+        let switch = window.find("mcp-rows");
+        assert!(switch.visible(), "{:?}", switch.bounds());
         click(window, "mcp-rows", cx);
         window.scroll(
             "settings",

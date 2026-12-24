@@ -14,7 +14,8 @@ use gpui_kit::{
 use oxabl_schema_api::{ChangeKind, SchemaSummary};
 
 use crate::actions::{
-    AddSequence, AddTable, CellDown, CellEdit, CellFirst, CellLast, CellUp, GRID,
+    AddSequence, AddTable, CellDown, CellEdit, CellFirst, CellLast, CellNext, CellPrevious, CellUp,
+    GRID,
 };
 use crate::session::{Selected, Session};
 use crate::theme::Look;
@@ -200,7 +201,7 @@ impl ObjectList {
 
 fn row(
     item: &Item,
-    index: usize,
+    (index, count): (usize, usize),
     selected: bool,
     focused: bool,
     cx: &App,
@@ -220,6 +221,14 @@ fn row(
         .role(Role::ListItem)
         .aria_label(SharedString::from(label))
         .aria_selected(selected)
+        .aria_position_in_set(index + 1)
+        .aria_size_of_set(count)
+        .when(item.findings > 0, |this| {
+            this.aria_description(SharedString::from(match item.findings {
+                1 => "1 finding".to_string(),
+                n => format!("{n} findings"),
+            }))
+        })
         .w_full()
         .h(look.grid(7))
         .min_w_0()
@@ -259,12 +268,13 @@ impl Render for ObjectList {
         let cursor = self.cursor(cx);
         let focused = self.focus.contains_focused(window, cx);
         let this = cx.entity().downgrade();
+        let count = items.len();
         let list = uniform_list("objects-list", items.len(), move |range, _, cx| {
             range
                 .map(|index| {
                     let item = &items[index];
                     let this = this.clone();
-                    row(item, index, cursor == Some(index), focused, cx).on_click(
+                    row(item, (index, count), cursor == Some(index), focused, cx).on_click(
                         move |_, window, cx| {
                             this.update(cx, |list, cx| {
                                 list.select_at(index, cx);
@@ -299,6 +309,8 @@ impl Render for ObjectList {
                     .min_h_0()
                     .flex()
                     .flex_col()
+                    .on_action(|_: &CellNext, window, cx| window.focus_next(cx))
+                    .on_action(|_: &CellPrevious, window, cx| window.focus_prev(cx))
                     .on_action(cx.listener(|this, _: &CellUp, _, cx| this.step(-1, cx)))
                     .on_action(cx.listener(|this, _: &CellDown, _, cx| this.step(1, cx)))
                     .on_action(cx.listener(|this, _: &CellFirst, _, cx| this.select_at(0, cx)))

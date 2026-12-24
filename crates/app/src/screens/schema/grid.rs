@@ -421,6 +421,14 @@ impl FieldGrid {
 
     fn on_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let was_editing = self.editing.is_some();
+        if !was_editing {
+            if forward {
+                window.focus_next(cx);
+            } else {
+                window.focus_prev(cx);
+            }
+            return;
+        }
         self.commit_and_focus(window, cx);
         if self.advance(forward, cx) && was_editing && COLUMNS[self.column] != Column::Mandatory {
             self.start_edit(None, window, cx);
@@ -495,6 +503,8 @@ impl FieldGrid {
             .role(Role::Cell)
             .aria_label(SharedString::from(format!("{} {}", column.title(), text)))
             .aria_selected(at_cursor)
+            .aria_row_index(row + 2)
+            .aria_column_index(index + 1)
             .size_full()
             .px(look.grid(2))
             .flex()
@@ -562,6 +572,7 @@ fn header(cx: &App) -> impl IntoElement {
         .test_support()
         .role(Role::Row)
         .aria_label("Columns")
+        .aria_row_index(1)
         .flex_none()
         .h(look.grid(8))
         .flex()
@@ -571,8 +582,13 @@ fn header(cx: &App) -> impl IntoElement {
         .text_xs()
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .text_color(look.c(|p| p.text_muted))
-        .children(COLUMNS.iter().map(|column| {
+        .children(COLUMNS.iter().enumerate().map(|(index, column)| {
             div()
+                .id(ElementId::NamedInteger("grid-column".into(), index as u64))
+                .test_support()
+                .role(Role::ColumnHeader)
+                .aria_label(column.title())
+                .aria_column_index(index + 1)
                 .px(look.grid(2))
                 .min_w_0()
                 .truncate()
@@ -657,6 +673,8 @@ impl Render for FieldGrid {
             .track_focus(&self.focus)
             .role(Role::Grid)
             .aria_label("Fields of the table")
+            .aria_row_count(count + 1)
+            .aria_column_count(COLUMNS.len())
             .relative()
             .size_full()
             .flex()
@@ -720,6 +738,7 @@ impl FieldGrid {
             .role(Role::Row)
             .aria_label(SharedString::from(field.name.clone()))
             .aria_selected(selected)
+            .aria_row_index(row + 2)
             .w_full()
             .h(look.grid(7))
             .flex()
