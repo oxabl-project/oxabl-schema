@@ -767,7 +767,18 @@ impl Sim {
         match answer {
             Ok(Reply::Simulation(simulation)) => {
                 let record = record.clone().must();
-                assert_eq!((record.to, record.done), (version, simulation.passed));
+                assert_eq!(record.done, simulation.passed);
+                let stopped_at = simulation.steps.last().and_then(|step| step.version);
+                let wanted = if simulation.passed {
+                    Some(version)
+                } else {
+                    stopped_at
+                };
+                assert_eq!(
+                    Some(record.to),
+                    wanted,
+                    "the record is not of the last version that ran"
+                );
                 let last: Vec<_> = simulation
                     .steps
                     .iter()

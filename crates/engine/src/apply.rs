@@ -33,8 +33,28 @@ fn after(from: &Image, steps: &[Planned<'_>], count: usize) -> Result<Image, Fai
             let loaded = image
                 .apply_df(df)
                 .map_err(|error| Failure::new(FailureKind::Invalid, error.to_string()))?;
-            image = loaded.image;
+            image = retyped(loaded.image, df)?;
         }
+    }
+    Ok(image)
+}
+
+/// Makes the type changes of `UPDATE FIELD … AS`, which a database makes and
+/// the loader of an image leaves out.
+fn retyped(mut image: Image, df: &str) -> Result<Image, Failure> {
+    for line in df.lines().filter(|line| line.starts_with("UPDATE FIELD ")) {
+        let parts: Vec<&str> = line.split('"').collect();
+        let data_type = parts
+            .get(4)
+            .and_then(|rest| rest.trim().strip_prefix("AS "));
+        let (Some(data_type), Some(field), Some(table)) = (data_type, parts.get(1), parts.get(3))
+        else {
+            continue;
+        };
+        let field = oxabl_schema::ObjectRef::field(table, field);
+        image = image
+            .set_type(&field, data_type.trim())
+            .map_err(|problem| Failure::new(FailureKind::Invalid, problem.to_string()))?;
     }
     Ok(image)
 }
