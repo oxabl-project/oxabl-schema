@@ -34,6 +34,7 @@ use crate::actions::{
 };
 use crate::session::{Selected, Session};
 use crate::theme::Look;
+use crate::widgets::history::HistoryPanel;
 use crate::widgets::{df_highlight, icon_button, quiet};
 
 /// Below this width the list of objects floats over the table.
@@ -47,13 +48,15 @@ pub enum TableTab {
     Indexes,
     Triggers,
     Text,
+    History,
 }
 
-const TABS: [TableTab; 4] = [
+const TABS: [TableTab; 5] = [
     TableTab::Fields,
     TableTab::Indexes,
     TableTab::Triggers,
     TableTab::Text,
+    TableTab::History,
 ];
 
 impl TableTab {
@@ -63,6 +66,7 @@ impl TableTab {
             TableTab::Indexes => "Indexes",
             TableTab::Triggers => "Triggers",
             TableTab::Text => "Text",
+            TableTab::History => "History",
         }
     }
 }
@@ -81,6 +85,7 @@ pub struct SchemaScreen {
     indexes: Entity<IndexPanel>,
     inspector: Entity<Inspector>,
     text: Entity<EditorState>,
+    history: Entity<HistoryPanel>,
     text_source: Option<Rc<TableView>>,
     tab: TableTab,
     show_objects: bool,
@@ -109,6 +114,7 @@ impl SchemaScreen {
             state.set_highlighter_factory(df_highlight::factory(), cx);
             state
         });
+        let history = cx.new(|cx| HistoryPanel::new(session.clone(), window, cx));
         let subscriptions = vec![
             cx.subscribe_in(
                 &objects,
@@ -138,6 +144,7 @@ impl SchemaScreen {
             indexes,
             inspector,
             text,
+            history,
             text_source: None,
             tab: TableTab::Fields,
             show_objects: true,
@@ -157,14 +164,28 @@ impl SchemaScreen {
             .update(cx, |inspector, cx| inspector.set_target(target, cx));
     }
 
+    /// Shows the history of the table in view when its tab is open.
+    fn sync_history(&mut self, cx: &mut Context<Self>) {
+        if self.tab != TableTab::History {
+            return;
+        }
+        let object = match self.session.read(cx).selected.clone() {
+            Some(selected @ Selected::Table(_)) => Some(selected.object()),
+            _ => None,
+        };
+        self.history
+            .update(cx, |history, cx| history.show(object, cx));
+    }
+
     fn set_tab(&mut self, tab: TableTab, cx: &mut Context<Self>) {
         self.tab = tab;
         let target = match tab {
             TableTab::Fields => self.grid.read(cx).cursor_field(cx).map(Target::Field),
             TableTab::Indexes => self.indexes.read(cx).cursor_index(cx).map(Target::Index),
-            TableTab::Triggers | TableTab::Text => None,
+            TableTab::Triggers | TableTab::Text | TableTab::History => None,
         };
         self.set_target(target.unwrap_or(Target::Table), cx);
+        self.sync_history(cx);
         cx.notify();
     }
 
@@ -177,6 +198,7 @@ impl SchemaScreen {
             Some(Selected::Table(_)) => {}
             None => self.set_target(Target::None, cx),
         }
+        self.sync_history(cx);
         let Some(table) = table else {
             return;
         };
@@ -883,6 +905,7 @@ impl SchemaScreen {
                     TableTab::Indexes => self.indexes.clone().into_any_element(),
                     TableTab::Triggers => self.triggers(&table, cx),
                     TableTab::Text => self.text_tab(cx),
+                    TableTab::History => self.history.clone().into_any_element(),
                 };
                 div()
                     .size_full()

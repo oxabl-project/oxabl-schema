@@ -581,3 +581,25 @@ fn the_history_of_a_changed_field_lists_its_versions(cx: &mut TestAppContext) {
     });
     ui.check_names(cx, "History");
 }
+
+#[gpui_kit::test]
+fn the_schema_screen_shows_the_history_of_a_table(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.edit(
+        cx,
+        vec![Edit::Remove {
+            object: field("Customer", "Fax"),
+        }],
+    );
+    ui.commit(cx, "Drop the fax");
+    ui.act(cx, |window, cx| Ui::click_label(window, "Customer", cx));
+    ui.wait(cx, "the table", |window, _| {
+        window.try_find("table-name").is_some()
+    });
+    ui.act(cx, |window, cx| Ui::click_label(window, "History", cx));
+    ui.wait(cx, "the history", |window, _| {
+        history_label(window, 0) == "Version 2, changed, 1 field or index changed, Drop the fax"
+            && history_label(window, 1).starts_with("Version 1, added, Added")
+    });
+    ui.check_names(cx, "The history of a table");
+}
