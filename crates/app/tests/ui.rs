@@ -381,6 +381,11 @@ fn names(window: &Window, rows: std::ops::Range<u64>) -> Vec<String> {
         .collect()
 }
 
+fn can_undo(shell: &Entity<Shell>, cx: &gpui_kit::App) -> bool {
+    let session = shell.read(cx).session().read(cx);
+    session.project.as_ref().is_some_and(|p| p.can_undo)
+}
+
 fn labels_of(shell: &Entity<Shell>, cx: &gpui_kit::App, fields: &[&str]) -> Vec<String> {
     let session = shell.read(cx).session().read(cx);
     let table = session.table.clone().unwrap_or_else(|| panic!("a table"));
@@ -431,7 +436,7 @@ fn edited_together(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Ent
     let edited = ["Address", "Address2", "City", "PostalCode"];
     let shell2 = shell.clone();
     wait_until(cx, handle, "the label on four fields", move |_, cx| {
-        labels_of(&shell2, cx, &edited) == ["Where"; 4]
+        labels_of(&shell2, cx, &edited) == ["Where"; 4] && can_undo(&shell2, cx)
     });
     act(cx, handle, |window, cx| window.press("ctrl-z", cx));
     let shell2 = shell.clone();
@@ -517,4 +522,15 @@ fn copied_and_removed_together(
     wait_until(cx, handle, "both back in one undo", move |_, cx| {
         fields(cx).len() == 20
     });
+    act(cx, handle, |window, cx| {
+        window.dispatch_action(Box::new(oxabl_schema_app::actions::CopyTableJson), cx);
+    });
+    let json = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    let table: serde_json::Value =
+        serde_json::from_str(&json).unwrap_or_else(|error| panic!("{error}: {json}"));
+    assert_eq!(table["name"], "Customer");
+    assert_eq!(table["fields"].as_array().map(Vec::len), Some(20));
 }
