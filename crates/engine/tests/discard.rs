@@ -10,7 +10,7 @@ use oxabl_schema_engine::{Client, MemoryShelf};
 const TABLES: usize = 4;
 const FIELDS: usize = 6;
 const EDITS: u64 = 24;
-const SEEDS: u64 = 24;
+const SEEDS: u32 = 24;
 
 fn call(client: &Client, command: Command) -> Reply {
     match client.call(command.clone()) {
@@ -198,7 +198,7 @@ fn discard_one(client: &Client, rng: &mut Rng, renames: &[oxabl_schema_api::Rena
 fn discard_of_one_member_keeps_every_other_change() {
     let mut discarded = 0;
     let mut renamed = 0;
-    for seed in 0..SEEDS {
+    for seed in 0..u64::from(SEEDS) {
         let client = start(seed);
         let mut rng = Rng::new(seed);
         for n in 0..EDITS {
@@ -223,10 +223,7 @@ fn discard_of_one_member_keeps_every_other_change() {
             renamed += u32::from(any && discard_one(&client, &mut rng, &renames));
         }
     }
-    assert!(
-        discarded >= SEEDS as u32 * 2,
-        "only {discarded} discards ran"
-    );
+    assert!(discarded >= SEEDS * 2, "only {discarded} discards ran");
     assert!(renamed > 0, "no discard ran with a rename");
 }
 
