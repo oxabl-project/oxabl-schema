@@ -6,7 +6,9 @@ use oxabl_schema_api::{
 use oxabl_schema_image::{Digest, Image};
 use oxabl_schema_link::Cancel;
 
-use crate::database::{Action, DatabaseSide, Planned, differ, planned};
+use crate::database::{
+    Action, DatabaseSide, Planned, announce_end, announce_start, differ, planned,
+};
 use crate::schema::storage;
 use crate::{Leg, Record, Run, lock};
 
@@ -221,6 +223,8 @@ impl DatabaseSide {
         cancel: &Cancel,
         events: &mut Vec<Event>,
     ) -> Result<(), Failure> {
+        let name = "Read the new schema";
+        announce_start(&self.shared, name, Some(applied.to), events);
         let started = Instant::now();
         let dumped = self.dump(cancel, events);
         let (passed, message) = match &dumped {
@@ -230,13 +234,15 @@ impl DatabaseSide {
             }
             Err(failure) => (false, Some(failure.message.clone())),
         };
-        applied.steps.push(SimulationStep {
-            name: "Read the new schema".to_string(),
+        let step = SimulationStep {
+            name: name.to_string(),
             passed,
             elapsed_ms: elapsed_ms(started),
             message,
             version: Some(applied.to),
-        });
+        };
+        announce_end(&self.shared, &step, events);
+        applied.steps.push(step);
         applied.done = passed;
         self.keep(record, applied)
     }
@@ -254,6 +260,7 @@ impl DatabaseSide {
         cancel: &Cancel,
         events: &mut Vec<Event>,
     ) -> SimulationStep {
+        announce_start(&self.shared, &planned.name, Some(version), events);
         let started = Instant::now();
         let outcome = self.with_link(events, |link| match planned.action {
             Action::Load(df) => link.load(df, cancel).map(|()| None),
@@ -266,12 +273,14 @@ impl DatabaseSide {
             Ok(Some(output)) => Some(output),
             Err(failure) => Some(failure.message),
         };
-        SimulationStep {
+        let step = SimulationStep {
             name: planned.name.clone(),
             passed: message.is_none(),
             elapsed_ms: elapsed_ms(started),
             message,
             version: Some(version),
-        }
+        };
+        announce_end(&self.shared, &step, events);
+        step
     }
 }

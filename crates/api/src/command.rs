@@ -42,6 +42,14 @@ pub enum Command {
     Undo,
     Redo,
     Discard,
+    /// Gives one object of the working copy back its state in the newest
+    /// version, and keeps every other change. A field or an index changes
+    /// alone; a table or a sequence goes back whole. `object` is the name in
+    /// the working copy, or the old name of a removed object. One undo step.
+    DiscardChange {
+        object: crate::ObjectName,
+        renames: Vec<RenameHint>,
+    },
     /// Replaces the working copy by a `.df` file, or applies a delta file.
     ImportDf {
         path: String,
@@ -196,9 +204,20 @@ pub struct Failure {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-    ProjectChanged { revision: u64 },
+    ProjectChanged {
+        revision: u64,
+    },
     ConnectionChanged,
     Measured,
+    /// A step of a simulation or of an apply starts.
+    StepStarted {
+        name: String,
+        version: Option<crate::VersionId>,
+    },
+    /// A step of a simulation or of an apply ends. The reply holds every step too.
+    StepEnded {
+        step: crate::SimulationStep,
+    },
 }
 
 impl Failure {

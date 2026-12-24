@@ -169,6 +169,9 @@ impl SchemaSide {
             Command::Undo => self.undo(events),
             Command::Redo => self.redo(events),
             Command::Discard => self.discard(events),
+            Command::DiscardChange { object, renames } => {
+                self.discard_change(object, renames, events)
+            }
             Command::ImportDf { path } => self.import_df(path, events),
             Command::ImportDatabase => self.import_database(events),
             Command::ExportDf { version, path } => self.export_df(version, path),

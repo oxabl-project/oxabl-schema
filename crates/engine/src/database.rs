@@ -284,7 +284,7 @@ impl DatabaseSide {
 
     fn simulate(&mut self, run: &Run, cancel: &Cancel) -> Result<Reply, Failure> {
         let connected = self.shared.connected().ok_or_else(not_connected)?;
-        let mut steps = Steps::default();
+        let mut steps = Steps::new(self.shared.clone());
         let checked = steps.step("Check the migration", || match &run.problem {
             Some(problem) => Err(problem.clone()),
             None => Ok(()),
@@ -377,15 +377,24 @@ pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
         .collect()
 }
 
-#[derive(Default)]
 struct Steps {
     list: Vec<SimulationStep>,
     /// The version of the steps from now on.
     version: Option<VersionId>,
+    shared: Arc<Shared>,
 }
 
 impl Steps {
+    fn new(shared: Arc<Shared>) -> Steps {
+        Steps {
+            list: Vec::new(),
+            version: None,
+            shared,
+        }
+    }
+
     fn step<T>(&mut self, name: &str, work: impl FnOnce() -> Result<T, String>) -> Option<T> {
+        announce_start(&self.shared, name, self.version, &mut Vec::new());
         let started = Instant::now();
         let result = work();
         let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -393,13 +402,15 @@ impl Steps {
             Ok(value) => (true, None, Some(value)),
             Err(message) => (false, Some(message), None),
         };
-        self.list.push(SimulationStep {
+        let step = SimulationStep {
             name: name.to_string(),
             passed,
             elapsed_ms,
             message,
             version: self.version,
-        });
+        };
+        announce_end(&self.shared, &step, &mut Vec::new());
+        self.list.push(step);
         value
     }
 
@@ -410,6 +421,26 @@ impl Steps {
             steps: self.list,
         })
     }
+}
+
+/// Tells the clients that a step starts. `events` gets it when no client listens.
+pub(crate) fn announce_start(
+    shared: &Shared,
+    name: &str,
+    version: Option<VersionId>,
+    events: &mut Vec<Event>,
+) {
+    let event = Event::StepStarted {
+        name: name.to_string(),
+        version,
+    };
+    shared.announce(event, events);
+}
+
+/// Tells the clients that a step ended.
+pub(crate) fn announce_end(shared: &Shared, step: &SimulationStep, events: &mut Vec<Event>) {
+    let event = Event::StepEnded { step: step.clone() };
+    shared.announce(event, events);
 }
 
 pub(crate) fn load_df(link: &mut dyn Link, df: &str, cancel: &Cancel) -> Result<(), String> {
