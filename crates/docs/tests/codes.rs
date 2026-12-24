@@ -8,10 +8,10 @@ use oxabl_schema_docs::page;
 type Row = Vec<String>;
 
 /// The rows of the tables of the page, by the heading above each table.
-fn tables() -> BTreeMap<String, Vec<Row>> {
+fn tables() -> Result<BTreeMap<String, Vec<Row>>, String> {
     let mut found: BTreeMap<String, Vec<Row>> = BTreeMap::new();
     let mut heading = String::new();
-    for line in page("codes").unwrap().body.lines() {
+    for line in page("codes").ok_or("no page codes")?.body.lines() {
         if let Some(text) = line
             .strip_prefix("## ")
             .or_else(|| line.strip_prefix("### "))
@@ -28,7 +28,7 @@ fn tables() -> BTreeMap<String, Vec<Row>> {
                 .push(cells.collect());
         }
     }
-    found
+    Ok(found)
 }
 
 fn level_name(level: FindingLevel) -> &'static str {
@@ -41,7 +41,7 @@ fn level_name(level: FindingLevel) -> &'static str {
 
 #[test]
 fn every_finding_rule_is_in_the_reference_as_the_code_says_it() {
-    let tables = tables();
+    let tables = tables().unwrap();
     let mut listed = 0;
     for (heading, measured) in [("From the schema", false), ("From measurements", true)] {
         let rows = &tables[heading];
@@ -72,12 +72,13 @@ fn every_finding_rule_is_in_the_reference_as_the_code_says_it() {
 }
 
 /// The risk codes of the migrate crate, with their level, online and recompile.
-fn risks_in_code() -> BTreeMap<String, [String; 3]> {
+fn risks_in_code() -> Result<BTreeMap<String, [String; 3]>, String> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../migrate/src/risk.rs");
-    let text = std::fs::read_to_string(source).unwrap();
+    let text = std::fs::read_to_string(source).map_err(|error| error.to_string())?;
     let mut found = BTreeMap::new();
     for line in text.lines().filter(|line| line.contains("(\"MG")) {
-        let tuple = line.split_once('(').unwrap().1.rsplit_once(')').unwrap().0;
+        let (_, tuple) = line.split_once('(').ok_or("no tuple")?;
+        let (tuple, _) = tuple.rsplit_once(')').ok_or("no tuple end")?;
         let parts: Vec<&str> = tuple
             .split(',')
             .map(|part| part.trim().trim_matches('"'))
@@ -86,7 +87,7 @@ fn risks_in_code() -> BTreeMap<String, [String; 3]> {
             "Safe" => "Safe",
             "Caution" => "Caution",
             "DataLoss" => "Data loss",
-            other => panic!("level {other}"),
+            other => return Err(format!("level {other}")),
         };
         let yes = |word: &str| if word == "true" { "Yes" } else { "No" };
         found.insert(
@@ -98,17 +99,17 @@ fn risks_in_code() -> BTreeMap<String, [String; 3]> {
             ],
         );
     }
-    found
+    Ok(found)
 }
 
 #[test]
 fn every_risk_code_is_in_the_reference_with_its_facts() {
-    let code = risks_in_code();
+    let code = risks_in_code().unwrap();
     assert!(
         code.len() > 20,
         "the risk table of the migrate crate was not found"
     );
-    let rows = &tables()["Risk codes"];
+    let rows = &tables().unwrap()["Risk codes"];
     assert_eq!(rows.len(), code.len());
     for row in rows {
         let name = row[0].trim_matches('`');

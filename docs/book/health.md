@@ -36,14 +36,14 @@ Fixes are offered only where one is safe, such as removing an index that repeats
 
 With a [connection](database.md), choose **Measure** to take a measurement. It reads the statistics of the database: activity, the use of tables and indexes, the size of areas, sessions, record lock waits and sequence values.
 
-A project keeps every measurement, and the oldest are dropped when there are too many. Counters grow from the start of the server. When the server restarted between two measurements, the app sees it and does not count the drop.
+A project keeps every measurement, and the oldest are dropped when there are too many. Counters grow from the start of the server. The app sees when the server restarted, and reads only the measurements since the last restart for what depends on counters. After a restart, those findings wait for new measurements.
 
 Statistics that the server does not measure show as unknown, not as 0.
 
-Take a measurement now and again, or turn on automatic measuring while Health is open. A finding that depends on use needs measurements over some time. Measure across a full business cycle before you trust a finding about an unused index.
+Take a measurement now and again, or turn on automatic measuring while Health is open. A finding that depends on use needs measurements over some time. Findings about rates need at least an hour of measurements. A finding about an unused index needs at least seven days. Measure across a full business cycle before you trust it.
 
 ## Forecasts
 
 A forecast takes a series of measurements, such as the use of an area or the value of a sequence, and draws a line through it. It says when the line meets the limit, if it does.
 
-A forecast needs enough measurements over enough time. Without them, the app shows no forecast and says why. A line is a guess: growth is not always steady.
+A forecast needs at least five measurements that span at least three days. Without them, the app shows no forecast. It forecasts the use of areas, the values of sequences and the number of records that tables create. A line is a guess: growth is not always steady.
