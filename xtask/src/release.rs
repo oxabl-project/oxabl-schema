@@ -5,6 +5,8 @@ use crate::{Failure, checks};
 use std::path::{Path, PathBuf};
 
 const COMMIT_COUNT_MAX: usize = 10_000;
+/// The package of the console program, which Windows needs beside the window program.
+const CLI_PACKAGE: &str = "oxabl_schema_cli";
 const CHANGELOG: &str = "CHANGELOG.md";
 const CHANGELOG_TITLE: &str = "# Changelog\n";
 /// Conventional commit types that go in the changelog, with their headings.
@@ -315,26 +317,30 @@ pub fn package(root: &Path, arguments: &[String]) -> Result<(), Failure> {
     let mut build: Vec<String> = ["build", "--locked", "--profile", "dist", "-p", APP]
         .map(str::to_owned)
         .to_vec();
+    if windows {
+        build.extend(["-p".to_owned(), CLI_PACKAGE.to_owned()]);
+    }
     if let Some(target) = &request.target {
         build.extend(["--target".to_owned(), target.clone()]);
     }
     crate::run_program(root, "cargo", &build, &[])?;
-    let mut binary = crate::target_dir(root);
+    let mut directory = crate::target_dir(root);
     if let Some(target) = &request.target {
-        binary.push(target);
+        directory.push(target);
     }
-    binary.push("dist");
-    binary.push(if windows {
-        "oxabl-schema.exe"
+    directory.push("dist");
+    let names: &[&str] = if windows {
+        &["oxabl-schema.exe", "oxabl-schema-cli.exe"]
     } else {
-        "oxabl-schema"
-    });
+        &["oxabl-schema"]
+    };
+    let binaries: Vec<PathBuf> = names.iter().map(|name| directory.join(name)).collect();
     let out = request
         .out
         .unwrap_or_else(|| crate::target_dir(root).join("package"));
     let files = Packing {
         root,
-        binary: &binary,
+        binaries: &binaries,
         out: &out,
         version: &version,
     };
@@ -359,7 +365,8 @@ pub fn package(root: &Path, arguments: &[String]) -> Result<(), Failure> {
 
 struct Packing<'a> {
     root: &'a Path,
-    binary: &'a Path,
+    /// The programs: the window program first.
+    binaries: &'a [PathBuf],
     out: &'a Path,
     version: &'a str,
 }
@@ -372,8 +379,10 @@ impl Packing<'_> {
             std::fs::remove_dir_all(&directory).map_err(|error| error.to_string())?;
         }
         std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-        let binary_name = self.binary.file_name().ok_or("the binary has no name")?;
-        copy(self.binary, &directory.join(binary_name))?;
+        for binary in self.binaries {
+            let name = binary.file_name().ok_or("a program has no name")?;
+            copy(binary, &directory.join(name))?;
+        }
         for file in ["LICENSE", "README.md"].iter().chain(extra) {
             let source = self.root.join(file);
             let name = source.file_name().ok_or("a file has no name")?;
@@ -417,13 +426,14 @@ impl Packing<'_> {
     }
 
     fn deb(&self) -> Result<PathBuf, String> {
+        let window = self.binaries.first().ok_or("no program to pack")?;
         let name = format!("oxabl-schema_{}_amd64", self.version);
         let directory = self.out.join(&name);
         if directory.exists() {
             std::fs::remove_dir_all(&directory).map_err(|error| error.to_string())?;
         }
         let places = [
-            (self.binary.to_path_buf(), "usr/bin/oxabl-schema"),
+            (window.clone(), "usr/bin/oxabl-schema"),
             (
                 self.root.join(checks::PACKAGING_FILES[0]),
                 "usr/share/applications/oxabl-schema.desktop",

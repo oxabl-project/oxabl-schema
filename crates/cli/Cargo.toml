@@ -1,0 +1,29 @@
+[package]
+name = "oxabl_schema_cli"
+description = "The command line of the app: the server with no window, the stdio bridge and one-shot commands"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "oxabl_schema_cli"
+path = "src/lib.rs"
+
+# On Windows the window program has no console, so the command line is this program.
+[[bin]]
+name = "oxabl-schema-cli"
+path = "src/main.rs"
+
+[dependencies]
+oxabl_schema_api.workspace = true
+oxabl_schema_engine.workspace = true
+oxabl_schema_link.workspace = true
+oxabl_schema_mcp.workspace = true
+oxabl_schema_store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

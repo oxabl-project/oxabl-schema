@@ -18,6 +18,8 @@ oxabl-schema schema.df
 
 `oxabl-schema --help` prints every command.
 
+On Windows, `oxabl-schema` opens the window, and `oxabl-schema-cli` runs every command on this page: type `oxabl-schema-cli serve project.oxs`, for example. See [Install](install.md).
+
 ## Run the MCP server with no window
 
 ```sh

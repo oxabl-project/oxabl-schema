@@ -23,7 +23,7 @@ pub struct Heading {
     pub anchor: String,
 }
 
-const SOURCES: [(&str, &str); 19] = [
+const SOURCES: [(&str, &str); 20] = [
     ("index", include_str!("../../../docs/book/index.md")),
     (
         "quick-start",
@@ -61,6 +61,7 @@ const SOURCES: [(&str, &str); 19] = [
         "troubleshooting",
         include_str!("../../../docs/book/troubleshooting.md"),
     ),
+    ("install", include_str!("../../../docs/book/install.md")),
 ];
 
 /// Every page, in reading order.

@@ -29,7 +29,7 @@ oxabl-schema mcp-stdio
 oxabl-schema mcp-stdio --url http://127.0.0.1:PORT/mcp
 ```
 
-The bridge reads the token from your settings folder, so it needs no token of its own.
+The bridge reads the token from your settings folder, so it needs no token of its own. On Windows, the program of the bridge is `oxabl-schema-cli`: `oxabl-schema-cli mcp-stdio`.
 
 To let an assistant work with no window, run the server alone. See [Command line](command-line.md).
 

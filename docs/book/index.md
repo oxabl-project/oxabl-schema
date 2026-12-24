@@ -10,6 +10,7 @@ It is an unofficial project. It has no affiliation with Progress Software.
 
 ## Where to start
 
+- [Install](install.md): get the app for Linux or Windows.
 - [Quick start](quick-start.md): open a schema and make a first version in five minutes.
 - [Open a schema](open-a-schema.md): start from a `.df` file, a database or a project file.
 

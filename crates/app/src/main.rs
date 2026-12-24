@@ -1,6 +1,10 @@
 //! A desktop app for OpenEdge database schemas.
+//!
+//! On Windows a release build is a window program with no console; the commands run in
+//! `oxabl-schema-cli`.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod cli;
+use oxabl_schema_cli as cli;
 
 use std::ffi::OsString;
 use std::process::ExitCode;

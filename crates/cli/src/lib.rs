@@ -9,8 +9,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use oxabl_schema_api::{
-    ChangeKind, Command, Failure, Finding, FindingLevel, Migration, ObjectChange, ObjectKind,
-    ObjectName, Reply, SchemaChanges, SchemaSummary, VersionInfo, VersionRef,
+    ChangeKind, Command, Failure, Finding, FindingLevel, ObjectChange, ObjectKind, ObjectName,
+    Reply, SchemaChanges, SchemaSummary, VersionInfo, VersionRef,
 };
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, RealWorld};
 use oxabl_schema_link::AblDialer;
@@ -52,7 +52,8 @@ Usage:
   oxabl-schema commit PROJECT -m MESSAGE [--tag TAG]
 
 A and B are .df files, or with --project P: draft, head, empty, a version number or a tag.
---json prints JSON. Exit codes: 0 done, 1 check found a problem, 2 error.";
+--json prints JSON. Exit codes: 0 done, 1 check found a problem, 2 error.
+On Windows, oxabl-schema opens the window and oxabl-schema-cli runs the commands.";
 
 struct Arguments {
     positional: Vec<String>,

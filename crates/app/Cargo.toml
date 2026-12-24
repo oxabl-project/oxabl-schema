@@ -21,11 +21,11 @@ driver = ["gpui-kit/driver"]
 [dependencies]
 gpui-kit.workspace = true
 oxabl_schema_api.workspace = true
+oxabl_schema_cli.workspace = true
 oxabl_schema_docs.workspace = true
 oxabl_schema_engine.workspace = true
 oxabl_schema_link.workspace = true
 oxabl_schema_mcp.workspace = true
-oxabl_schema_migrate.workspace = true
 oxabl_schema_store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
