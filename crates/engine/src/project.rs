@@ -135,7 +135,13 @@ impl SchemaSide {
         work.origin = Origin::Edit;
         work.unsaved = false;
         let tagged = match tag {
-            Some(tag) => work.store.tag(id, tag).map_err(storage),
+            Some(tag) => work.store.tag(id, tag).map_err(|error| {
+                let reason = storage(error).message;
+                Failure::new(
+                    FailureKind::Storage,
+                    format!("Version {} is saved, but not its tag. {reason}", id.0),
+                )
+            }),
             None => Ok(()),
         };
         self.changed(events);

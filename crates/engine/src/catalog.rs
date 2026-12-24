@@ -8,6 +8,12 @@ use oxabl_schema_image::{Digest, Object, ObjectKey};
 /// The most parsed objects that the engine keeps.
 pub const CATALOG_MAX: usize = 2 * oxabl_schema_image::OBJECTS_MAX;
 
+/// The most threads that parse objects.
+const THREADS_MAX: usize = 8;
+
+/// The fewest objects that one thread parses.
+const CHUNK_MIN: usize = 64;
+
 const FILE: FileId = FileId::new(1);
 
 /// The model of one object.
@@ -34,6 +40,43 @@ impl Catalog {
         }
         self.parsed.insert(*object.digest(), Arc::clone(&parsed));
         Some(parsed)
+    }
+
+    /// Parses the objects that are not here yet, on several threads.
+    pub fn prepare<'o>(&mut self, objects: impl Iterator<Item = &'o Arc<Object>>) {
+        let missing: Vec<&Arc<Object>> = objects
+            .filter(|object| !self.parsed.contains_key(object.digest()))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let threads = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .clamp(1, THREADS_MAX);
+        let chunk = missing.len().div_ceil(threads).max(CHUNK_MIN);
+        let parsed: Vec<(Digest, Parsed)> = std::thread::scope(|scope| {
+            let workers: Vec<_> = missing
+                .chunks(chunk)
+                .map(|part| {
+                    scope.spawn(move || {
+                        part.iter()
+                            .filter_map(|o| parse(o).map(|p| (*o.digest(), p)))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .filter_map(|worker| worker.join().ok())
+                .flatten()
+                .collect()
+        });
+        if self.parsed.len() + parsed.len() > CATALOG_MAX {
+            self.parsed.clear();
+        }
+        for (digest, model) in parsed {
+            self.parsed.insert(digest, Arc::new(model));
+        }
     }
 
     pub fn table(&mut self, object: &Object) -> Option<Arc<Parsed>> {

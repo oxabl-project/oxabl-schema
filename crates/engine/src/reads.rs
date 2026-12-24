@@ -62,6 +62,7 @@ impl SchemaSide {
         let mut summary = SchemaSummary::default();
         let removed = head.objects().filter(|o| image.object(o.key()).is_none());
         let objects: Vec<_> = image.objects().chain(removed).cloned().collect();
+        self.caches.catalog.prepare(objects.iter());
         for object in objects {
             let changed = change_of(&head, &image, object.key());
             match self.caches.catalog.get(&object).as_deref() {

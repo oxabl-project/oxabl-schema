@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::sync::Arc;
 
 use oxabl_schema_api::{ObjectKind, ObjectName, SearchMatch};
@@ -52,26 +53,42 @@ impl Finder {
             return Vec::new();
         }
         let mask = mask_of(&query);
-        let mut found: Vec<(i64, &Entry)> = Vec::new();
+        let limit = usize::try_from(limit.min(FIND_LIMIT_MAX)).unwrap_or(0);
+        catalog.prepare(
+            image
+                .objects()
+                .filter(|object| !self.entries.contains_key(object.digest())),
+        );
         let lists: Vec<Arc<[Entry]>> = image
             .objects()
             .map(|object| self.entries_of(object, catalog))
             .collect();
-        for list in &lists {
-            for entry in list.iter() {
+        let mut best: BinaryHeap<Reverse<(i64, usize, usize)>> =
+            BinaryHeap::with_capacity(limit + 1);
+        for (list_at, list) in lists.iter().enumerate() {
+            for (entry_at, entry) in list.iter().enumerate() {
                 if entry.mask & mask != mask {
                     continue;
                 }
-                if let Some(score) = score(&query, entry) {
-                    found.push((score, entry));
+                let Some(score) = score(&query, entry) else {
+                    continue;
+                };
+                if best.len() == limit && best.peek().is_some_and(|low| low.0.0 >= score) {
+                    continue;
+                }
+                best.push(Reverse((score, list_at, entry_at)));
+                if best.len() > limit {
+                    best.pop();
                 }
             }
         }
+        let mut found: Vec<(i64, &Entry)> = best
+            .into_iter()
+            .map(|Reverse((score, list_at, entry_at))| (score, &lists[list_at][entry_at]))
+            .collect();
         found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.text.cmp(&b.1.text)));
-        let limit = usize::try_from(limit.min(FIND_LIMIT_MAX)).unwrap_or(0);
         found
             .into_iter()
-            .take(limit)
             .map(|(_, entry)| SearchMatch {
                 object: (*entry.object).clone(),
                 text: entry.text.to_string(),

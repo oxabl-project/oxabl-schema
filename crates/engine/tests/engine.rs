@@ -1,11 +1,12 @@
 //! A project goes through its life by commands to a client.
 
 use oxabl_schema_api::{
-    AttributeEdit, ChangeKind, Command, Edit, Event, FailureKind, ObjectKind, ObjectName, Project,
-    Reply, VersionId, VersionRef,
+    AttributeEdit, ChangeKind, Command, Connection, Edit, Event, FailureKind, ObjectKind,
+    ObjectName, Project, Reply, VersionId, VersionRef,
 };
 use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
-use oxabl_schema_engine::{Client, MemoryShelf};
+use oxabl_schema_engine::{Client, MemoryShelf, Parts, World};
+use oxabl_schema_link::{Cancel, Dialer, Link, LinkError};
 
 const SPORTS: &str = include_str!("../../image/tests/fixtures/sp2k.df");
 
@@ -197,4 +198,64 @@ fn a_delta_file_applies_over_the_draft() {
         renames: Vec::new(),
     };
     assert_eq!(call(&client, compare), Reply::Changes(Default::default()));
+}
+
+/// Waits for a cancel, or panics for the connection named `panic`.
+struct StuckDialer;
+
+impl Dialer for StuckDialer {
+    fn dial(&self, connection: &Connection, cancel: &Cancel) -> Result<Box<dyn Link>, LinkError> {
+        assert!(connection.name != "panic", "the dialer broke");
+        for _ in 0..10_000 {
+            if cancel.is_cancelled() {
+                return Err(LinkError::Cancelled);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Err(LinkError::Start("No cancel came.".into()))
+    }
+
+    fn dial_scratch(&self, c: &Connection, cancel: &Cancel) -> Result<Box<dyn Link>, LinkError> {
+        self.dial(c, cancel)
+    }
+}
+
+#[test]
+fn a_stuck_database_holds_no_schema_command_and_a_panic_is_a_failure() {
+    let world = MemoryWorld::new();
+    let connection = |name: &str| Connection {
+        name: name.into(),
+        command: vec!["run".into()],
+        ..Connection::default()
+    };
+    world
+        .save_connections(&[connection("stuck"), connection("panic")])
+        .unwrap();
+    let parts = Parts {
+        world: Box::new(world.clone()),
+        shelf: Box::new(MemoryShelf::new()),
+        dialer: Box::new(StuckDialer),
+    };
+    let client = Client::start(parts);
+    let mut pending = client.send(Command::Connect {
+        name: "stuck".into(),
+    });
+    assert_eq!(call(&client, Command::Project), Reply::Project(None));
+    assert!(pending.try_take().is_none());
+    pending.cancel();
+    assert_eq!(pending.wait().unwrap_err().kind, FailureKind::Cancelled);
+    let broken = client
+        .call(Command::Connect {
+            name: "panic".into(),
+        })
+        .unwrap_err();
+    assert!(broken.message.contains("went wrong"), "{broken}");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    client.send_with(Command::ConnectionState, move |answer| {
+        sender.send(answer).unwrap();
+    });
+    assert!(matches!(
+        receiver.recv().unwrap(),
+        Ok(Reply::ConnectionState(_))
+    ));
 }
