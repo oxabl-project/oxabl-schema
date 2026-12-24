@@ -89,7 +89,8 @@ impl Image {
             .map(|diagnostic| format!("{}: {}", diagnostic.code.0, diagnostic.message))
             .collect();
         let codepage = codepage_of(text).or_else(|| self.codepage.clone());
-        let (image, left_out) = Image::settled(&read.folded, codepage)?;
+        let careful = !read.diagnostics.is_empty();
+        let (image, left_out) = Image::settled(&read.folded, codepage, careful)?;
         problems.extend(left_out);
         Ok(Loaded { image, problems })
     }
@@ -100,13 +101,15 @@ impl Image {
     ///
     /// [`ImageError::TooManyObjects`] when the schema passes the limit.
     pub fn from_schema(schema: &Schema, codepage: Option<String>) -> Result<Image, ImageError> {
-        Image::settled(schema, codepage).map(|(image, _)| image)
+        Image::settled(schema, codepage, false).map(|(image, _)| image)
     }
 
-    /// The image of a schema, and a problem for each object that it leaves out.
+    /// The image of a schema, and a problem for each object that it leaves out. `careful` prints
+    /// every object again, for a schema whose load had a problem.
     fn settled(
         schema: &Schema,
         codepage: Option<String>,
+        careful: bool,
     ) -> Result<(Image, Vec<String>), ImageError> {
         let sequences = schema.sequences().map(|sequence| {
             (
@@ -125,7 +128,7 @@ impl Image {
                 problems.push("An object without a name was left out.".to_owned());
                 continue;
             }
-            let Some(text) = canonical::settle(&key, text) else {
+            let Some(text) = canonical::settle(&key, text, careful) else {
                 problems.push(format!(
                     "{} was left out: its text does not read back the same.",
                     key.name()

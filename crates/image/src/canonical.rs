@@ -8,10 +8,10 @@ const DIRECTIVES: [&str; 4] = ["ADD", "UPDATE", "DROP", "RENAME"];
 
 /// The text of an object that loads to itself, or `None` when it has none.
 ///
-/// Most texts pass a scan of their lines. A text that could read back in another way is loaded
-/// and printed again until it stops changing.
-pub(crate) fn settle(key: &ObjectKey, text: String) -> Option<String> {
-    if plain(&text) {
+/// Most texts pass a scan of their lines. A text that could read back in another way, or any
+/// text of a load that had a problem, is loaded and printed again until it stops changing.
+pub(crate) fn settle(key: &ObjectKey, text: String, careful: bool) -> Option<String> {
+    if !careful && plain(&text) {
         return Some(text);
     }
     let mut text = text;
