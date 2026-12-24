@@ -462,19 +462,23 @@ pub(crate) fn load(text: &str) -> Result<Image, Failure> {
         .map_err(|error| failure(FailureKind::Database, error.to_string()))
 }
 
-/// The attributes that a database fills in when a `.df` file leaves them out.
-const FILLED: [&str; 1] = ["MAX-WIDTH"];
+/// Whether a database sets the attribute itself: the place of a field in a
+/// record, and the SQL width that a `.df` file leaves out.
+fn assigned(attribute: &AttributeChange) -> bool {
+    match attribute.keyword.as_str() {
+        "POSITION" => true,
+        "MAX-WIDTH" => attribute.new.is_none(),
+        _ => false,
+    }
+}
 
-/// Whether a change is more than an attribute that the database filled in.
+/// Whether a change is more than an attribute that the database sets.
 fn matters(change: &ObjectChange) -> bool {
-    let filled = |attribute: &AttributeChange| {
-        attribute.new.is_none() && FILLED.contains(&attribute.keyword.as_str())
-    };
     let own = matches!(
         change.kind,
         Some(ChangeKind::Added | ChangeKind::Removed | ChangeKind::Renamed)
     );
-    own || change.attributes.iter().any(|a| !filled(a)) || change.members.iter().any(matters)
+    own || change.attributes.iter().any(|a| !assigned(a)) || change.members.iter().any(matters)
 }
 
 /// `Ok` when the schema of a database has no change from `wanted` other than

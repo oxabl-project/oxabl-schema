@@ -33,6 +33,16 @@ use oxabl_schema_link::{Cancel, Dialer};
 use oxabl_schema_store::{Shelf, Store};
 
 pub use client::{Client, Pending};
+
+/// `Ok` when the schema of a database has no change from `wanted` but the
+/// attributes that a database sets itself; else the names that differ.
+///
+/// # Errors
+///
+/// The names of the tables and sequences that differ.
+pub fn database_matches(found: &Image, wanted: &Image) -> Result<(), String> {
+    database::differ(found, wanted)
+}
 pub use find::{FIND_LIMIT_MAX, FIND_TEXT_MAX};
 pub use memory::MemoryShelf;
 pub use real::RealWorld;

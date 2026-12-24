@@ -210,6 +210,25 @@ impl SimLink {
     }
 }
 
+/// Makes the type changes of `UPDATE FIELD … AS`, which the loader of the
+/// simulated database leaves out and OpenEdge makes.
+fn retyped(mut image: Image, df: &str) -> Result<Image, LinkError> {
+    for line in df.lines().filter(|line| line.starts_with("UPDATE FIELD ")) {
+        let parts: Vec<&str> = line.split('"').collect();
+        let Some(data_type) = parts
+            .get(4)
+            .and_then(|rest| rest.trim().strip_prefix("AS "))
+        else {
+            continue;
+        };
+        let field = oxabl_schema::ObjectRef::field(parts[3], parts[1]);
+        image = image
+            .set_type(&field, data_type.trim())
+            .map_err(|problem| LinkError::Refused(problem.to_string()))?;
+    }
+    Ok(image)
+}
+
 impl Link for SimLink {
     fn facts(&self) -> &DatabaseFacts {
         &self.facts
@@ -246,7 +265,7 @@ impl Link for SimLink {
         let loaded = schema
             .apply_df(df)
             .map_err(|e| LinkError::Refused(e.to_string()))?;
-        *schema = loaded.image;
+        *schema = retyped(loaded.image, df)?;
         drop(schema);
         if roll(&self.dice, FAULT_PER_MILLE / 2) {
             self.lost = true;
@@ -419,7 +438,7 @@ impl Sim {
     fn edit(&mut self) -> Command {
         let object = self.field();
         let n = self.rng.below(100);
-        let edit = match self.rng.below(5) {
+        let edit = match self.rng.below(6) {
             0 => Edit::Rename {
                 object,
                 new_name: format!("f{n}"),
@@ -432,11 +451,17 @@ impl Sim {
                 object,
                 keyword: "LABEL".into(),
             },
+            4 => Edit::SetType {
+                object,
+                data_type: ["int64", "integer", "decimal", "character", "logical"]
+                    [usize::try_from(n % 5).must()]
+                .into(),
+            },
             _ => Edit::Set {
                 object,
                 attribute: AttributeEdit {
                     keyword: "LABEL".into(),
-                    value: Some(format!("\"L{n}\"")),
+                    value: Some(format!("L {n}")),
                 },
             },
         };
@@ -794,16 +819,11 @@ impl Sim {
 
     fn check_database(&mut self, version: VersionId) {
         let wanted = self.version_image(version);
-        let changes = oxabl_schema_migrate::changes(&self.database_image(), &wanted, &[]);
+        let matched = oxabl_schema_engine::database_matches(&self.database_image(), &wanted);
         assert!(
-            changes.objects.is_empty(),
-            "the database is not at version {}: {:?}",
-            version.0,
-            changes
-                .objects
-                .iter()
-                .map(|c| &c.object.name)
-                .collect::<Vec<_>>()
+            matched.is_ok(),
+            "the database is not at version {}: {matched:?}",
+            version.0
         );
     }
 
@@ -969,7 +989,7 @@ fn a_migration_runs_in_a_test_database_then_in_the_database() {
     sim.start();
     let label = AttributeEdit {
         keyword: "LABEL".into(),
-        value: Some("\"Buyer\"".into()),
+        value: Some("Buyer".into()),
     };
     let object = ObjectName {
         kind: ObjectKind::Field,
