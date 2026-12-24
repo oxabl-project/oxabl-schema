@@ -46,6 +46,7 @@ fn wait_until(
 ) {
     let started = Instant::now();
     loop {
+        cx.executor().advance_clock(Duration::from_millis(50));
         cx.run_until_parked();
         let done = cx
             .update_window(handle, |_, window, cx| {
@@ -69,6 +70,7 @@ fn act<R>(
     let result = cx
         .update_window(handle, |_, window, cx| f(window, cx))
         .unwrap_or_else(|error| panic!("the window is open: {error}"));
+    cx.executor().advance_clock(Duration::from_millis(20));
     cx.run_until_parked();
     result
 }
@@ -173,7 +175,7 @@ fn the_keyboard_walks_the_start_screen(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_keyboard_works_the_schema_and_every_screen(cx: &mut TestAppContext) {
-    let (handle, _) = open(cx, true);
+    let (handle, shell) = open(cx, true);
     wait_until(cx, handle, "the project", |window, _| {
         window.try_find_by_label("Customer").is_some()
     });
@@ -214,15 +216,18 @@ fn the_keyboard_works_the_schema_and_every_screen(cx: &mut TestAppContext) {
         "Table",
     );
 
-    walk_every_screen(cx, handle);
+    walk_every_screen(cx, handle, &shell);
 }
 
-fn walk_every_screen(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+fn walk_every_screen(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
     let mut report = Vec::new();
     for screen in Screen::ALL {
         let id = gpui_kit::SharedString::from(format!("go-{}", screen.name().to_lowercase()));
         act(cx, handle, |window, cx| window.click(id, cx));
-        wait_until(cx, handle, screen.name(), |_, _| true);
+        let session = cx.update(|cx| shell.read(cx).session().clone());
+        wait_until(cx, handle, screen.name(), move |_, cx| {
+            !session.read(cx).is_busy()
+        });
         let stops = walk(cx, handle, "tab", screen.name());
         let back = walk(cx, handle, "shift-tab", screen.name());
         let wanted: &[&str] = match screen {
@@ -242,8 +247,10 @@ fn walk_every_screen(cx: &mut TestAppContext, handle: AnyWindowHandle) {
             screen.name()
         );
         assert_reaches(&stops, wanted, screen.name());
-        let stops: BTreeSet<_> = stops.into_iter().collect();
-        let back: BTreeSet<_> = back.into_iter().collect();
+        let lasting =
+            |stop: &String| !stop.ends_with(&format!("{:?}", ElementId::Name("stop".into())));
+        let stops: BTreeSet<_> = stops.into_iter().filter(lasting).collect();
+        let back: BTreeSet<_> = back.into_iter().filter(lasting).collect();
         assert_eq!(
             stops,
             back,

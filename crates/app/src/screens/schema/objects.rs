@@ -180,13 +180,26 @@ impl ObjectList {
             .items_center()
             .gap(look.grid(1))
             .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&self.filter)
-                        .id("object-filter")
-                        .aria_label("Filter tables")
-                        .small()
-                        .prefix(gpui_kit::component::Icon::new(IconName::Search).small()),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .capture_key_down(cx.listener(
+                        |this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                            let keys = &event.keystroke;
+                            if keys.key == "down" && !keys.modifiers.modified() {
+                                this.select_at(0, cx);
+                                window.focus(&this.focus, cx);
+                                cx.stop_propagation();
+                            }
+                        },
+                    ))
+                    .child(
+                        Input::new(&self.filter)
+                            .id("object-filter")
+                            .aria_label("Filter tables")
+                            .small()
+                            .prefix(gpui_kit::component::Icon::new(IconName::Search).small()),
+                    ),
             )
             .child(
                 icon_button("add-table", IconName::Plus, "Add table")
@@ -221,6 +234,7 @@ fn row(
         .role(Role::ListItem)
         .aria_label(SharedString::from(label))
         .aria_selected(selected)
+        .when(selected, |row| row.aria_active_descendant())
         .aria_position_in_set(index + 1)
         .aria_size_of_set(count)
         .when(item.findings > 0, |this| {

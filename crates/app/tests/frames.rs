@@ -31,6 +31,7 @@ impl Run {
     fn settle(&mut self, until: impl Fn(&mut Self) -> bool) {
         let started = Instant::now();
         while !until(self) && started.elapsed() < Duration::from_secs(30) {
+            self.cx.advance_clock(Duration::from_millis(20));
             self.cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(5));
         }

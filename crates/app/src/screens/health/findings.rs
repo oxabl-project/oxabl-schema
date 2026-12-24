@@ -144,7 +144,7 @@ impl HealthScreen {
             .id("health-filter")
             .test_support()
             .role(Role::Group)
-            .aria_label("Show")
+            .aria_label("Findings to show")
             .flex()
             .flex_wrap()
             .gap(look.grid(1))

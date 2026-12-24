@@ -50,6 +50,7 @@ impl Run {
 
     fn settle(&mut self) {
         for _ in 0..20 {
+            self.cx.advance_clock(std::time::Duration::from_millis(20));
             self.cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
@@ -167,9 +168,15 @@ fn main() {
         cx.set_reduce_motion(true);
     });
     let started = Instant::now();
+    if std::env::args().any(|a| a == "--choose") {
+        choose_part(&mut run);
+        println!("done in {} ms", started.elapsed().as_millis());
+        return;
+    }
     states(&mut run);
     second_part(&mut run);
     third_part(&mut run);
+    choose_part(&mut run);
     println!("done in {} ms", started.elapsed().as_millis());
 }
 
@@ -317,4 +324,35 @@ fn third_part(run: &mut Run) {
         window.press("shift-tab", cx);
     });
     run.shot(handle, "focus-light");
+}
+
+fn choose_fields(run: &mut Run, handle: AnyWindowHandle) {
+    run.act(handle, |window, cx| {
+        window.click(gpui_kit::ElementId::NamedInteger("cell-3".into(), 3), cx);
+        window.press("shift-down", cx);
+        window.press("shift-down", cx);
+        window.press("ctrl-down", cx);
+        window.press("ctrl-down", cx);
+        window.press("ctrl-space", cx);
+    });
+}
+
+fn choose_part(run: &mut Run) {
+    let (handle, shell) = run.open(size(px(1440.), px(900.)), SP2K);
+    run.create(&shell);
+    run.select(&shell, "Customer");
+    choose_fields(run, handle);
+    run.shot(handle, "choose-light");
+    run.dark(true);
+    run.shot(handle, "choose-dark");
+    run.dark(false);
+    run.act(handle, |window, cx| window.click("table-more", cx));
+    run.shot(handle, "more-menu-light");
+    run.act(handle, |window, cx| window.press("escape", cx));
+
+    let (handle, shell) = run.open(size(px(640.), px(480.)), SP2K);
+    run.create(&shell);
+    run.select(&shell, "Customer");
+    choose_fields(run, handle);
+    run.shot(handle, "choose-narrow-light");
 }

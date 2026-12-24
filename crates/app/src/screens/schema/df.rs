@@ -159,12 +159,18 @@ pub fn fresh_name<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) 
 pub const PASTE_FIELDS_MAX: usize = 500;
 
 /// The `ADD FIELD` text of rows pasted from a spreadsheet: name, then
-/// optionally type, format and label, split by tabs.
+/// optionally type, format and label, split by tabs. A name in `taken` gets a
+/// number.
 ///
 /// # Errors
 ///
 /// A sentence that names the first row that is not a field.
-pub fn pasted_fields(table: &str, text: &str, first_order: u32) -> Result<Vec<String>, String> {
+pub fn pasted_fields(
+    table: &str,
+    text: &str,
+    first_order: u32,
+    taken: &[String],
+) -> Result<Vec<String>, String> {
     let rows: Vec<&str> = text
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -175,6 +181,7 @@ pub fn pasted_fields(table: &str, text: &str, first_order: u32) -> Result<Vec<St
         ));
     }
     let mut fields = Vec::with_capacity(rows.len());
+    let mut names: Vec<String> = taken.to_vec();
     let mut order = first_order;
     for (at, row) in rows.iter().enumerate() {
         let cells: Vec<&str> = row.split('\t').map(str::trim).collect();
@@ -192,6 +199,7 @@ pub fn pasted_fields(table: &str, text: &str, first_order: u32) -> Result<Vec<St
                 at + 1
             ));
         }
+        let name = fresh_name(name, names.iter().map(String::as_str));
         let (format, initial) = defaults(&data_type);
         let format = cells
             .get(2)
@@ -200,11 +208,12 @@ pub fn pasted_fields(table: &str, text: &str, first_order: u32) -> Result<Vec<St
             .unwrap_or(format);
         let mut text = format!(
             "ADD FIELD {} OF {} AS {data_type}\n  FORMAT {}\n  INITIAL {}\n",
-            quote(name),
+            quote(&name),
             quote(table),
             quote(format),
             quote(initial)
         );
+        names.push(name);
         if let Some(label) = cells.get(3).copied().filter(|l| !l.is_empty()) {
             writeln!(text, "  LABEL {}", quote(label)).ok();
         }

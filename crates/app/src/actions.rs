@@ -77,7 +77,26 @@ gpui_kit::actions!(
     ]
 );
 
-gpui_kit::actions!(oxabl_schema_data, [CopyCell, CopyRow, PageUp, PageDown]);
+gpui_kit::actions!(
+    oxabl_schema_fields,
+    [
+        SelectUp,
+        SelectDown,
+        CursorUp,
+        CursorDown,
+        ToggleMark,
+        SelectAll,
+        MoveUp,
+        MoveDown,
+        CopyFields,
+        CopyTableJson,
+    ]
+);
+
+gpui_kit::actions!(
+    oxabl_schema_data,
+    [CopyCell, CopyRow, PageUp, PageDown, FilterByCell]
+);
 
 pub fn bind(cx: &mut App) {
     let shell = Some(SHELL);
@@ -131,6 +150,15 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("home", CellFirst, grid),
         KeyBinding::new("end", CellLast, grid),
         KeyBinding::new("delete", RemoveSelected, grid),
+        KeyBinding::new("shift-up", SelectUp, grid),
+        KeyBinding::new("shift-down", SelectDown, grid),
+        KeyBinding::new("ctrl-up", CursorUp, grid),
+        KeyBinding::new("ctrl-down", CursorDown, grid),
+        KeyBinding::new("ctrl-space", ToggleMark, grid),
+        KeyBinding::new("ctrl-a", SelectAll, grid),
+        KeyBinding::new("alt-up", MoveUp, grid),
+        KeyBinding::new("alt-down", MoveDown, grid),
+        KeyBinding::new("ctrl-c", CopyFields, grid),
     ]);
     bind_data(cx);
 }
@@ -150,6 +178,7 @@ fn bind_data(cx: &mut App) {
         KeyBinding::new("escape", CellCancel, data),
         KeyBinding::new("ctrl-c", CopyCell, data),
         KeyBinding::new("ctrl-shift-c", CopyRow, data),
+        KeyBinding::new("ctrl-shift-f", FilterByCell, data),
     ]);
 }
 
@@ -223,6 +252,11 @@ pub const PALETTE: &[PaletteEntry] = &[
         || Box::new(CopyTempTable),
         true,
     ),
+    entry("Copy the table as JSON", || Box::new(CopyTableJson), true),
+    entry("Copy the chosen fields", || Box::new(CopyFields), true),
+    entry("Move the chosen fields up", || Box::new(MoveUp), true),
+    entry("Move the chosen fields down", || Box::new(MoveDown), true),
+    entry("Choose every field", || Box::new(SelectAll), true),
     entry("Duplicate the table", || Box::new(DuplicateTable), true),
     entry(
         "Paste fields from a spreadsheet",

@@ -29,8 +29,8 @@ use self::indexes::{IndexEvent, IndexPanel};
 use self::inspector::{Inspector, Target};
 use self::objects::{ObjectList, ObjectsEvent};
 use crate::actions::{
-    AddField, AddIndex, CopyTableDf, CopyTempTable, DuplicateTable, PasteFields, RemoveSelected,
-    RenameSelected, ToggleInspector,
+    AddField, AddIndex, CopyFields, CopyTableDf, CopyTableJson, CopyTempTable, DuplicateTable,
+    MoveDown, MoveUp, PasteFields, RemoveSelected, RenameSelected, ToggleInspector,
 };
 use crate::session::{Selected, Session};
 use crate::theme::Look;
@@ -127,6 +127,7 @@ impl SchemaScreen {
                 GridEvent::Cursor(field) => {
                     this.set_target(field.clone().map_or(Target::Table, Target::Field), cx)
                 }
+                GridEvent::Chosen => cx.notify(),
             }),
             cx.subscribe(&indexes, |this, _, event: &IndexEvent, cx| match event {
                 IndexEvent::Cursor(index) => {
@@ -405,7 +406,8 @@ impl SchemaScreen {
             .filter_map(|f| f.order)
             .max()
             .unwrap_or(0);
-        match df::pasted_fields(&table.name, &text, order.saturating_add(10)) {
+        let taken: Vec<String> = table.fields.iter().map(|f| f.name.clone()).collect();
+        match df::pasted_fields(&table.name, &text, order.saturating_add(10), &taken) {
             Ok(fields) if fields.is_empty() => {}
             Ok(fields) => {
                 let count = fields.len();
@@ -486,8 +488,57 @@ impl SchemaScreen {
         let Some(object) = self.focused_object(window, cx) else {
             return;
         };
+        let fields = match (&object.kind, &object.table) {
+            (ObjectKind::Field, Some(_)) => self.grid.read(cx).chosen_fields(cx),
+            _ => Vec::new(),
+        };
+        if fields.len() > 1 {
+            let table = object.table.clone().unwrap_or_default();
+            let count = fields.len();
+            let edits = fields
+                .iter()
+                .map(|name| Edit::Remove {
+                    object: df::field(&table, name),
+                })
+                .collect();
+            self.session.update(cx, |s, cx| {
+                s.edit(edits, cx);
+                s.announce(format!("{count} fields removed."), cx);
+            });
+            return;
+        }
         self.session
             .update(cx, |s, cx| s.edit(vec![Edit::Remove { object }], cx));
+    }
+
+    pub fn move_fields(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = TableTab::Fields;
+        self.grid
+            .update(cx, |grid, cx| grid.move_chosen(down, window, cx));
+    }
+
+    pub fn choose_all_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = TableTab::Fields;
+        let focus = self.grid.focus_handle(cx);
+        window.focus(&focus, cx);
+        self.grid.update(cx, |grid, cx| grid.choose_all(window, cx));
+    }
+
+    pub fn copy_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.grid
+            .update(cx, |grid, cx| grid.copy_chosen(window, cx));
+    }
+
+    pub fn copy_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = self.session.read(cx).table.clone() else {
+            return;
+        };
+        match serde_json::to_string_pretty(&*table) {
+            Ok(text) => copy_text(text, "JSON", window, cx),
+            Err(error) => self
+                .session
+                .update(cx, |s, cx| s.fail(error.to_string(), cx)),
+        }
     }
 
     pub fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -643,6 +694,11 @@ impl SchemaScreen {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let look = *Look::global(cx);
+        let chosen = if self.tab == TableTab::Fields {
+            self.grid.read(cx).chosen_count()
+        } else {
+            0
+        };
         div()
             .flex_none()
             .px(look.grid(4))
@@ -680,7 +736,8 @@ impl SchemaScreen {
                             .text_color(look.c(|p| p.text_muted))
                             .truncate()
                             .child(SharedString::from(label))
-                    })),
+                    }))
+                    .when(chosen > 1, |this| this.child(chosen_caption(chosen, &look))),
             )
             .child(
                 icon_button("table-add-field", IconName::Plus, "Add field")
@@ -702,16 +759,7 @@ impl SchemaScreen {
                 icon_button("table-details", IconName::PanelRight, "Details")
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleInspector), cx)),
             )
-            .child(
-                icon_button("table-more", IconName::Ellipsis, "More").dropdown_menu(
-                    |menu, _, _| {
-                        menu.menu("Copy as .df", Box::new(CopyTableDf))
-                            .menu("Copy as temp-table", Box::new(CopyTempTable))
-                            .menu("Paste fields", Box::new(PasteFields))
-                            .menu("Duplicate table", Box::new(DuplicateTable))
-                    },
-                ),
-            )
+            .child(more_menu())
     }
 
     fn tabs(&self, table: &TableView, cx: &mut Context<Self>) -> impl IntoElement {
@@ -979,4 +1027,31 @@ impl Render for SchemaScreen {
                 )
             })
     }
+}
+
+/// How many fields are chosen, beside the name of the table.
+fn chosen_caption(chosen: usize, look: &Look) -> impl IntoElement + use<> {
+    div()
+        .id("fields-chosen")
+        .test_support()
+        .role(Role::Status)
+        .aria_label(SharedString::from(format!("{chosen} fields chosen")))
+        .flex_none()
+        .text_sm()
+        .text_color(look.c(|p| p.accent))
+        .child(SharedString::from(format!("{chosen} chosen")))
+}
+
+fn more_menu() -> impl IntoElement {
+    icon_button("table-more", IconName::Ellipsis, "More").dropdown_menu(|menu, _, _| {
+        menu.menu("Copy as .df", Box::new(CopyTableDf))
+            .menu("Copy as temp-table", Box::new(CopyTempTable))
+            .menu("Copy as JSON", Box::new(CopyTableJson))
+            .menu("Duplicate table", Box::new(DuplicateTable))
+            .separator()
+            .menu("Copy fields", Box::new(CopyFields))
+            .menu("Paste fields", Box::new(PasteFields))
+            .menu("Move fields up", Box::new(MoveUp))
+            .menu("Move fields down", Box::new(MoveDown))
+    })
 }

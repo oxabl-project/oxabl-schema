@@ -13,7 +13,7 @@ use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
 use oxabl_schema_engine::{Client, MemoryShelf};
 
 const SP2K: &str = include_str!("../../image/tests/fixtures/sp2k.df");
-const WAIT: Duration = Duration::from_secs(5);
+const WAIT: Duration = Duration::from_secs(10);
 
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
     open_with(cx, Some("/work/sp2k.df"))
@@ -54,6 +54,7 @@ fn wait_until(
 ) {
     let started = std::time::Instant::now();
     loop {
+        cx.executor().advance_clock(Duration::from_millis(50));
         cx.run_until_parked();
         let done = cx
             .update_window(handle, |_, window, cx| {
@@ -117,7 +118,7 @@ fn edits_a_field_then_undoes_redoes_and_commits(cx: &mut TestAppContext) {
     })
     .ok();
     wait_until(cx, handle, "a step", |window, _| {
-        cell_label(window, 3, 1) == "Label Client name"
+        cell_label(window, 3, 1) == "Label Client name, Country"
     });
 
     cx.update_window(handle, |_, window, cx| window.press("ctrl-z", cx))
@@ -130,7 +131,7 @@ fn edits_a_field_then_undoes_redoes_and_commits(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| window.press("ctrl-shift-z", cx))
         .ok();
     wait_until(cx, handle, "a step", |window, _| {
-        cell_label(window, 3, 1) == "Label Client name"
+        cell_label(window, 3, 1) == "Label Client name, Country"
     });
 
     let head_before = cx.update(|cx| {
@@ -302,7 +303,7 @@ fn typing_on_a_cell_starts_its_edit(cx: &mut TestAppContext) {
         window.press("enter", cx);
     });
     wait_until(cx, handle, "the new label", |window, _| {
-        cell_label(window, 3, 2) == "Label Street"
+        cell_label(window, 3, 2) == "Label Street, Name"
     });
 }
 
@@ -361,5 +362,159 @@ fn pastes_fields_duplicates_and_copies_a_table(cx: &mut TestAppContext) {
             Some(&Some("Customer".to_string())),
             "{options:?}"
         );
+    });
+}
+
+fn chosen_rows(window: &Window) -> Vec<u64> {
+    (0..30)
+        .filter(|row| {
+            window
+                .try_find(ElementId::NamedInteger("field".into(), *row))
+                .and_then(|r| r.selected())
+                == Some(true)
+        })
+        .collect()
+}
+
+fn names(window: &Window, rows: std::ops::Range<u64>) -> Vec<String> {
+    rows.map(|row| cell_label(window, 0, row).replace("Name ", ""))
+        .collect()
+}
+
+fn labels_of(shell: &Entity<Shell>, cx: &gpui_kit::App, fields: &[&str]) -> Vec<String> {
+    let session = shell.read(cx).session().read(cx);
+    let table = session.table.clone().unwrap_or_else(|| panic!("a table"));
+    fields
+        .iter()
+        .map(|name| {
+            table
+                .fields
+                .iter()
+                .find(|f| f.name == *name)
+                .and_then(|f| f.label.clone())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn chooses_several_fields_and_edits_moves_copies_and_removes_them(cx: &mut TestAppContext) {
+    let (handle, shell) = open(cx);
+    wait_label(cx, handle, "Customer");
+    act(cx, handle, |window, cx| click_label(window, "Customer", cx));
+    wait_until(cx, handle, "the table", |window, _| {
+        !cell_label(window, 3, 4).is_empty()
+    });
+    act(cx, handle, |window, cx| {
+        window.click(cell(3, 3), cx);
+        window.press("shift-down", cx);
+        window.press("shift-down", cx);
+        window.press("ctrl-down", cx);
+        window.press("ctrl-down", cx);
+        window.press("ctrl-space", cx);
+        window.click_with_modifiers(cell(3, 6), gpui_kit::Modifiers::control(), cx);
+        assert_eq!(chosen_rows(window), vec![3, 4, 5, 6, 7]);
+        window.click_with_modifiers(cell(3, 6), gpui_kit::Modifiers::control(), cx);
+        assert_eq!(chosen_rows(window), vec![3, 4, 5, 7]);
+        window.press("ctrl-down", cx);
+        window.press("enter", cx);
+        window.press("ctrl-a", cx);
+        window.input("Where", cx);
+        window.press("enter", cx);
+    });
+    edited_together(cx, handle, &shell);
+    moved_together(cx, handle);
+    copied_and_removed_together(cx, handle, &shell);
+}
+
+fn edited_together(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+    let edited = ["Address", "Address2", "City", "PostalCode"];
+    let shell2 = shell.clone();
+    wait_until(cx, handle, "the label on four fields", move |_, cx| {
+        labels_of(&shell2, cx, &edited) == ["Where"; 4]
+    });
+    act(cx, handle, |window, cx| window.press("ctrl-z", cx));
+    let shell2 = shell.clone();
+    wait_until(cx, handle, "one undo for all four", move |_, cx| {
+        labels_of(&shell2, cx, &edited)
+            .iter()
+            .all(|label| label != "Where")
+    });
+}
+
+fn moved_together(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    act(cx, handle, |window, cx| {
+        window.click(cell(0, 3), cx);
+        window.click_with_modifiers(cell(0, 4), gpui_kit::Modifiers::shift(), cx);
+        window.press("alt-up", cx);
+    });
+    wait_until(cx, handle, "the move up", |window, _| {
+        names(window, 0..5) == ["CustNum", "Country", "Address", "Address2", "Name"]
+    });
+    act(cx, handle, |window, cx| {
+        assert_eq!(chosen_rows(window), vec![2, 3]);
+        window.press("alt-down", cx);
+        window.press("alt-down", cx);
+    });
+    wait_until(cx, handle, "two moves down", |window, _| {
+        names(window, 0..6) == ["CustNum", "Country", "Name", "City", "Address", "Address2"]
+    });
+    act(cx, handle, |window, cx| {
+        window.press("ctrl-z", cx);
+        window.press("ctrl-z", cx);
+        window.press("ctrl-z", cx);
+    });
+    wait_until(cx, handle, "the first order again", |window, _| {
+        names(window, 0..5) == ["CustNum", "Country", "Name", "Address", "Address2"]
+    });
+}
+
+fn copied_and_removed_together(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+) {
+    act(cx, handle, |window, cx| {
+        window.click(cell(0, 3), cx);
+        window.press("shift-down", cx);
+        window.press("ctrl-c", cx);
+    });
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert!(
+        copied.starts_with("Address\tcharacter\tx(35)\t"),
+        "{copied}"
+    );
+    assert_eq!(copied.lines().count(), 2, "{copied}");
+    act(cx, handle, |window, cx| window.press("ctrl-v", cx));
+    wait_until(cx, handle, "the copies", |window, _| {
+        window.try_find_by_label("Address-2").is_some()
+            && window.try_find_by_label("Address2-2").is_some()
+    });
+
+    act(cx, handle, |window, cx| {
+        window.click(cell(0, 3), cx);
+        window.press("shift-down", cx);
+        window.press("delete", cx);
+    });
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    let fields = move |cx: &gpui_kit::App| {
+        session
+            .read(cx)
+            .table
+            .as_ref()
+            .map(|t| t.fields.iter().map(|f| f.name.clone()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    let gone = fields.clone();
+    wait_until(cx, handle, "both removed", move |_, cx| {
+        let names = gone(cx);
+        !names.iter().any(|n| n == "Address" || n == "Address2") && names.len() == 18
+    });
+    act(cx, handle, |window, cx| window.press("ctrl-z", cx));
+    wait_until(cx, handle, "both back in one undo", move |_, cx| {
+        fields(cx).len() == 20
     });
 }

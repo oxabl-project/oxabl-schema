@@ -54,6 +54,10 @@ pub struct Shell {
     /// The project that the window title names.
     titled: Option<String>,
     focus: FocusHandle,
+    /// The screen's own region, where the focus rests after a change of screen.
+    screen_focus: FocusHandle,
+    /// Where the focus was before the palette opened.
+    before_palette: Option<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -100,7 +104,8 @@ impl Shell {
             }),
         ];
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+        let screen_focus = cx.focus_handle();
+        window.focus(&screen_focus, cx);
         let started = options.started;
         let trace = options.trace;
         let file = options.file;
@@ -141,6 +146,8 @@ impl Shell {
             connection_seen: None,
             titled: None,
             focus,
+            screen_focus,
+            before_palette: None,
             _subscriptions: subscriptions,
         }
     }
@@ -236,8 +243,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.palette_open = false;
-        window.focus(&self.focus, cx);
+        if let PaletteEvent::GoTo(_) = event {
+            self.before_palette = Some(self.screen_focus.clone());
+        }
+        if self.palette_open {
+            self.close_palette(window, cx);
+        }
         if let PaletteEvent::GoTo(object) = event {
             self.go(Screen::Schema, window, cx);
             let object = object.clone();
@@ -246,6 +257,38 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    /// The screen, named for a screen reader; the focus rests here after a change.
+    fn screen_region(&self, content: AnyElement, cx: &App) -> impl IntoElement + use<> {
+        div()
+            .id("screen")
+            .test_support()
+            .track_focus(&self.screen_focus)
+            .role(Role::Group)
+            .aria_label(self.screen_name(cx))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(content)
+    }
+
+    fn screen_name(&self, cx: &App) -> &'static str {
+        if self.screen.needs_project() && self.session.read(cx).project.is_none() {
+            "Start"
+        } else {
+            self.screen.name()
+        }
+    }
+
+    /// Puts the focus back where it was before the palette opened.
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_open = false;
+        let focus = self
+            .before_palette
+            .take()
+            .unwrap_or_else(|| self.screen_focus.clone());
+        window.focus(&focus, cx);
     }
 
     fn set_look(
@@ -363,7 +406,7 @@ impl Shell {
 
     fn go(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
         if self.screen != screen {
-            window.focus(&self.focus, cx);
+            window.focus(&self.screen_focus, cx);
         }
         self.screen = screen;
         if screen == Screen::Guide {
@@ -493,12 +536,13 @@ impl Shell {
     }
 
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette_open = !self.palette_open;
         if self.palette_open {
+            self.close_palette(window, cx);
+        } else {
+            self.palette_open = true;
+            self.before_palette = window.focused(cx);
             self.palette
                 .update(cx, |palette, cx| palette.reset(window, cx));
-        } else {
-            window.focus(&self.focus, cx);
         }
         cx.notify();
     }
@@ -655,6 +699,24 @@ impl Shell {
             .on_action(cx.listener(|this, _: &PasteFields, w, cx| {
                 this.with_schema(w, cx, SchemaScreen::paste_fields)
             }))
+    }
+
+    fn register_field_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
+        root.on_action(cx.listener(|this, _: &CopyTableJson, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::copy_json)
+        }))
+        .on_action(cx.listener(|this, _: &CopyFields, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::copy_fields)
+        }))
+        .on_action(cx.listener(|this, _: &SelectAll, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::choose_all_fields)
+        }))
+        .on_action(cx.listener(|this, _: &MoveUp, w, cx| {
+            this.with_schema(w, cx, |s, w, cx| s.move_fields(false, w, cx))
+        }))
+        .on_action(cx.listener(|this, _: &MoveDown, w, cx| {
+            this.with_schema(w, cx, |s, w, cx| s.move_fields(true, w, cx))
+        }))
     }
 
     fn register_view_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
@@ -984,8 +1046,6 @@ impl Render for Shell {
         let root = div()
             .id("shell")
             .test_support()
-            .role(Role::Application)
-            .aria_label("oxabl-schema")
             .key_context(actions::SHELL)
             .track_focus(&self.focus)
             .size_full()
@@ -995,6 +1055,7 @@ impl Render for Shell {
             .text_color(look.c(|p| p.text))
             .text_size(gpui_kit::rems(0.8125));
         let root = self.register_actions(root, cx);
+        let root = self.register_field_actions(root, cx);
         let root = self.register_view_actions(root, cx);
         root.on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
             if let Some(path) = paths.paths().first() {
@@ -1008,7 +1069,7 @@ impl Render for Shell {
                 .min_h_0()
                 .flex()
                 .child(self.rail(cx))
-                .child(div().flex_1().min_w_0().h_full().child(content))
+                .child(self.screen_region(content, cx))
                 .children(guide_panel),
         )
         .child(self.status_bar(cx))
@@ -1026,8 +1087,7 @@ impl Render for Shell {
                     .on_mouse_down(
                         gpui_kit::MouseButton::Left,
                         cx.listener(|this, _, w, cx| {
-                            this.palette_open = false;
-                            w.focus(&this.focus, cx);
+                            this.close_palette(w, cx);
                             cx.notify();
                         }),
                     )
