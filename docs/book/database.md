@@ -28,7 +28,7 @@ Give the path of your OpenEdge installation and of the database. For a database 
 
 Give the name of the container. The app reaches the runtime with `docker exec`.
 
-The app and the container must both see one folder, because large results go through files. Give the folder as the app sees it, and the same folder as the container sees it. The two paths can differ.
+The container needs no folder that it shares with the app. The app sends its program on the standard input of the session, and every result comes back the same way.
 
 ### On Windows
 
@@ -36,10 +36,11 @@ Give the path of the OpenEdge installation, such as the one under `C:\Progress`,
 
 ### The command
 
-The command is a list of words. Three kinds of word are replaced when the app starts it:
+The command is a list of words. Four kinds of word are replaced when the app starts it:
 
-- `{program}` is the program that the app runs in the session.
-- `{directory}` is the shared folder, as the session sees it.
+- `{program}` is the file of the program that the app runs in the session.
+- `{program_bytes}` is the size of the program. When the command holds it, the app first writes the program on the standard input, so the command can save it as `{program}`. This is how a container gets the program.
+- `{directory}` is the folder of the program, as the session sees it.
 - `{env:NAME}` is the value of the variable `NAME` in the environment of the app.
 
 A second command starts the session with no database. The app uses it to make the scratch database of a [simulation](migrations.md). If you leave it empty, the app uses the first command without its database options.

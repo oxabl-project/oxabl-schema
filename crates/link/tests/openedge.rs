@@ -74,6 +74,9 @@ impl Place {
 
 const SCHEMA: &str = include_str!("fixtures/shop.df");
 
+/// A table in areas that a new scratch database lacks.
+const AREAS: &str = "ADD TABLE \"Stock\"\n  AREA \"Data\"\n\nADD FIELD \"Qty\" OF \"Stock\" AS integer\n  FORMAT \">>9\"\n  INITIAL \"0\"\n  ORDER 10\n\nADD INDEX \"Qty\" ON \"Stock\"\n  AREA \"Index\"\n  PRIMARY\n  INDEX-FIELD \"Qty\" ASCENDING\n";
+
 const DATA: &str = r#"
 DEFINE VARIABLE i AS INTEGER NO-UNDO.
 DO i = 1 TO 120 TRANSACTION:
@@ -130,7 +133,7 @@ fn pages_and_search(link: &mut dyn Link) {
     assert_eq!(back.0, second.0);
     let search = SearchQuery {
         text: "red".into(),
-        tables: Vec::new(),
+        tables: vec!["Item".into(), "Visit".into()],
         limit: 100,
     };
     let found = link
@@ -196,6 +199,12 @@ fn a_scratch_database_takes_a_schema_and_rows() {
     println!("facts: {:?}", link.facts());
     assert!(link.facts().openedge_version.starts_with("12."));
     link.load(SCHEMA, &Cancel::default()).unwrap();
+    link.load(AREAS, &Cancel::default()).unwrap();
+    let dump = link.dump(&Cancel::default()).unwrap();
+    assert!(
+        dump.contains("AREA \"Data\"") && dump.contains("AREA \"Index\""),
+        "{dump}"
+    );
     let run = link.run(DATA, &Cancel::default()).unwrap();
     assert!(run.passed, "{}", run.output);
     let broken = link.run("FIND FIRST Nope.", &Cancel::default()).unwrap();

@@ -84,6 +84,71 @@ PROCEDURE doScratch:
     RUN sendLine("OK").
 END PROCEDURE.
 
+FUNCTION isAreaName RETURNS LOGICAL (INPUT pcName AS CHARACTER):
+    IF pcName = "" OR LENGTH(pcName) > 64 THEN RETURN FALSE.
+    RETURN TRIM(pcName, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-") = "".
+END FUNCTION.
+
+/* The areas that the .df file pcFile names and the scratch database lacks,
+   joined by tabs. */
+FUNCTION missingAreas RETURNS CHARACTER (INPUT pcFile AS CHARACTER):
+    DEFINE VARIABLE hArea  AS HANDLE    NO-UNDO.
+    DEFINE VARIABLE cLine  AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE cName  AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE cList  AS CHARACTER NO-UNDO INITIAL "".
+    DEFINE VARIABLE n      AS INTEGER   NO-UNDO.
+
+    hArea = dbBuffer("_Area").
+    IF hArea = ? THEN RETURN "".
+    INPUT STREAM sFile FROM VALUE(pcFile) NO-CONVERT.
+    REPEAT ON ENDKEY UNDO, LEAVE ON ERROR UNDO, LEAVE:
+        cLine = "".
+        IMPORT STREAM sFile UNFORMATTED cLine.
+        n = n + 1.
+        IF n > giListMax * 10 THEN LEAVE.
+        cLine = TRIM(cLine).
+        IF NOT (cLine BEGINS 'AREA "' OR cLine BEGINS 'LOB-AREA "') THEN NEXT.
+        IF NUM-ENTRIES(cLine, '"') < 3 THEN NEXT.
+        cName = ENTRY(2, cLine, '"').
+        IF NOT isAreaName(cName) OR LOOKUP(cName, cList, gcTab) > 0 THEN NEXT.
+        hArea:FIND-FIRST("WHERE _Area-name = " + QUOTER(cName), NO-LOCK) NO-ERROR.
+        IF NOT hArea:AVAILABLE THEN cList = cList + (IF cList = "" THEN "" ELSE gcTab) + cName.
+    END.
+    INPUT STREAM sFile CLOSE.
+    DELETE OBJECT hArea.
+    RETURN cList.
+END FUNCTION.
+
+/* Adds to the scratch database the areas that the .df file names, so that
+   a schema with its own areas loads. */
+PROCEDURE addAreas:
+    DEFINE INPUT PARAMETER pcFile AS CHARACTER NO-UNDO.
+
+    DEFINE VARIABLE cList AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE cSt   AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE cDb   AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE cDlc  AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE i     AS INTEGER   NO-UNDO.
+
+    cList = missingAreas(pcFile).
+    IF cList = "" OR INDEX(gcScratch, " ") > 0 THEN RETURN.
+    ASSIGN cSt = gcScratch + "/add.st" cDb = gcScratch + "/scratch"
+           cDlc = REPLACE(OS-GETENV("DLC"), "~\", "/").
+    OUTPUT STREAM sFile TO VALUE(cSt).
+    DO i = 1 TO NUM-ENTRIES(cList, gcTab):
+        PUT STREAM sFile UNFORMATTED 'd "' ENTRY(i, cList, gcTab) '",32;8 ' gcScratch SKIP.
+    END.
+    OUTPUT STREAM sFile CLOSE.
+    DISCONNECT "scratch" NO-ERROR.
+    IF OPSYS = "WIN32" THEN
+        OS-COMMAND SILENT VALUE('"' + shellWord(cDlc + "/bin/prostrct.bat") + " add "
+                                + shellWord(cDb) + " " + shellWord(cSt) + '"').
+    ELSE
+        OS-COMMAND SILENT VALUE(shellWord(cDlc + "/bin/prostrct") + " add " + shellWord(cDb)
+                                + " " + shellWord(cSt) + " >/dev/null 2>&1").
+    CONNECT VALUE("-db " + QUOTER(cDb) + " -1 -ld scratch") NO-ERROR.
+END PROCEDURE.
+
 PROCEDURE dropScratch:
     IF gcScratch = "" THEN RETURN.
     IF CONNECTED("scratch") THEN DISCONNECT "scratch" NO-ERROR.

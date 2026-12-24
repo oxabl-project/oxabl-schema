@@ -73,6 +73,7 @@ PROCEDURE doLoad:
         RUN refuseWith("The connection is read-only.").
         RETURN.
     END.
+    IF gcScratch <> "" THEN RUN addAreas(cFile).
     IF NUM-DBS < 1 THEN DO:
         OS-DELETE VALUE(cFile).
         RUN refuseWith("No database is connected.").

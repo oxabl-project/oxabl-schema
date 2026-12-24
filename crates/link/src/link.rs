@@ -273,6 +273,9 @@ impl Link for AblLink {
 
     fn load(&mut self, df: &str, cancel: &Cancel) -> Result<(), LinkError> {
         self.may_change()?;
+        if df.trim().is_empty() {
+            return Ok(());
+        }
         self.ask(
             &session::text_request("LOAD", df),
             LONG,
