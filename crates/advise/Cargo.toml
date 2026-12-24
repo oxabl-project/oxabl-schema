@@ -8,6 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+oxabl_common.workspace = true
 oxabl_schema.workspace = true
 oxabl_schema_api.workspace = true
 oxabl_schema_image.workspace = true
