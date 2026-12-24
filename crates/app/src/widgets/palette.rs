@@ -1,0 +1,165 @@
+//! The command palette: objects by name and every action with its shortcut.
+
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
+use gpui_kit::component::{IconName, IndexPath};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, Window, div};
+use oxabl_schema_api::{ObjectKind, ObjectName, SearchMatch};
+
+use crate::actions::PALETTE;
+use crate::session::Session;
+use crate::theme::Look;
+
+/// The most objects that one search shows.
+const MATCHES_MAX: u32 = 50;
+
+pub enum PaletteEvent {
+    GoTo(ObjectName),
+    Dismissed,
+}
+
+pub struct Palette {
+    state: Entity<CommandState>,
+    session: Entity<Session>,
+    matches: Vec<SearchMatch>,
+    /// Grows with every query, so that a late answer is dropped.
+    query: u64,
+}
+
+impl EventEmitter<PaletteEvent> for Palette {}
+
+impl Focusable for Palette {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.state.focus_handle(cx)
+    }
+}
+
+impl Palette {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Palette {
+            state: cx.new(|cx| CommandState::new(window, cx)),
+            session,
+            matches: Vec::new(),
+            query: 0,
+        }
+    }
+
+    pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.matches.clear();
+        self.state
+            .update(cx, |state, cx| state.set_query("", window, cx));
+        self.state.update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    fn search(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.query = self.query.wrapping_add(1);
+        let query = self.query;
+        if text.trim().is_empty() {
+            self.matches.clear();
+            cx.notify();
+            return;
+        }
+        let this = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.find(text.to_string(), MATCHES_MAX, cx, move |matches, cx| {
+                this.update(cx, |palette, cx| {
+                    if palette.query == query {
+                        palette.matches = matches;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            });
+        });
+    }
+
+    fn confirm(&mut self, index: IndexPath, cx: &mut Context<Self>) {
+        if index.section == 0 {
+            if let Some(found) = self.matches.get(index.row) {
+                cx.emit(PaletteEvent::GoTo(found.object.clone()));
+                return;
+            }
+        }
+        cx.emit(PaletteEvent::Dismissed);
+    }
+}
+
+fn object_label(object: &ObjectName) -> String {
+    match &object.table {
+        Some(table) => format!("{table}.{}", object.name),
+        None => object.name.clone(),
+    }
+}
+
+fn object_icon(kind: ObjectKind) -> IconName {
+    match kind {
+        ObjectKind::Table => IconName::LayoutDashboard,
+        ObjectKind::Sequence => IconName::ChevronsUpDown,
+        ObjectKind::Field => IconName::Minus,
+        ObjectKind::Index => IconName::SortAscending,
+    }
+}
+
+impl Render for Palette {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let has_project = self.session.read(cx).project.is_some();
+        let objects = CommandGroup::new()
+            .label("Objects")
+            .items(self.matches.iter().map(|m| {
+                CommandItem::new()
+                    .label(object_label(&m.object))
+                    .icon(object_icon(m.object.kind))
+                    .keywords([m.text.clone()])
+            }));
+        let commands = CommandGroup::new().label("Actions").items(
+            PALETTE
+                .iter()
+                .filter(|entry| has_project || !entry.project)
+                .map(|entry| {
+                    CommandItem::new()
+                        .label(entry.label)
+                        .action((entry.action)())
+                }),
+        );
+        let this = cx.entity().downgrade();
+        let this_query = this.clone();
+        let this_cancel = this.clone();
+        div()
+            .id("palette")
+            .test_support()
+            .role(Role::Dialog)
+            .aria_label("Command palette")
+            .w_full()
+            .max_w(look.grid(150))
+            .rounded(look.grid(2))
+            .shadow_lg()
+            .bg(look.c(|p| p.raised))
+            .border_1()
+            .border_color(look.c(|p| p.border_strong))
+            .child(
+                Command::new(&self.state)
+                    .group(objects)
+                    .group(commands)
+                    .placeholder("Find a table, a field or an action")
+                    .aria_label("Find")
+                    .max_h(look.grid(100))
+                    .bordered(false)
+                    .on_query(move |text, _, cx| {
+                        this_query
+                            .update(cx, |palette, cx| palette.search(text, cx))
+                            .ok();
+                    })
+                    .on_confirm(move |index, _, cx| {
+                        this.update(cx, |palette, cx| palette.confirm(index, cx))
+                            .ok();
+                    })
+                    .on_cancel(move |_, cx| {
+                        this_cancel
+                            .update(cx, |_, cx| cx.emit(PaletteEvent::Dismissed))
+                            .ok();
+                    }),
+            )
+    }
+}

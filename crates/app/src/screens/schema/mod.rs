@@ -1,0 +1,821 @@
+//! The schema: the list of objects, the table with its tabs, and the inspector.
+
+mod df;
+pub mod grid;
+pub mod indexes;
+pub mod inspector;
+pub mod objects;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::assets::IconName as Icons;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+use gpui_kit::component::input::{Editor, EditorState, Input, InputState};
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::{IconName, Sizable as _, WindowExt as _};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, Focusable as _, Role, SharedString, Subscription, Window,
+    div, px,
+};
+use oxabl_schema_api::{Edit, IndexFieldView, IndexView, ObjectKind, ObjectName, TableView};
+
+use self::grid::{FieldGrid, GridEvent};
+use self::indexes::{IndexEvent, IndexPanel};
+use self::inspector::{Inspector, Target};
+use self::objects::{ObjectList, ObjectsEvent};
+use crate::actions::{AddField, AddIndex, RemoveSelected, RenameSelected, ToggleInspector};
+use crate::session::{Selected, Session};
+use crate::theme::Look;
+use crate::widgets::{df_highlight, icon_button, quiet};
+
+/// Below this width the list of objects floats over the table.
+const NARROW_OBJECTS_PX: f32 = 900.0;
+/// Below this width the inspector floats over the table.
+const NARROW_INSPECTOR_PX: f32 = 1200.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableTab {
+    Fields,
+    Indexes,
+    Triggers,
+    Text,
+}
+
+const TABS: [TableTab; 4] = [
+    TableTab::Fields,
+    TableTab::Indexes,
+    TableTab::Triggers,
+    TableTab::Text,
+];
+
+impl TableTab {
+    fn title(self) -> &'static str {
+        match self {
+            TableTab::Fields => "Fields",
+            TableTab::Indexes => "Indexes",
+            TableTab::Triggers => "Triggers",
+            TableTab::Text => "Text",
+        }
+    }
+}
+
+/// Where to go once the table in view holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pending {
+    Field { name: String, edit: bool },
+    Index(String),
+}
+
+pub struct SchemaScreen {
+    session: Entity<Session>,
+    objects: Entity<ObjectList>,
+    grid: Entity<FieldGrid>,
+    indexes: Entity<IndexPanel>,
+    inspector: Entity<Inspector>,
+    text: Entity<EditorState>,
+    text_source: Option<Rc<TableView>>,
+    tab: TableTab,
+    show_objects: bool,
+    show_inspector: bool,
+    float_objects: bool,
+    float_inspector: bool,
+    pending: Option<Pending>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl SchemaScreen {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let objects = cx.new(|cx| ObjectList::new(session.clone(), window, cx));
+        let grid = cx.new(|cx| FieldGrid::new(session.clone(), window, cx));
+        let indexes = cx.new(|cx| IndexPanel::new(session.clone(), window, cx));
+        let inspector = cx.new(|cx| Inspector::new(session.clone(), window, cx));
+        let text = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx)
+                .language(df_highlight::LANGUAGE)
+                .line_number(true);
+            state.set_highlighter_factory(df_highlight::factory(), cx);
+            state
+        });
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &objects,
+                window,
+                |this, _, event: &ObjectsEvent, window, cx| match event {
+                    ObjectsEvent::Open => this.focus_table(window, cx),
+                },
+            ),
+            cx.subscribe(&grid, |this, _, event: &GridEvent, cx| match event {
+                GridEvent::Cursor(field) => {
+                    this.set_target(field.clone().map_or(Target::Table, Target::Field), cx)
+                }
+            }),
+            cx.subscribe(&indexes, |this, _, event: &IndexEvent, cx| match event {
+                IndexEvent::Cursor(index) => {
+                    this.set_target(index.clone().map_or(Target::Table, Target::Index), cx)
+                }
+            }),
+            cx.observe_in(&session, window, |this, _, window, cx| {
+                this.session_changed(window, cx)
+            }),
+        ];
+        SchemaScreen {
+            session,
+            objects,
+            grid,
+            indexes,
+            inspector,
+            text,
+            text_source: None,
+            tab: TableTab::Fields,
+            show_objects: true,
+            show_inspector: true,
+            float_objects: false,
+            float_inspector: false,
+            pending: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn set_target(&mut self, target: Target, cx: &mut Context<Self>) {
+        self.inspector
+            .update(cx, |inspector, cx| inspector.set_target(target, cx));
+    }
+
+    fn session_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let table = session.table.clone();
+        let selected = session.selected.clone();
+        match &selected {
+            Some(Selected::Sequence(name)) => self.set_target(Target::Sequence(name.clone()), cx),
+            Some(Selected::Table(_)) => {}
+            None => self.set_target(Target::None, cx),
+        }
+        let Some(table) = table else {
+            return;
+        };
+        let fresh = !self
+            .text_source
+            .as_ref()
+            .is_some_and(|t| Rc::ptr_eq(t, &table));
+        if fresh {
+            let same_table = self
+                .text_source
+                .as_ref()
+                .is_some_and(|t| t.name == table.name);
+            self.text_source = Some(table.clone());
+            let df = table.df.clone();
+            self.text
+                .update(cx, |text, cx| text.set_value(df, window, cx));
+            if !same_table {
+                let field = self.grid.read(cx).cursor_field(cx);
+                self.set_target(field.map_or(Target::Table, Target::Field), cx);
+            }
+        }
+        self.resolve_pending(&table, window, cx);
+        cx.notify();
+    }
+
+    fn resolve_pending(&mut self, table: &TableView, window: &mut Window, cx: &mut Context<Self>) {
+        match self.pending.clone() {
+            Some(Pending::Field { name, edit })
+                if table
+                    .fields
+                    .iter()
+                    .any(|f| f.name.eq_ignore_ascii_case(&name)) =>
+            {
+                self.pending = None;
+                self.tab = TableTab::Fields;
+                self.grid
+                    .update(cx, |grid, cx| grid.go_to(&name, edit, window, cx));
+            }
+            Some(Pending::Index(name))
+                if table
+                    .indexes
+                    .iter()
+                    .any(|i| i.name.eq_ignore_ascii_case(&name)) =>
+            {
+                self.pending = None;
+                self.tab = TableTab::Indexes;
+                self.indexes
+                    .update(cx, |panel, cx| panel.go_to(&name, window, cx));
+            }
+            _ => {}
+        }
+    }
+
+    fn focus_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.float_objects = false;
+        match self.tab {
+            TableTab::Indexes => self.indexes.focus_handle(cx).focus(window, cx),
+            _ => self.grid.focus_handle(cx).focus(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Opens an object from the palette.
+    pub fn go_to(&mut self, object: &ObjectName, window: &mut Window, cx: &mut Context<Self>) {
+        let (selected, pending) = match object.kind {
+            ObjectKind::Table => (Selected::Table(object.name.clone()), None),
+            ObjectKind::Sequence => (Selected::Sequence(object.name.clone()), None),
+            ObjectKind::Field => (
+                Selected::Table(object.table.clone().unwrap_or_default()),
+                Some(Pending::Field {
+                    name: object.name.clone(),
+                    edit: false,
+                }),
+            ),
+            ObjectKind::Index => (
+                Selected::Table(object.table.clone().unwrap_or_default()),
+                Some(Pending::Index(object.name.clone())),
+            ),
+        };
+        self.pending = pending;
+        self.session
+            .update(cx, |s, cx| s.select(Some(selected), cx));
+        if let Some(table) = self.session.read(cx).table.clone() {
+            self.resolve_pending(&table, window, cx);
+        }
+        self.focus_table(window, cx);
+    }
+
+    pub fn add_table(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let name = {
+            let session = self.session.read(cx);
+            let tables = session
+                .summary
+                .as_ref()
+                .map(|s| s.tables.iter().map(|t| t.name.clone()).collect::<Vec<_>>())
+                .unwrap_or_default();
+            df::fresh_name("new-table", tables.iter().map(String::as_str))
+        };
+        let edits = vec![Edit::Add {
+            df: df::new_table(&name),
+        }];
+        self.session.update(cx, |s, cx| {
+            s.edit_and_select(edits, Selected::Table(name), cx)
+        });
+    }
+
+    pub fn add_sequence(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let name = {
+            let session = self.session.read(cx);
+            let sequences = session
+                .summary
+                .as_ref()
+                .map(|s| {
+                    s.sequences
+                        .iter()
+                        .map(|q| q.name.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            df::fresh_name("new-sequence", sequences.iter().map(String::as_str))
+        };
+        let edits = vec![Edit::Add {
+            df: df::new_sequence(&name),
+        }];
+        self.session.update(cx, |s, cx| {
+            s.edit_and_select(edits, Selected::Sequence(name), cx)
+        });
+    }
+
+    pub fn add_field(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = self.session.read(cx).table.clone() else {
+            return;
+        };
+        let name = df::fresh_name("new-field", table.fields.iter().map(|f| f.name.as_str()));
+        let order = table
+            .fields
+            .iter()
+            .filter_map(|f| f.order)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(10);
+        self.tab = TableTab::Fields;
+        self.pending = Some(Pending::Field {
+            name: name.clone(),
+            edit: true,
+        });
+        let edits = vec![Edit::Add {
+            df: df::new_field(&table.name, &name, order),
+        }];
+        self.session.update(cx, |s, cx| s.edit(edits, cx));
+    }
+
+    pub fn add_index(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = self.session.read(cx).table.clone() else {
+            return;
+        };
+        let Some(first) = table.fields.first() else {
+            self.session
+                .update(cx, |s, cx| s.fail("Add a field first.", cx));
+            return;
+        };
+        let name = df::fresh_name("new-index", table.indexes.iter().map(|i| i.name.as_str()));
+        let index = IndexView {
+            name: name.clone(),
+            primary: false,
+            unique: false,
+            word: false,
+            inactive: false,
+            area: table.area.clone(),
+            description: None,
+            fields: vec![IndexFieldView {
+                name: first.name.clone(),
+                ascending: true,
+                abbreviated: false,
+            }],
+        };
+        self.tab = TableTab::Indexes;
+        self.pending = Some(Pending::Index(name));
+        let edits = vec![Edit::Add {
+            df: df::index_text(&table.name, &index),
+        }];
+        self.session.update(cx, |s, cx| s.edit(edits, cx));
+    }
+
+    /// The object that remove and rename act on: the focused row, or the table.
+    fn focused_object(&self, window: &Window, cx: &App) -> Option<ObjectName> {
+        let session = self.session.read(cx);
+        let selected = session.selected.clone()?;
+        let in_objects = self.objects.focus_handle(cx).contains_focused(window, cx);
+        let table = match (&selected, in_objects) {
+            (Selected::Sequence(_), _) | (_, true) => return Some(selected.object()),
+            (Selected::Table(name), false) => name.clone(),
+        };
+        match self.tab {
+            TableTab::Fields => self
+                .grid
+                .read(cx)
+                .cursor_field(cx)
+                .map(|f| df::field(&table, &f)),
+            TableTab::Indexes => self
+                .indexes
+                .read(cx)
+                .cursor_index()
+                .map(|i| df::index(&table, &i)),
+            _ => Some(selected.object()),
+        }
+    }
+
+    pub fn remove_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(object) = self.focused_object(window, cx) else {
+            return;
+        };
+        self.session
+            .update(cx, |s, cx| s.edit(vec![Edit::Remove { object }], cx));
+    }
+
+    pub fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(object) = self.focused_object(window, cx) else {
+            return;
+        };
+        if object.kind == ObjectKind::Field {
+            let name = object.name.clone();
+            self.grid
+                .update(cx, |grid, cx| grid.go_to(&name, true, window, cx));
+            return;
+        }
+        rename_dialog(self.session.clone(), object, window, cx);
+    }
+
+    pub fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_narrow_objects(window, cx) {
+            self.float_objects = true;
+        } else {
+            self.show_objects = true;
+        }
+        let filter = self.objects.read(cx).filter_focus(cx);
+        filter.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn toggle_objects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_narrow_objects(window, cx) {
+            self.float_objects = !self.float_objects;
+        } else {
+            self.show_objects = !self.show_objects;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_narrow_inspector(window, cx) {
+            self.float_inspector = !self.float_inspector;
+        } else {
+            self.show_inspector = !self.show_inspector;
+        }
+        cx.notify();
+    }
+
+    /// Closes a floating panel. Returns whether one was open.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.float_objects || self.float_inspector;
+        self.float_objects = false;
+        self.float_inspector = false;
+        cx.notify();
+        open
+    }
+
+    fn is_narrow_objects(&self, window: &Window, cx: &App) -> bool {
+        narrow(NARROW_OBJECTS_PX, window, cx)
+    }
+
+    fn is_narrow_inspector(&self, window: &Window, cx: &App) -> bool {
+        narrow(NARROW_INSPECTOR_PX, window, cx)
+    }
+
+    fn apply_text(&mut self, cx: &mut Context<Self>) {
+        let Some(table) = self.text_source.clone() else {
+            return;
+        };
+        let text = self.text.read(cx).value().to_string();
+        if text == table.df {
+            return;
+        }
+        let object = ObjectName {
+            kind: ObjectKind::Table,
+            table: None,
+            name: table.name.clone(),
+        };
+        self.session.update(cx, |s, cx| {
+            s.edit(vec![Edit::Replace { object, df: text }], cx)
+        });
+    }
+}
+
+/// Whether the window is narrower than `threshold` at the current text scale.
+fn narrow(threshold: f32, window: &Window, cx: &App) -> bool {
+    let scale = f32::from(Look::global(cx).scale) / 100.0;
+    window.viewport_size().width < px(threshold * scale)
+}
+
+fn rename_dialog(session: Entity<Session>, object: ObjectName, window: &mut Window, cx: &mut App) {
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(object.name.clone()));
+    let first = Cell::new(true);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if first.replace(false) {
+            input.focus_handle(cx).focus(window, cx);
+        }
+        let look = *Look::global(cx);
+        let input_ok = input.clone();
+        let session = session.clone();
+        let object = object.clone();
+        dialog
+            .title("Rename")
+            .w(look.grid(100))
+            .child(Input::new(&input).id("rename-input").aria_label("New name"))
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|button| button.label("Cancel").ghost()))
+                    .child(
+                        DialogAction::new()
+                            .child(Button::new("rename-ok").label("Rename").primary()),
+                    ),
+            )
+            .on_ok(move |_, _, cx| {
+                let name = input_ok.read(cx).value().trim().to_string();
+                if name.is_empty() {
+                    return false;
+                }
+                if name != object.name {
+                    let then = match object.kind {
+                        ObjectKind::Sequence => Selected::Sequence(name.clone()),
+                        _ => Selected::Table(name.clone()),
+                    };
+                    let edits = vec![Edit::Rename {
+                        object: object.clone(),
+                        new_name: name,
+                    }];
+                    session.update(cx, |s, cx| s.edit_and_select(edits, then, cx));
+                }
+                true
+            })
+    });
+}
+
+impl SchemaScreen {
+    fn table_header(
+        &self,
+        table: &TableView,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let look = *Look::global(cx);
+        div()
+            .flex_none()
+            .px(look.grid(4))
+            .pt(look.grid(3))
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .when(narrow, |this| {
+                this.child(
+                    icon_button("show-objects", IconName::PanelLeftOpen, "Tables")
+                        .on_click(cx.listener(|this, _, w, cx| this.toggle_objects(w, cx))),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_baseline()
+                    .gap(look.grid(2))
+                    .child(
+                        div()
+                            .id("table-name")
+                            .test_support()
+                            .role(Role::Heading)
+                            .aria_label(SharedString::from(table.name.clone()))
+                            .text_lg()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(SharedString::from(table.name.clone())),
+                    )
+                    .children(table.label.clone().map(|label| {
+                        div()
+                            .text_sm()
+                            .text_color(look.c(|p| p.text_muted))
+                            .truncate()
+                            .child(SharedString::from(label))
+                    })),
+            )
+            .child(
+                icon_button("table-add-field", IconName::Plus, "Add field")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(AddField), cx)),
+            )
+            .child(
+                icon_button("table-add-index", IconName::SortAscending, "Add index")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(AddIndex), cx)),
+            )
+            .child(
+                icon_button("table-rename", Icons::Pencil, "Rename")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(RenameSelected), cx)),
+            )
+            .child(
+                icon_button("table-remove", Icons::Trash, "Remove")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(RemoveSelected), cx)),
+            )
+            .child(
+                icon_button("table-details", IconName::PanelRight, "Details")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleInspector), cx)),
+            )
+    }
+
+    fn tabs(&self, table: &TableView, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let selected = TABS.iter().position(|t| *t == self.tab).unwrap_or(0);
+        let counts = [
+            table.fields.len(),
+            table.indexes.len(),
+            table.triggers.len(),
+        ];
+        div().flex_none().px(look.grid(3)).pt(look.grid(2)).child(
+            TabBar::new("table-tabs")
+                .underline()
+                .small()
+                .selected_index(selected)
+                .children(TABS.iter().enumerate().map(|(at, tab)| {
+                    let label = match counts.get(at) {
+                        Some(n) => format!("{} {n}", tab.title()),
+                        None => tab.title().to_string(),
+                    };
+                    Tab::new().label(label).aria_label(tab.title())
+                }))
+                .on_click(cx.listener(|this, at: &usize, _, cx| {
+                    this.tab = TABS[(*at).min(TABS.len() - 1)];
+                    cx.notify();
+                })),
+        )
+    }
+
+    fn triggers(&self, table: &TableView, cx: &App) -> AnyElement {
+        let look = *Look::global(cx);
+        if table.triggers.is_empty() {
+            return quiet("No triggers.", cx).into_any_element();
+        }
+        div()
+            .id("triggers")
+            .test_support()
+            .role(Role::List)
+            .aria_label("Triggers")
+            .p(look.grid(4))
+            .flex()
+            .flex_col()
+            .gap(look.grid(2))
+            .children(table.triggers.iter().map(|t| {
+                div()
+                    .flex()
+                    .gap(look.grid(3))
+                    .text_sm()
+                    .child(
+                        div()
+                            .w(look.grid(24))
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .child(SharedString::from(t.event.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .child(SharedString::from(t.procedure.clone().unwrap_or_default())),
+                    )
+                    .child(
+                        div()
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(if t.overridable {
+                                "override"
+                            } else {
+                                "no override"
+                            }),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    fn text_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let changed = self
+            .text_source
+            .as_ref()
+            .is_some_and(|t| self.text.read(cx).value() != t.df.as_str());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div().flex_1().min_h_0().p(look.grid(2)).child(
+                    Editor::new(&self.text)
+                        .aria_label("Text of the table")
+                        .h_full()
+                        .bordered(false),
+                ),
+            )
+            .when(changed, |this| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .p(look.grid(2))
+                        .flex()
+                        .justify_end()
+                        .gap(look.grid(2))
+                        .child(
+                            Button::new("text-revert")
+                                .label("Revert")
+                                .ghost()
+                                .small()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Some(t) = this.text_source.clone() {
+                                        this.text.update(cx, |text, cx| {
+                                            text.set_value(t.df.clone(), window, cx)
+                                        });
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("text-apply")
+                                .label("Apply")
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| this.apply_text(cx))),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn center(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+        let session = self.session.read(cx);
+        let selected = session.selected.clone();
+        let table = session.table.clone();
+        let look = *Look::global(cx);
+        match (selected, table) {
+            (None, _) => div()
+                .flex()
+                .items_center()
+                .gap(look.grid(2))
+                .p(look.grid(3))
+                .when(narrow, |this| {
+                    this.child(
+                        icon_button("show-objects", IconName::PanelLeftOpen, "Tables")
+                            .on_click(cx.listener(|this, _, w, cx| this.toggle_objects(w, cx))),
+                    )
+                })
+                .child(quiet("Pick a table.", cx))
+                .into_any_element(),
+            (Some(Selected::Sequence(name)), _) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .px(look.grid(4))
+                        .pt(look.grid(3))
+                        .flex()
+                        .items_center()
+                        .gap(look.grid(2))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_lg()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .child(SharedString::from(name)),
+                        )
+                        .child(
+                            icon_button("sequence-rename", Icons::Pencil, "Rename").on_click(
+                                |_, w, cx| w.dispatch_action(Box::new(RenameSelected), cx),
+                            ),
+                        )
+                        .child(
+                            icon_button("sequence-remove", Icons::Trash, "Remove").on_click(
+                                |_, w, cx| w.dispatch_action(Box::new(RemoveSelected), cx),
+                            ),
+                        ),
+                )
+                .child(div().max_w(look.grid(120)).child(self.inspector.clone()))
+                .into_any_element(),
+            (Some(Selected::Table(_)), None) => quiet("Loading…", cx).into_any_element(),
+            (Some(Selected::Table(_)), Some(table)) => {
+                let body = match self.tab {
+                    TableTab::Fields => self.grid.clone().into_any_element(),
+                    TableTab::Indexes => self.indexes.clone().into_any_element(),
+                    TableTab::Triggers => self.triggers(&table, cx),
+                    TableTab::Text => self.text_tab(cx),
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.table_header(&table, narrow, cx))
+                    .child(self.tabs(&table, cx))
+                    .child(div().flex_1().min_h_0().child(body))
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+fn panel(
+    id: &'static str,
+    width: u16,
+    left: bool,
+    floating: bool,
+    cx: &App,
+) -> impl IntoElement + ParentElement + use<> {
+    let look = *Look::global(cx);
+    div()
+        .id(id)
+        .test_support()
+        .flex_none()
+        .w(look.grid(width))
+        .h_full()
+        .bg(look.c(|p| p.surface))
+        .border_color(look.c(|p| p.border))
+        .when(left, |this| this.border_r_1())
+        .when(!left, |this| this.border_l_1())
+        .when(floating, |this| {
+            let this = this.absolute().top_0().bottom_0().shadow_lg();
+            if left { this.left_0() } else { this.right_0() }
+        })
+}
+
+impl Render for SchemaScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow_objects = self.is_narrow_objects(window, cx);
+        let narrow_inspector = self.is_narrow_inspector(window, cx);
+        let is_table = matches!(self.session.read(cx).selected, Some(Selected::Table(_)));
+        let objects_docked = !narrow_objects && self.show_objects;
+        let objects_floating = narrow_objects && self.float_objects;
+        let inspector_docked = is_table && !narrow_inspector && self.show_inspector;
+        let inspector_floating = is_table && narrow_inspector && self.float_inspector;
+        let center = self.center(narrow_objects, cx);
+        div()
+            .id("schema")
+            .test_support()
+            .relative()
+            .size_full()
+            .flex()
+            .when(objects_docked, |this| {
+                this.child(panel("objects-panel", 64, true, false, cx).child(self.objects.clone()))
+            })
+            .child(div().flex_1().min_w_0().h_full().child(center))
+            .when(inspector_docked, |this| {
+                this.child(
+                    panel("inspector-panel", 72, false, false, cx).child(self.inspector.clone()),
+                )
+            })
+            .when(objects_floating, |this| {
+                this.child(panel("objects-panel", 64, true, true, cx).child(self.objects.clone()))
+            })
+            .when(inspector_floating, |this| {
+                this.child(
+                    panel("inspector-panel", 72, false, true, cx).child(self.inspector.clone()),
+                )
+            })
+    }
+}

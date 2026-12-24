@@ -7,6 +7,14 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+name = "oxabl_schema_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oxabl-schema"
+path = "src/main.rs"
+
 [features]
 driver = ["gpui-kit/driver"]
 
@@ -17,7 +25,23 @@ oxabl_schema_docs.workspace = true
 oxabl_schema_engine.workspace = true
 oxabl_schema_link.workspace = true
 oxabl_schema_mcp.workspace = true
+oxabl_schema_migrate.workspace = true
 oxabl_schema_store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+oxabl_schema_engine = { workspace = true, features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile.workspace = true
+oxabl_schema_fake_avm = { path = "../fake_avm" }
+
+[[test]]
+name = "shots"
+path = "tests/shots.rs"
+harness = false
+test = false
 
 [lints]
 workspace = true

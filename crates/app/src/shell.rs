@@ -1,0 +1,775 @@
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::assets::IconName as Icons;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, PathPromptOptions,
+    Role, SharedString, Subscription, Window, div, px,
+};
+use oxabl_schema_api::{Command, ConnectionState};
+use oxabl_schema_engine::Client;
+
+use crate::Options;
+use crate::actions::{self, *};
+use crate::screens::changes::ChangesScreen;
+use crate::screens::data::DataScreen;
+use crate::screens::diagram::DiagramScreen;
+use crate::screens::guide::GuideScreen;
+use crate::screens::health::HealthScreen;
+use crate::screens::schema::SchemaScreen;
+use crate::screens::settings::SettingsScreen;
+use crate::screens::versions::VersionsScreen;
+use crate::screens::{Screen, start};
+use crate::session::{Session, SessionEvent};
+use crate::settings::Settings;
+use crate::theme::{self, Appearance, Look, SCALE_MAX, SCALE_MIN, SCALE_STEP};
+use crate::widgets::palette::{Palette, PaletteEvent};
+use crate::widgets::{commit, count, icon_button};
+
+/// The window: title bar, navigation rail, the screen, and status bar.
+pub struct Shell {
+    session: Entity<Session>,
+    settings: Settings,
+    settings_path: Option<PathBuf>,
+    screen: Screen,
+    screens: Screens,
+    palette: Entity<Palette>,
+    palette_open: bool,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Default)]
+struct Screens {
+    schema: Option<Entity<SchemaScreen>>,
+    changes: Option<Entity<ChangesScreen>>,
+    versions: Option<Entity<VersionsScreen>>,
+    diagram: Option<Entity<DiagramScreen>>,
+    data: Option<Entity<DataScreen>>,
+    health: Option<Entity<HealthScreen>>,
+    guide: Option<Entity<GuideScreen>>,
+    settings: Option<Entity<SettingsScreen>>,
+}
+
+impl Focusable for Shell {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Shell {
+    pub fn new(
+        client: Client,
+        options: Options,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let settings = Settings::load(options.settings.as_deref());
+        theme::apply(settings.appearance, settings.scale, Some(window), cx);
+        let session = cx.new(|cx| Session::new(client, cx));
+        let palette = cx.new(|cx| Palette::new(session.clone(), window, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(&session, window, Self::on_session),
+            cx.subscribe_in(&palette, window, Self::on_palette),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                if this.settings.appearance == Appearance::System {
+                    theme::apply(Appearance::System, this.settings.scale, Some(window), cx);
+                }
+            }),
+        ];
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let started = options.started;
+        let trace = options.trace;
+        let file = options.file;
+        if trace {
+            cx.on_next_frame(window, move |_, _, _| {
+                eprintln!("first frame after {} ms", started.elapsed().as_millis());
+            });
+        }
+        if let Some(file) = file {
+            cx.spawn_in(window, async move |this, cx| {
+                this.update_in(cx, |this, window, cx| this.open_path(&file, window, cx))
+                    .ok();
+            })
+            .detach();
+        }
+        Shell {
+            session,
+            settings,
+            settings_path: options.settings,
+            screen: Screen::Schema,
+            screens: Screens::default(),
+            palette,
+            palette_open: false,
+            focus,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    #[must_use]
+    pub fn session(&self) -> &Entity<Session> {
+        &self.session
+    }
+
+    #[must_use]
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+
+    #[must_use]
+    pub fn schema(&self) -> Option<&Entity<SchemaScreen>> {
+        self.screens.schema.as_ref()
+    }
+
+    fn on_session(
+        &mut self,
+        _: &Entity<Session>,
+        event: &SessionEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SessionEvent::Failed(failure) => {
+                window.push_notification(Notification::error(failure.message.clone()), cx);
+            }
+            SessionEvent::Opened => {
+                self.screen = Screen::Schema;
+            }
+            SessionEvent::Closed => window.set_window_title("oxabl-schema"),
+            SessionEvent::Committed(id) => {
+                let text = format!("Version {} made.", id.0);
+                window.push_notification(Notification::success(text), cx);
+            }
+            SessionEvent::Changed => {}
+        }
+        cx.notify();
+    }
+
+    fn on_palette(
+        &mut self,
+        _: &Entity<Palette>,
+        event: &PaletteEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_open = false;
+        window.focus(&self.focus, cx);
+        if let PaletteEvent::GoTo(object) = event {
+            self.go(Screen::Schema, window, cx);
+            let object = object.clone();
+            if let Some(schema) = self.screens.schema.clone() {
+                schema.update(cx, |schema, cx| schema.go_to(&object, window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_settings(&self) {
+        self.settings.save(self.settings_path.as_deref());
+    }
+
+    fn set_look(
+        &mut self,
+        appearance: Appearance,
+        scale: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = scale.clamp(SCALE_MIN, SCALE_MAX);
+        self.settings.appearance = appearance;
+        self.settings.scale = scale;
+        theme::apply(appearance, scale, Some(window), cx);
+        self.save_settings();
+        cx.notify();
+    }
+
+    /// Opens a project, or makes one beside a `.df` file.
+    pub fn open_path(&mut self, path: &Path, _: &mut Window, cx: &mut Context<Self>) {
+        let text = path.to_string_lossy().into_owned();
+        let is_df = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("df"));
+        let has_project = self.session.read(cx).project.is_some();
+        self.session
+            .update(cx, |session, cx| match (is_df, has_project) {
+                (true, true) => {
+                    session.send(Command::ImportDf { path: text }, cx, |s, _, cx| {
+                        s.refresh(cx)
+                    });
+                }
+                (true, false) => {
+                    let project = path.with_extension("oxs").to_string_lossy().into_owned();
+                    session.create(project, Some(text), cx);
+                }
+                (false, _) => session.open(text, cx),
+            });
+    }
+
+    fn remember_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.session.read(cx).project.clone() else {
+            return;
+        };
+        window.set_window_title(&format!("{} — oxabl-schema", project.name));
+        if self.settings.recent.first() != Some(&project.path) {
+            self.settings.remember(&project.path);
+            self.save_settings();
+        }
+    }
+
+    fn prompt_open(&mut self, df: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = if df { "New from .df" } else { "Open" };
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| this.open_path(&path, window, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn prompt_new_from_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = std::env::current_dir().unwrap_or_default();
+        let path = cx.prompt_for_new_path(&directory, Some("schema.oxs"));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            this.update_in(cx, |this, _, cx| {
+                let text = path.to_string_lossy().into_owned();
+                this.session.update(cx, |session, cx| {
+                    session.send(
+                        Command::CreateProject {
+                            path: text,
+                            df: None,
+                        },
+                        cx,
+                        |s, _, cx| {
+                            s.send(Command::ImportDatabase, cx, |s, _, cx| s.refresh(cx));
+                            s.refresh(cx);
+                        },
+                    );
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn go(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        self.screen = screen;
+        self.ensure_screen(window, cx);
+        cx.notify();
+    }
+
+    fn help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let slug = self.screen.guide();
+        self.go(Screen::Guide, window, cx);
+        if let Some(guide) = self.screens.guide.clone() {
+            guide.update(cx, |guide, cx| guide.show(slug, window, cx));
+        }
+    }
+
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_open {
+            self.toggle_palette(window, cx);
+            return;
+        }
+        if let Some(schema) = self.screens.schema.clone() {
+            schema.update(cx, |schema, cx| schema.dismiss(cx));
+        }
+    }
+
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_open = !self.palette_open;
+        if self.palette_open {
+            self.palette
+                .update(cx, |palette, cx| palette.reset(window, cx));
+        } else {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn with_schema(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut SchemaScreen, &mut Window, &mut Context<SchemaScreen>),
+    ) {
+        if self.session.read(cx).project.is_none() {
+            return;
+        }
+        self.go(Screen::Schema, window, cx);
+        if let Some(schema) = self.screens.schema.clone() {
+            schema.update(cx, |schema, cx| f(schema, window, cx));
+        }
+    }
+
+    fn ensure_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        let s = &mut self.screens;
+        match self.screen {
+            Screen::Schema => make(&mut s.schema, || {
+                cx.new(|cx| SchemaScreen::new(session, window, cx))
+            }),
+            Screen::Changes => make(&mut s.changes, || {
+                cx.new(|cx| ChangesScreen::new(session, window, cx))
+            }),
+            Screen::Versions => make(&mut s.versions, || {
+                cx.new(|cx| VersionsScreen::new(session, window, cx))
+            }),
+            Screen::Diagram => make(&mut s.diagram, || {
+                cx.new(|cx| DiagramScreen::new(session, window, cx))
+            }),
+            Screen::Data => make(&mut s.data, || {
+                cx.new(|cx| DataScreen::new(session, window, cx))
+            }),
+            Screen::Health => make(&mut s.health, || {
+                cx.new(|cx| HealthScreen::new(session, window, cx))
+            }),
+            Screen::Guide => make(&mut s.guide, || {
+                cx.new(|cx| GuideScreen::new(session, window, cx))
+            }),
+            Screen::Settings => make(&mut s.settings, || {
+                cx.new(|cx| SettingsScreen::new(session, window, cx))
+            }),
+        }
+    }
+
+    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let has_project = self.session.read(cx).project.is_some();
+        if self.screen.needs_project() && !has_project {
+            let this = cx.entity().downgrade();
+            let on_recent: start::OnRecent = Rc::new(move |path, window, cx| {
+                this.update(cx, |this, cx| this.open_path(Path::new(&path), window, cx))
+                    .ok();
+            });
+            return start::render(&self.settings.recent, &on_recent, cx);
+        }
+        self.ensure_screen(window, cx);
+        let s = &self.screens;
+        let view = match self.screen {
+            Screen::Schema => s.schema.clone().map(|v| v.into_any_element()),
+            Screen::Changes => s.changes.clone().map(|v| v.into_any_element()),
+            Screen::Versions => s.versions.clone().map(|v| v.into_any_element()),
+            Screen::Diagram => s.diagram.clone().map(|v| v.into_any_element()),
+            Screen::Data => s.data.clone().map(|v| v.into_any_element()),
+            Screen::Health => s.health.clone().map(|v| v.into_any_element()),
+            Screen::Guide => s.guide.clone().map(|v| v.into_any_element()),
+            Screen::Settings => s.settings.clone().map(|v| v.into_any_element()),
+        };
+        view.unwrap_or_else(|| div().into_any_element())
+    }
+}
+
+fn make<T>(slot: &mut Option<T>, build: impl FnOnce() -> T) {
+    if slot.is_none() {
+        *slot = Some(build());
+    }
+}
+
+impl Shell {
+    fn register_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
+        root.on_action(cx.listener(|this, _: &OpenPalette, w, cx| this.toggle_palette(w, cx)))
+            .on_action(cx.listener(|this, _: &OpenProject, w, cx| this.prompt_open(false, w, cx)))
+            .on_action(cx.listener(|this, _: &NewProject, w, cx| this.prompt_open(true, w, cx)))
+            .on_action(
+                cx.listener(|this, _: &NewFromDatabase, w, cx| {
+                    this.prompt_new_from_database(w, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &CloseProject, _, cx| {
+                this.session.update(cx, |s, cx| s.close(cx));
+            }))
+            .on_action(cx.listener(|this, _: &Commit, w, cx| {
+                if this
+                    .session
+                    .read(cx)
+                    .project
+                    .as_ref()
+                    .is_some_and(|p| p.changed_objects > 0)
+                {
+                    commit::open(this.session.clone(), w, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|this, _: &Undo, _, cx| this.session.update(cx, |s, cx| s.undo(cx))),
+            )
+            .on_action(
+                cx.listener(|this, _: &Redo, _, cx| this.session.update(cx, |s, cx| s.redo(cx))),
+            )
+            .on_action(cx.listener(|this, _: &AddTable, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::add_table)
+            }))
+            .on_action(cx.listener(|this, _: &AddSequence, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::add_sequence)
+            }))
+            .on_action(cx.listener(|this, _: &AddField, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::add_field)
+            }))
+            .on_action(cx.listener(|this, _: &AddIndex, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::add_index)
+            }))
+            .on_action(cx.listener(|this, _: &RemoveSelected, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::remove_selected)
+            }))
+            .on_action(cx.listener(|this, _: &RenameSelected, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::rename_selected)
+            }))
+            .on_action(cx.listener(|this, _: &FocusFilter, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::focus_filter)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleObjects, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::toggle_objects)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleInspector, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::toggle_inspector)
+            }))
+    }
+
+    fn register_view_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
+        root.on_action(cx.listener(|this, _: &ZoomIn, w, cx| {
+            this.set_look(
+                this.settings.appearance,
+                this.settings.scale.saturating_add(SCALE_STEP),
+                w,
+                cx,
+            );
+        }))
+        .on_action(cx.listener(|this, _: &ZoomOut, w, cx| {
+            this.set_look(
+                this.settings.appearance,
+                this.settings.scale.saturating_sub(SCALE_STEP),
+                w,
+                cx,
+            );
+        }))
+        .on_action(cx.listener(|this, _: &ZoomReset, w, cx| {
+            this.set_look(this.settings.appearance, 100, w, cx)
+        }))
+        .on_action(cx.listener(|this, _: &UseLight, w, cx| {
+            this.set_look(Appearance::Light, this.settings.scale, w, cx)
+        }))
+        .on_action(cx.listener(|this, _: &UseDark, w, cx| {
+            this.set_look(Appearance::Dark, this.settings.scale, w, cx)
+        }))
+        .on_action(cx.listener(|this, _: &UseSystem, w, cx| {
+            this.set_look(Appearance::System, this.settings.scale, w, cx)
+        }))
+        .on_action(cx.listener(|this, _: &Help, w, cx| this.help(w, cx)))
+        .on_action(cx.listener(|this, _: &GoSchema, w, cx| this.go(Screen::Schema, w, cx)))
+        .on_action(cx.listener(|this, _: &GoChanges, w, cx| this.go(Screen::Changes, w, cx)))
+        .on_action(cx.listener(|this, _: &GoVersions, w, cx| this.go(Screen::Versions, w, cx)))
+        .on_action(cx.listener(|this, _: &GoDiagram, w, cx| this.go(Screen::Diagram, w, cx)))
+        .on_action(cx.listener(|this, _: &GoData, w, cx| this.go(Screen::Data, w, cx)))
+        .on_action(cx.listener(|this, _: &GoHealth, w, cx| this.go(Screen::Health, w, cx)))
+        .on_action(cx.listener(|this, _: &GoGuide, w, cx| this.go(Screen::Guide, w, cx)))
+        .on_action(cx.listener(|this, _: &GoSettings, w, cx| this.go(Screen::Settings, w, cx)))
+        .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+        .on_action(cx.listener(|this, _: &Dismiss, w, cx| this.dismiss(w, cx)))
+    }
+
+    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let session = self.session.read(cx);
+        let project = session.project.clone();
+        let changed = project.as_ref().map_or(0, |p| p.changed_objects);
+        let can_undo = project.as_ref().is_some_and(|p| p.can_undo);
+        let can_redo = project.as_ref().is_some_and(|p| p.can_redo);
+        let name: SharedString = project
+            .as_ref()
+            .map_or_else(|| "oxabl-schema".into(), |p| p.name.clone().into());
+        div()
+            .id("title-bar")
+            .test_support()
+            .role(Role::Toolbar)
+            .aria_label("Project")
+            .flex_none()
+            .h(look.grid(11))
+            .px(look.grid(3))
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .bg(look.c(|p| p.surface))
+            .border_b_1()
+            .border_color(look.c(|p| p.border))
+            .child(
+                div()
+                    .id("project-name")
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_label(name.clone())
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(name),
+            )
+            .when(changed > 0, |this| this.child(changed_badge(changed, cx)))
+            .child(div().flex_1())
+            .when(project.is_some(), |this| this.child(find_button(cx)))
+            .child(div().flex_1())
+            .when(project.is_some(), |this| {
+                this.child(
+                    icon_button("undo", IconName::Undo2, "Undo")
+                        .disabled(!can_undo)
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(Undo), cx)),
+                )
+                .child(
+                    icon_button("redo", IconName::Redo2, "Redo")
+                        .disabled(!can_redo)
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(Redo), cx)),
+                )
+            })
+            .child(
+                icon_button("help", Icons::CircleQuestionMark, "Help")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(Help), cx)),
+            )
+            .when(project.is_some(), |this| {
+                this.child(
+                    Button::new("commit")
+                        .primary()
+                        .small()
+                        .label("Commit")
+                        .disabled(changed == 0)
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(Commit), cx)),
+                )
+            })
+    }
+
+    fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let current = self.screen;
+        div()
+            .id("rail")
+            .test_support()
+            .role(Role::TabList)
+            .aria_label("Screens")
+            .flex_none()
+            .w(look.grid(12))
+            .py(look.grid(2))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(look.grid(1))
+            .bg(look.c(|p| p.surface))
+            .border_r_1()
+            .border_color(look.c(|p| p.border))
+            .children(Screen::ALL.into_iter().map(|screen| {
+                let selected = screen == current;
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .when(selected, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .left(-look.grid(2))
+                                .w(px(3.))
+                                .h(look.grid(5))
+                                .rounded_full()
+                                .bg(look.c(|p| p.accent)),
+                        )
+                    })
+                    .child(
+                        Button::new(SharedString::from(format!(
+                            "go-{}",
+                            screen.name().to_lowercase()
+                        )))
+                        .ghost()
+                        .icon(
+                            gpui_kit::component::Icon::new(screen.icon())
+                                .when(selected, |icon| icon.text_color(look.c(|p| p.accent))),
+                        )
+                        .accessibility_label(screen.name())
+                        .tooltip(screen.name())
+                        .aria_selected(selected)
+                        .when(selected, |button| button.bg(look.c(|p| p.selection))),
+                    )
+                    .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, _| {})
+                    .id(SharedString::from(format!(
+                        "rail-{}",
+                        screen.name().to_lowercase()
+                    )))
+                    .on_click(cx.listener(move |this, _, w, cx| this.go(screen, w, cx)))
+            }))
+    }
+
+    fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let session = self.session.read(cx);
+        let counts = session.summary.as_ref().map(|s| {
+            format!(
+                "{} tables · {} fields · {} indexes",
+                count(s.tables.len() as u64),
+                count(s.field_count),
+                count(s.index_count)
+            )
+        });
+        let connection = match &session.connection {
+            ConnectionState::Disconnected => "Not connected".to_string(),
+            ConnectionState::Connecting { name } => format!("Connecting to {name}"),
+            ConnectionState::Connected { name, .. } => format!("Connected to {name}"),
+            ConnectionState::Failed { name, .. } => format!("{name} failed"),
+        };
+        let mcp = session.mcp_url.as_ref().map_or("MCP off", |_| "MCP on");
+        let busy = session.is_busy();
+        div()
+            .id("status-bar")
+            .test_support()
+            .role(Role::Status)
+            .aria_label("Status")
+            .flex_none()
+            .h(look.grid(7))
+            .px(look.grid(3))
+            .flex()
+            .items_center()
+            .gap(look.grid(4))
+            .text_xs()
+            .text_color(look.c(|p| p.text_muted))
+            .bg(look.c(|p| p.surface))
+            .border_t_1()
+            .border_color(look.c(|p| p.border))
+            .children(counts.map(SharedString::from))
+            .child(div().flex_1())
+            .when(busy, |this| this.child("Working…"))
+            .child(SharedString::from(connection))
+            .child(mcp)
+    }
+}
+
+fn changed_badge(changed: u32, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let text: SharedString = match changed {
+        1 => "1 change".into(),
+        n => format!("{n} changes").into(),
+    };
+    div()
+        .id("changed")
+        .test_support()
+        .role(Role::Status)
+        .aria_label(text.clone())
+        .px(look.grid(2))
+        .rounded(look.grid(1))
+        .text_xs()
+        .bg(look.c(|p| p.hover))
+        .text_color(look.c(|p| p.text_muted))
+        .cursor_pointer()
+        .on_click(|_, w, cx| w.dispatch_action(Box::new(GoChanges), cx))
+        .child(text)
+}
+
+fn find_button(cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    div()
+        .id("find")
+        .test_support()
+        .role(Role::Button)
+        .aria_label("Find")
+        .aria_keyshortcuts("Control+K")
+        .focusable()
+        .tab_stop(true)
+        .w_full()
+        .max_w(look.grid(90))
+        .h(look.grid(7))
+        .px(look.grid(3))
+        .flex()
+        .items_center()
+        .gap(look.grid(2))
+        .rounded(look.grid(1))
+        .border_1()
+        .border_color(look.c(|p| p.border))
+        .bg(look.c(|p| p.background))
+        .text_xs()
+        .text_color(look.c(|p| p.text_faint))
+        .cursor_pointer()
+        .hover(|s| s.border_color(look.c(|p| p.border_strong)))
+        .focus_visible(|s| s.border_color(look.c(|p| p.accent)))
+        .child(gpui_kit::component::Icon::new(IconName::Search).small())
+        .child(div().flex_1().child("Find"))
+        .child("Ctrl K")
+        .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenPalette), cx))
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.remember_project(window, cx);
+        let look = *Look::global(cx);
+        let content = self.content(window, cx);
+        let root = div()
+            .id("shell")
+            .test_support()
+            .role(Role::Application)
+            .aria_label("oxabl-schema")
+            .key_context(actions::SHELL)
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(look.c(|p| p.background))
+            .text_color(look.c(|p| p.text))
+            .text_size(gpui_kit::rems(0.8125));
+        let root = self.register_actions(root, cx);
+        let root = self.register_view_actions(root, cx);
+        root.on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+            if let Some(path) = paths.paths().first() {
+                this.open_path(path, window, cx);
+            }
+        }))
+        .child(self.title_bar(cx))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(self.rail(cx))
+                .child(div().flex_1().min_w_0().h_full().child(content)),
+        )
+        .child(self.status_bar(cx))
+        .when(self.palette_open, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .justify_center()
+                    .pt(look.grid(16))
+                    .px(look.grid(4))
+                    .bg(gpui_kit::black().opacity(0.25))
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Left,
+                        cx.listener(|this, _, w, cx| {
+                            this.palette_open = false;
+                            w.focus(&this.focus, cx);
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(look.grid(150))
+                            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation()
+                            })
+                            .child(self.palette.clone()),
+                    ),
+            )
+        })
+    }
+}
