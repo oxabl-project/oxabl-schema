@@ -14,13 +14,15 @@ mod risk;
 mod script;
 mod sections;
 mod stage;
+mod steps;
 mod storage;
 mod table;
 mod width;
 
 use oxabl_schema::{LineEnd, trailer, trailer_count};
 use oxabl_schema_api::{
-    Migration, MigrationScript, ObjectKind, ObjectName, RenameHint, SchemaChanges, VersionRef,
+    Migration, MigrationScript, ObjectKind, ObjectName, RenameHint, SchemaChanges, ScriptPhase,
+    VersionRef,
 };
 use oxabl_schema_image::Image;
 
@@ -71,7 +73,8 @@ pub fn plan(
     let wanted = widths.as_ref().unwrap_or(to.image);
     let compared = from.image.compare(wanted, &hints);
     let plans = table_plans(&compared);
-    let moved = storage::kept(wanted, &storage::moves(&compared));
+    let moves = storage::moves(&compared);
+    let moved = storage::kept(wanted, &moves);
     let target = moved.as_ref().unwrap_or(wanted);
     let kept = moved
         .as_ref()
@@ -100,6 +103,9 @@ pub fn plan(
     for section in &mut sections {
         section.df = with_trailer(&section.df, codepage);
     }
+    let scripts = merge(generated, scripts);
+    let activated = outcome.staged.then_some(step_plans.as_slice());
+    let steps = steps::steps(&sections, &scripts, activated, &moves);
     Migration {
         from: from.name.clone(),
         to: to.name.clone(),
@@ -107,10 +113,10 @@ pub fn plan(
         up: with_trailer(&up, codepage),
         down: down.map(|text| with_trailer(&text, codepage)),
         sections,
-        scripts: merge(generated, scripts),
+        scripts,
         risks,
         blockers: outcome.blockers,
-        steps: Vec::new(),
+        steps,
     }
 }
 
@@ -168,15 +174,25 @@ fn with_trailer(text: &str, codepage: Option<&str>) -> String {
     }
 }
 
+/// The generated scripts, each replaced by a given one of the same name, then
+/// the other given scripts. A given script that a project saved before the
+/// `During` phase existed says `Before`; it takes the phase of the generated
+/// script, which needs the fields of the pre-deploy section.
 fn merge(generated: Vec<MigrationScript>, given: &[MigrationScript]) -> Vec<MigrationScript> {
     let mut out: Vec<MigrationScript> = generated
         .into_iter()
-        .map(|script| {
-            (given.iter())
-                .find(|g| g.name == script.name)
-                .cloned()
-                .unwrap_or(script)
-        })
+        .map(
+            |script| match given.iter().find(|g| g.name == script.name) {
+                Some(mine) => {
+                    let mut mine = mine.clone();
+                    if mine.phase == ScriptPhase::Before && script.phase == ScriptPhase::During {
+                        mine.phase = ScriptPhase::During;
+                    }
+                    mine
+                }
+                None => script,
+            },
+        )
         .collect();
     for script in given {
         if !out.iter().any(|s| s.name == script.name) {

@@ -1,8 +1,9 @@
 use oxabl_schema_api::{
-    Migration, MigrationScript, RiskLevel, ScriptPhase, SectionKind, VersionRef,
+    Migration, MigrationScript, MigrationStep, RiskLevel, ScriptPhase, SectionKind, StepAction,
+    VersionRef,
 };
 
-use crate::BundleFile;
+use crate::{BundleFile, storage};
 
 pub(crate) fn section_file(kind: SectionKind) -> &'static str {
     match kind {
@@ -30,12 +31,14 @@ fn script_files(scripts: &[MigrationScript], phase: ScriptPhase) -> Vec<BundleFi
 }
 
 pub(crate) fn bundle(migration: &Migration) -> Vec<BundleFile> {
-    let before = script_files(&migration.scripts, ScriptPhase::Before);
-    let after = script_files(&migration.scripts, ScriptPhase::After);
-    let mut files = Vec::with_capacity(6 + before.len() + after.len());
+    let scripts: Vec<BundleFile> = [ScriptPhase::Before, ScriptPhase::During, ScriptPhase::After]
+        .into_iter()
+        .flat_map(|phase| script_files(&migration.scripts, phase))
+        .collect();
+    let mut files = Vec::with_capacity(6 + scripts.len());
     files.push(BundleFile {
         path: "README.md".to_string(),
-        text: readme(migration, &before, &after),
+        text: readme(migration, &scripts),
     });
     files.push(BundleFile {
         path: "migration.json".to_string(),
@@ -57,8 +60,7 @@ pub(crate) fn bundle(migration: &Migration) -> Vec<BundleFile> {
             text: section.df.clone(),
         });
     }
-    files.extend(before);
-    files.extend(after);
+    files.extend(scripts);
     files
 }
 
@@ -74,42 +76,68 @@ fn version_text(version: &VersionRef) -> String {
     }
 }
 
-fn readme(migration: &Migration, before: &[BundleFile], after: &[BundleFile]) -> String {
-    let mut steps = vec!["Back up the database.".to_string()];
-    let has = |kind| migration.sections.iter().any(|s| s.kind == kind);
+/// The file of the script named `name`, by the end of its path.
+fn script_path<'f>(scripts: &'f [BundleFile], name: &'f str) -> &'f str {
+    let end = format!("-{name}.p");
+    scripts
+        .iter()
+        .find(|file| file.path.ends_with(&end))
+        .map_or(name, |file| file.path.as_str())
+}
+
+/// The line of the README for one step.
+fn step_line(step: &MigrationStep, scripts: &[BundleFile]) -> String {
     let load = |kind| format!("Load `{}` with the Data Dictionary.", section_file(kind));
-    if has(SectionKind::PreDeploy) {
-        steps.push(format!(
-            "{} The clients can keep running.",
-            load(SectionKind::PreDeploy)
-        ));
+    match &step.action {
+        StepAction::Load { section } => match section {
+            SectionKind::PreDeploy => format!("{} The clients can keep running.", load(*section)),
+            SectionKind::Trigger => format!(
+                "Put the new trigger procedures in place, then {}",
+                lower(&load(*section))
+            ),
+            SectionKind::PostDeploy => load(*section),
+            SectionKind::Offline => format!("Stop the clients. {}", load(*section)),
+        },
+        StepAction::Script { name } => format!("Run `{}`.", script_path(scripts, name)),
+        StepAction::ActivateIndex { table, index } => format!(
+            "Build the index: `proutil <db> -C idxactivate {table}.{index}`. It runs online on a served database."
+        ),
+        StepAction::Move { table, index, area } => format!(
+            "Move the data: `{}`. A .df does not move data.",
+            storage::command(table, index.as_deref(), area)
+        ),
+        StepAction::ForPerson { text } => text.clone(),
     }
-    for file in before {
-        steps.push(format!("Run `{}`.", file.path));
-    }
-    if has(SectionKind::Trigger) {
-        steps.push(format!(
-            "Put the new trigger procedures in place, then {}",
-            lower(&load(SectionKind::Trigger))
-        ));
-    }
-    steps.push("Deploy the new programs.".to_string());
-    if has(SectionKind::PostDeploy) {
-        steps.push(load(SectionKind::PostDeploy));
-    }
-    for risk in migration.risks.iter().filter(|r| r.code == "MG005") {
-        steps.push(risk.title.clone());
-    }
-    if has(SectionKind::Offline) {
-        steps.push(format!("Stop the clients. {}", load(SectionKind::Offline)));
-    }
-    for risk in migration.risks.iter().filter(|r| r.code == "MG025") {
-        if risk.title.contains("proutil") {
-            steps.push(risk.title.clone());
+}
+
+/// Whether the new programs go out before this step: after the trigger
+/// section and the copies, ahead of every later step.
+fn after_deploy(step: &MigrationStep, scripts: &[MigrationScript]) -> bool {
+    match &step.action {
+        StepAction::Load { section } => {
+            matches!(section, SectionKind::PostDeploy | SectionKind::Offline)
         }
+        StepAction::Script { name } => scripts
+            .iter()
+            .any(|script| &script.name == name && script.phase == ScriptPhase::After),
+        StepAction::ActivateIndex { .. }
+        | StepAction::Move { .. }
+        | StepAction::ForPerson { .. } => true,
     }
-    for file in after {
-        steps.push(format!("Run `{}`.", file.path));
+}
+
+fn readme(migration: &Migration, scripts: &[BundleFile]) -> String {
+    let mut steps = vec!["Back up the database.".to_string()];
+    let mut deployed = false;
+    for step in &migration.steps {
+        if !deployed && after_deploy(step, &migration.scripts) {
+            steps.push("Deploy the new programs.".to_string());
+            deployed = true;
+        }
+        steps.push(step_line(step, scripts));
+    }
+    if !deployed {
+        steps.push("Deploy the new programs.".to_string());
     }
     if migration.risks.iter().any(|r| r.recompile) {
         steps.push("Recompile the programs.".to_string());
@@ -122,7 +150,7 @@ fn readme(migration: &Migration, before: &[BundleFile], after: &[BundleFile]) ->
     for (at, step) in steps.iter().enumerate() {
         text.push_str(&format!("{}. {step}\n", at + 1));
     }
-    text.push_str("\n`up.df` holds every section in order. `down.df` goes back; it does not bring data back.\n");
+    text.push_str("\n`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.\n");
     readme_lists(migration, &mut text);
     text
 }

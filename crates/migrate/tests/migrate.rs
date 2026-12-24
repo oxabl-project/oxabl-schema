@@ -7,7 +7,9 @@ use std::path::PathBuf;
 
 use common::{check_down, check_scripts, check_sections, load, plan_of, rename};
 use oxabl_schema::{AttrText, DfEdit, Field, ObjectRef, SchemaType, Table};
-use oxabl_schema_api::{ObjectKind, RenameHint, SectionKind};
+use oxabl_schema_api::{
+    Migration, MigrationStep, ObjectKind, RenameHint, ScriptPhase, SectionKind, StepAction,
+};
 use oxabl_schema_image::Image;
 use oxabl_schema_migrate::{bundle, changes, likely_renames};
 
@@ -194,16 +196,145 @@ fn a_bundle_holds_the_steps_and_the_files() {
             "down.df",
             "1-pre-deploy.df",
             "4-offline.df",
-            "before/01-copy-item-price.p"
+            "during/01-copy-item-price.p"
         ]
     );
     let readme = &files[0].text;
-    assert!(
-        readme.contains("Run `before/01-copy-item-price.p`."),
-        "{readme}"
-    );
+    let at = |text: &str| {
+        readme
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {readme}"))
+    };
+    assert!(at("`1-pre-deploy.df`") < at("Run `during/01-copy-item-price.p`."));
+    assert!(at("Run `during/01-copy-item-price.p`.") < at("`4-offline.df`"));
     let json: serde_json::Value = serde_json::from_str(&files[1].text).expect("the JSON parses");
     assert_eq!(json["sections"].as_array().map(Vec::len), Some(2));
+    let names: Vec<&str> = json["steps"]
+        .as_array()
+        .expect("the steps are there")
+        .iter()
+        .filter_map(|step| step["name"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Load the pre-deploy section",
+            "Run copy-item-price",
+            "Load the offline section"
+        ]
+    );
+}
+
+/// The steps of every case: scripts on the old schema come first, copies and
+/// fills come after the pre-deploy section and ahead of the post-deploy one,
+/// index builds come before the offline section, area moves after it.
+#[test]
+fn every_case_runs_its_steps_in_one_order() {
+    let base = read("base.df").expect("the base is there");
+    let mut seen = std::collections::BTreeSet::new();
+    for &(name, _, _, _) in CASES {
+        let from_text = read(&format!("{name}.from.df")).unwrap_or_else(|| base.clone());
+        let to_text = read(&format!("{name}.df")).expect("the case is there");
+        let (from, to) = (load(&from_text), load(&to_text));
+        let migration = plan_of(&from, &to, &renames_of(name));
+        let rank: Vec<u8> = migration
+            .steps
+            .iter()
+            .map(|step| rank_of(&migration, step))
+            .collect();
+        assert!(
+            rank.windows(2).all(|pair| pair[0] <= pair[1]),
+            "{name}: {:?}",
+            migration.steps
+        );
+        let scripts = migration
+            .steps
+            .iter()
+            .filter(|s| matches!(s.action, StepAction::Script { .. }))
+            .count();
+        assert_eq!(
+            scripts,
+            migration.scripts.len(),
+            "{name}: every script is a step"
+        );
+        seen.extend(rank);
+    }
+    for rank in 0..=7 {
+        assert!(
+            seen.contains(&rank),
+            "no case has a step of rank {rank}: {seen:?}"
+        );
+    }
+}
+
+fn rank_of(migration: &Migration, step: &MigrationStep) -> u8 {
+    let phase = |name: &str| {
+        migration
+            .scripts
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.phase)
+    };
+    match &step.action {
+        StepAction::Script { name } => match phase(name) {
+            Some(ScriptPhase::Before) => 0,
+            Some(ScriptPhase::During) => 2,
+            _ => 9,
+        },
+        StepAction::Load { section: PreDeploy } => 1,
+        StepAction::Load { section: Trigger } => 3,
+        StepAction::Load {
+            section: PostDeploy,
+        } => 4,
+        StepAction::ActivateIndex { .. } => 5,
+        StepAction::Load { section: Offline } => 6,
+        StepAction::Move { .. } | StepAction::ForPerson { .. } => 7,
+    }
+}
+
+/// A migration that a project saved before scripts had a `During` phase says
+/// `Before` for its copy script. It runs after the pre-deploy section.
+#[test]
+fn an_old_saved_copy_script_runs_after_the_pre_deploy_section() {
+    let base = load(&read("base.df").expect("the base is there"));
+    let to = load(&read("type-change.df").expect("the case is there"));
+    let saved = oxabl_schema_api::MigrationScript {
+        name: "copy-item-price".to_string(),
+        phase: ScriptPhase::Before,
+        abl: "/* changed by a person */".to_string(),
+        generated: false,
+    };
+    let mine = oxabl_schema_api::MigrationScript {
+        name: "check-orders".to_string(),
+        phase: ScriptPhase::Before,
+        abl: "/* a check */".to_string(),
+        generated: false,
+    };
+    let migration = oxabl_schema_migrate::plan(
+        oxabl_schema_migrate::Side {
+            name: &oxabl_schema_api::VersionRef::Empty,
+            image: &base,
+        },
+        oxabl_schema_migrate::Side {
+            name: &oxabl_schema_api::VersionRef::Empty,
+            image: &to,
+        },
+        &[],
+        &[saved, mine],
+    );
+    let copy = migration
+        .scripts
+        .iter()
+        .find(|s| s.name == "copy-item-price")
+        .expect("the copy");
+    assert_eq!(
+        (copy.phase, copy.abl.as_str()),
+        (ScriptPhase::During, "/* changed by a person */")
+    );
+    let names: Vec<&str> = migration.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names[0], "Run check-orders", "{names:?}");
+    assert_eq!(names[1], "Load the pre-deploy section", "{names:?}");
+    assert_eq!(names[2], "Run copy-item-price", "{names:?}");
 }
 
 #[test]

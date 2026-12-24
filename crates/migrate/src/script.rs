@@ -15,6 +15,8 @@ const SCRIPT_NAME_MAX: usize = 64;
 struct Scripts {
     list: Vec<MigrationScript>,
     names: BTreeSet<String>,
+    /// The phase of the scripts pushed from now on.
+    phase: ScriptPhase,
 }
 
 impl Scripts {
@@ -35,7 +37,7 @@ impl Scripts {
         self.names.insert(name.clone());
         self.list.push(MigrationScript {
             name,
-            phase: ScriptPhase::Before,
+            phase: self.phase,
             abl,
             generated: true,
         });
@@ -53,6 +55,7 @@ pub(crate) fn scripts(
     let mut out = Scripts {
         list: Vec::new(),
         names: BTreeSet::new(),
+        phase: ScriptPhase::Before,
     };
     for diff in &compared.diff.tables {
         if diff.change == ObjectChange::Removed {
@@ -64,14 +67,15 @@ pub(crate) fn scripts(
     for plan in plans {
         exports(&mut out, plan);
     }
+    plans.iter().for_each(|plan| widths(&mut out, plan));
     if staged {
+        out.phase = ScriptPhase::During;
         plans.iter().for_each(|plan| copies(&mut out, plan));
         plans.iter().for_each(|plan| fills(&mut out, plan));
     }
     for plan in plans {
         uniques(&mut out, plan, staged);
     }
-    plans.iter().for_each(|plan| widths(&mut out, plan));
     out.list
 }
 

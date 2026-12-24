@@ -14,6 +14,8 @@ pub(crate) struct Move {
     pub field: Option<String>,
     /// The area before, as the `.df` writes it, or `None` for no `AREA`.
     pub old: Option<String>,
+    /// The area after, as the `.df` writes it.
+    pub new: String,
 }
 
 fn area_change(changes: &[AttrChange]) -> Option<&AttrChange> {
@@ -37,6 +39,7 @@ pub(crate) fn moves(compared: &Compared) -> Vec<Move> {
                 index: None,
                 field: None,
                 old: change.old.clone(),
+                new: change.new.clone().unwrap_or_default(),
             });
         }
         for field in table.fields.iter().filter(|f| exists(&f.change)) {
@@ -46,6 +49,7 @@ pub(crate) fn moves(compared: &Compared) -> Vec<Move> {
                     index: None,
                     field: Some(field.name.clone()),
                     old: change.old.clone(),
+                    new: change.new.clone().unwrap_or_default(),
                 });
             }
         }
@@ -56,6 +60,7 @@ pub(crate) fn moves(compared: &Compared) -> Vec<Move> {
                     index: Some(index.name.clone()),
                     field: None,
                     old: change.old.clone(),
+                    new: change.new.clone().unwrap_or_default(),
                 });
             }
         }
