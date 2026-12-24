@@ -355,6 +355,7 @@ fn health_shows_findings_measures_and_fixes(cx: &mut TestAppContext) {
     wait_until(cx, handle, "the findings", |window, _| {
         window.try_find("health-filter").is_some() && !label(window, "health-filter").is_empty()
     });
+    filter_findings(cx, handle);
 
     let client = cx.update(|cx| shell.read(cx).session().read(cx).client().clone());
     for _ in 0..3 {
@@ -402,6 +403,27 @@ fn health_shows_findings_measures_and_fixes(cx: &mut TestAppContext) {
     });
 
     fix_and_undo(cx, handle, &shell, &client);
+}
+
+/// The level filter keeps the findings of one level.
+fn filter_findings(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    let heading = |window: &Window, prefix: &str| {
+        window.elements().into_iter().any(|e| {
+            e.role() == Some(Role::Heading) && e.label().is_some_and(|l| l.starts_with(prefix))
+        })
+    };
+    wait_until(cx, handle, "both levels", |window, _| {
+        heading(window, "Warnings, ") && heading(window, "Hints, ")
+    });
+    act(cx, handle, |window, cx| {
+        window.click(("health-filter", 2_u64), cx)
+    });
+    wait_until(cx, handle, "the warnings alone", |window, _| {
+        heading(window, "Warnings, ") && !heading(window, "Hints, ")
+    });
+    act(cx, handle, |window, cx| {
+        window.click(("health-filter", 0_u64), cx)
+    });
 }
 
 /// Adds a twin of an index, fixes the finding about it, then undoes the fix.

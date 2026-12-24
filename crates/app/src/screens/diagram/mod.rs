@@ -26,7 +26,7 @@ use self::layout::Layout;
 use crate::actions::GoSchema;
 use crate::session::{Selected, Session};
 use crate::theme::Look;
-use crate::widgets::{caption, count, icon_button, quiet};
+use crate::widgets::{caption, choice, count, icon_button, quiet};
 
 pub const ZOOM_MIN: f32 = 0.05;
 pub const ZOOM_MAX: f32 = 2.0;
@@ -446,12 +446,7 @@ impl DiagramScreen {
             Mode::Neighbours => ("diagram-neighbours", "Neighbours"),
             Mode::All => ("diagram-all", "All tables"),
         };
-        Button::new(id)
-            .small()
-            .ghost()
-            .label(label)
-            .accessibility_label(label)
-            .toggled(self.mode == mode)
+        choice(id, label, self.mode == mode)
             .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
     }
 

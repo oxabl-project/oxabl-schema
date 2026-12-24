@@ -47,6 +47,7 @@ fn chart(rate: Rate, points: &[Point], pointed: Option<&Point>, cx: &App) -> Any
         .x(|p: &(String, f64)| SharedString::from(p.0.clone()))
         .y(|p: &(String, f64)| p.1)
         .y_domain(0.0, top)
+        .y_padding(0.0, 0.0)
         .y_axis(true)
         .y_tick_count(2)
         .y_tick_format(series::number)

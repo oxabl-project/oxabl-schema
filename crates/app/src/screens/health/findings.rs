@@ -16,7 +16,7 @@ use super::{Filter, HealthScreen};
 use crate::actions::GoSchema;
 use crate::session::Selected;
 use crate::theme::Look;
-use crate::widgets::{caption, count, quiet};
+use crate::widgets::{caption, choice, count, quiet};
 
 const LEVELS: [FindingLevel; 3] = [
     FindingLevel::Problem,
@@ -153,16 +153,16 @@ impl HealthScreen {
                     .into_iter()
                     .enumerate()
                     .map(|(at, (filter, label))| {
-                        Button::new(("health-filter", at as u64))
-                            .small()
-                            .ghost()
-                            .label(SharedString::from(label.clone()))
-                            .accessibility_label(SharedString::from(label))
-                            .toggled(self.filter == filter)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.filter = filter;
-                                cx.notify();
-                            }))
+                        choice(
+                            ("health-filter", at as u64),
+                            SharedString::from(label),
+                            self.filter == filter,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.filter = filter;
+                            this.rebuild_items();
+                            cx.notify();
+                        }))
                     }),
             )
     }

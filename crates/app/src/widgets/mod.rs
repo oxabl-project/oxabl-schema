@@ -4,6 +4,7 @@ pub mod abl;
 pub mod commit;
 pub mod df_highlight;
 pub mod format;
+pub mod history;
 pub mod palette;
 pub mod review;
 pub mod run_panel;
@@ -32,6 +33,19 @@ pub fn icon_button(
         .icon(icon)
         .accessibility_label(label.clone())
         .tooltip(label)
+}
+
+/// One choice of a group of which one is on: outlined when on, so it shows
+/// without color, and named as selected for a screen reader.
+pub fn choice(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Button {
+    let label = label.into();
+    let button = Button::new(id)
+        .small()
+        .label(label.clone())
+        .accessibility_label(label)
+        .aria_selected(on)
+        .toggled(on);
+    if on { button.outline() } else { button.ghost() }
 }
 
 /// A mark of a change: a letter in a shape, so it reads without color.
