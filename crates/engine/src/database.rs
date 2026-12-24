@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use oxabl_schema_api::{
-    Access, Command, Connection, ConnectionState, Event, Failure, FailureKind, Migration, Reply,
-    ScriptPhase, Simulation, SimulationStep,
+    Access, AttributeChange, ChangeKind, Command, Connection, ConnectionState, Event, Failure,
+    FailureKind, Migration, ObjectChange, Reply, ScriptPhase, Simulation, SimulationStep,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_link::{Cancel, Dialer, Link, LinkError};
@@ -424,26 +424,43 @@ pub(crate) fn load(text: &str) -> Result<Image, Failure> {
         .map_err(|error| failure(FailureKind::Database, error.to_string()))
 }
 
-/// `Ok` when the two schemas have no change between them.
+/// The attributes that a database fills in when a `.df` file leaves them out.
+const FILLED: [&str; 1] = ["MAX-WIDTH"];
+
+/// Whether a change is more than an attribute that the database filled in.
+fn matters(change: &ObjectChange) -> bool {
+    let filled = |attribute: &AttributeChange| {
+        attribute.new.is_none() && FILLED.contains(&attribute.keyword.as_str())
+    };
+    let own = matches!(
+        change.kind,
+        Some(ChangeKind::Added | ChangeKind::Removed | ChangeKind::Renamed)
+    );
+    own || change.attributes.iter().any(|a| !filled(a)) || change.members.iter().any(matters)
+}
+
+/// `Ok` when the schema of a database has no change from `wanted` other than
+/// what the database fills in.
 pub(crate) fn differ(found: &Image, wanted: &Image) -> Result<(), String> {
     const NAMES_MAX: usize = 5;
     let changes = oxabl_schema_migrate::changes(found, wanted, &[]);
-    if changes.objects.is_empty() {
-        return Ok(());
-    }
     let names: Vec<&str> = changes
         .objects
         .iter()
-        .take(NAMES_MAX)
+        .filter(|change| matters(change))
         .map(|change| change.object.name.as_str())
         .collect();
-    let more = changes.objects.len().saturating_sub(NAMES_MAX);
+    if names.is_empty() {
+        return Ok(());
+    }
+    let more = names.len().saturating_sub(NAMES_MAX);
     let tail = if more > 0 {
         format!(" and {more} more")
     } else {
         String::new()
     };
-    Err(format!("These differ: {}{tail}.", names.join(", ")))
+    let shown = names[..names.len().min(NAMES_MAX)].join(", ");
+    Err(format!("These differ: {shown}{tail}."))
 }
 
 fn check_limit(limit: u32) -> Result<(), Failure> {

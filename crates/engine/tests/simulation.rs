@@ -4,10 +4,12 @@
 //! `OXS_SEED` runs one seed, `OXS_SEEDS` runs that many, `OXS_STEPS` sets the
 //! commands of each run.
 
-use std::fmt::Debug;
+mod common;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use common::Must;
 use oxabl_schema_api::{
     Access, AppliedMigration, AttributeEdit, Command, Connection, ConnectionState, DatabaseFacts,
     Edit, Failure, FailureKind, ObjectKind, ObjectName, Reply, RowPage, RowQuery, ScriptRun,
@@ -35,29 +37,6 @@ struct Faults {
 }
 
 type Dice = Arc<Mutex<Faults>>;
-
-/// The value, or a panic that names the problem.
-trait Must<T> {
-    fn must(self) -> T;
-}
-
-impl<T, E: Debug> Must<T> for Result<T, E> {
-    fn must(self) -> T {
-        match self {
-            Ok(value) => value,
-            Err(error) => panic!("{error:?}"),
-        }
-    }
-}
-
-impl<T> Must<T> for Option<T> {
-    fn must(self) -> T {
-        match self {
-            Some(value) => value,
-            None => panic!("nothing is there"),
-        }
-    }
-}
 
 fn roll(dice: &Dice, per_mille: u64) -> bool {
     let mut faults = dice.lock().unwrap_or_else(PoisonError::into_inner);

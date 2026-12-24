@@ -273,7 +273,7 @@ fn write_rows(abl: &mut String, table: &Table) {
         assigns.push_str(&format!("\n      {name}.{} = {value}", field.display_name));
     }
     abl.push_str(&format!(
-        "  DO i = 1 TO {SIMULATED_ROWS}:\n    CREATE {name}.\n"
+        "  DO i = 1 TO {SIMULATED_ROWS}:\n    CREATE {name}\n      .\n"
     ));
     if !assigns.is_empty() {
         abl.push_str(&format!("    ASSIGN{assigns}.\n"));

@@ -25,6 +25,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 oxabl_schema_engine = { path = ".", features = ["test-support"] }
+oxabl_schema_fake_avm = { path = "../fake_avm" }
 
 [lints]
 workspace = true

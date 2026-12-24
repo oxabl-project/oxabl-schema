@@ -5121,6 +5121,7 @@ dependencies = [
 name = "oxabl-schema"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "gpui-kit",
  "image",
  "oxabl_schema_api",
@@ -5231,6 +5232,7 @@ dependencies = [
  "oxabl_schema_advise",
  "oxabl_schema_api",
  "oxabl_schema_engine",
+ "oxabl_schema_fake_avm",
  "oxabl_schema_image",
  "oxabl_schema_link",
  "oxabl_schema_migrate",
