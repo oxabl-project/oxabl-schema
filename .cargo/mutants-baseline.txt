@@ -1,0 +1,2 @@
+# Known survivors of `cargo xtask mutants`: one mutant per line, as `<file>: <description>`.
+# A mutant that occurs twice needs two lines. Remove a line when a test catches its mutant.

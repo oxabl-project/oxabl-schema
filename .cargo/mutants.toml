@@ -1,0 +1,28 @@
+# The configuration of cargo-mutants, which `cargo xtask mutants` runs. See https://mutants.rs/config.html.
+
+# A hung mutant ends without false timeouts on a loaded machine.
+timeout_multiplier = 3.0
+minimum_test_timeout = 20
+
+# Denied lints must not stop a mutant from building.
+cap_lints = true
+
+# Unit and integration tests carry the signal; doctests, benches and examples do not.
+additional_cargo_test_args = ["--lib", "--bins", "--tests"]
+
+# The GUI is tested end to end in CI, and the tools are not part of the product.
+exclude_globs = [
+    "xtask/**",
+    "fuzz/**",
+    "crates/app/**",
+    "crates/fake_avm/**",
+    "**/build.rs",
+    "**/tests/**",
+    "**/benches/**",
+    "**/examples/**",
+]
+
+# Display and Debug impls give noisy, low-value mutants.
+exclude_re = [
+    '''impl (?:std::fmt::|core::fmt::|fmt::)?(?:Display|Debug) for ''',
+]

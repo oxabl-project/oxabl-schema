@@ -1,0 +1,5 @@
+# The advisories that `cargo audit` (the CI job `audit`) ignores. Each needs a reason and the
+# release that ends it; remove the line when that release is in Cargo.lock.
+
+[advisories]
+ignore = []

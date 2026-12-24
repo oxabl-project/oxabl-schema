@@ -1,0 +1,11 @@
+[profile.default]
+# Slow tests are named, and a hung one ends after ten minutes.
+slow-timeout = { period = "60s", terminate-after = 10 }
+status-level = "pass"
+final-status-level = "flaky"
+
+[profile.ci]
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+slow-timeout = { period = "60s", terminate-after = 10 }
