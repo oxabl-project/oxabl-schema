@@ -9,6 +9,8 @@ use std::path::Path;
 
 const CHANGED_PATH_COUNT_MAX: usize = 100_000;
 const DOCS_PACKAGE: &str = "oxabl_schema_docs";
+/// The crate whose tests replay `fuzz/findings` with the rules of the fuzz targets.
+const FINDINGS_PACKAGE: &str = "oxabl_schema_image";
 
 /// Paths that every job reads.
 const EVERYTHING: &[&str] = &[
@@ -116,6 +118,13 @@ pub fn select(workspace: &Workspace, paths: &[String], all_jobs: &[&'static str]
     let mut packages = workspace.with_dependents(&effects.crates);
     if effects.book {
         packages.insert(DOCS_PACKAGE.to_owned());
+    }
+    let replays = workspace
+        .packages
+        .iter()
+        .any(|p| p.name == FINDINGS_PACKAGE);
+    if effects.fuzz && replays {
+        packages.insert(FINDINGS_PACKAGE.to_owned());
     }
     let mut jobs = BTreeSet::new();
     let mut add = |name: &'static str| {

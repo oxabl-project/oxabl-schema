@@ -12,6 +12,7 @@ const CRATES: &[(&str, &str, &[&str])] = &[
     ("app", "oxabl-schema", &["engine"]),
     ("docs", "oxabl_schema_docs", &[]),
     ("tool", "fixture_tool", &["api"]),
+    ("image", "oxabl_schema_image", &[]),
 ];
 
 fn workspace() -> tempfile::TempDir {
@@ -159,10 +160,11 @@ fn a_workflow_selects_everything_but_the_audit() {
 }
 
 #[test]
-fn a_fuzz_target_checks_the_fuzz_crate() {
-    let plan = plan(&["fuzz/fuzz_targets/df.rs"]);
-    assert_eq!(jobs(&plan), ["check", "fmt"]);
+fn a_fuzz_target_checks_the_fuzz_crate_and_replays_the_findings() {
+    let plan = plan(&["fuzz/findings/df/new.df"]);
+    assert_eq!(jobs(&plan), ["check", "fmt", "clippy", "test", "windows"]);
     assert!(step(&plan, "cargo check of the fuzz crate").contains("fuzz/Cargo.toml"));
+    assert!(step(&plan, "tests").ends_with("-p oxabl_schema_image"));
 }
 
 #[test]
