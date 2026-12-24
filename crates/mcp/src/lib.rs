@@ -12,6 +12,7 @@ mod catalog;
 mod http;
 mod protocol;
 mod server;
+mod shape;
 pub mod token;
 mod tools;
 
@@ -22,7 +23,7 @@ use std::thread::JoinHandle;
 use oxabl_schema_engine::Client;
 
 pub use protocol::{LEGACY_VERSIONS, MODERN_VERSIONS};
-pub use tools::{tool_names, version_ref};
+pub use tools::{LEFT_OUT, tool_names, version_ref};
 
 /// The port of the server when the person names none.
 pub const DEFAULT_PORT: u16 = 7431;
@@ -57,6 +58,38 @@ pub struct Server {
     address: SocketAddr,
     shared: Arc<server::Shared>,
     threads: Vec<JoinHandle<()>>,
+}
+
+/// The answers of the server without a socket, for fuzzing and for tests.
+pub struct Endpoint {
+    shared: server::Shared,
+}
+
+impl Endpoint {
+    /// The port of `options` is the one that the `Host` header must name.
+    ///
+    /// # Errors
+    ///
+    /// When the token is not valid.
+    pub fn new(client: Client, options: ServerOptions) -> std::io::Result<Endpoint> {
+        let port = options.port;
+        Ok(Endpoint {
+            shared: server::shared(client, options, port)?,
+        })
+    }
+
+    /// Answers the bytes of one whole HTTP request with the bytes of the answer.
+    #[must_use]
+    pub fn answer_http(&self, request: &[u8]) -> Vec<u8> {
+        server::answer_bytes(&self.shared, request)
+    }
+
+    /// Answers one JSON-RPC message, as from a client that sent the right token.
+    /// `None` for a notification.
+    #[must_use]
+    pub fn answer_json(&self, message: &[u8]) -> Option<Vec<u8>> {
+        server::answer_message(&self.shared, message)
+    }
 }
 
 impl Permissions {

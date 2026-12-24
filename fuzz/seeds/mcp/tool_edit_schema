@@ -1,0 +1,1 @@
+{"edits": [{"edit": "set", "object": {"kind": "field", "table": "Customer", "name": "Name"}, "attribute": {"keyword": "LABEL", "value": "Who"}}, {"edit": "set_type", "object": {"kind": "field", "table": "Customer", "name": "CustNum"}, "data_type": "int64"}]}

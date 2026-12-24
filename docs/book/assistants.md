@@ -59,13 +59,30 @@ An assistant can do what you can do in the app, except that it cannot do what a 
 - Edit the working copy, undo and redo.
 - Commit, tag and restore.
 - Compare two versions, a file or the database.
-- Plan, save, export and simulate a migration.
+- Plan, save, export and simulate a migration, and see which migrations ran on each database.
 - Read findings and forecasts, and apply a fix.
+- Measure a connected database and read the measurements.
 - Read rows and search the data of a connected database.
 
 On a read-only connection it cannot load a migration or run a script. On a **Develop** connection it still has to give the name of the connection to do so, as you do.
 
 The assistant can also read this guide.
+
+## Ready-made requests
+
+The server offers requests that a client can show as commands, such as `/mcp__oxabl-schema__review_schema` in Claude Code:
+
+| Request | What the assistant does |
+| --- | --- |
+| Review the design of this schema | Looks for missing keys, joins with no index, and misleading names. |
+| Review the storage areas | Says which tables and indexes need an area of their own, and which areas fill up. |
+| Review the security of this schema | Finds fields that may hold secrets or personal data. |
+| Check a migration before it runs | Explains the risks, blockers and scripts, and the order to run it in. |
+| Find performance problems | Uses the findings and the measurements to find slow tables and indexes. |
+| Write the data scripts for this migration | Writes the scripts that fill or move data. |
+| Explain what changed | Explains the changes between a version and the working copy. |
+
+None of them changes the project unless you ask.
 
 ## Ask for things
 

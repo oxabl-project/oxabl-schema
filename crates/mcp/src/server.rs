@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use oxabl_schema_engine::Client;
 
-use crate::http::{Connection, Head, ReadError, Response, refuse};
+use crate::http::{
+    Connection, HEAD_BYTES_MAX, Head, ReadError, Response, find_head_end, parse_head, refuse,
+};
 use crate::protocol::{self, Call};
 use crate::{CONNECTIONS_MAX, Permissions, Server, ServerOptions, token};
 
@@ -45,6 +47,23 @@ impl Shared {
     }
 }
 
+pub fn shared(client: Client, options: ServerOptions, port: u16) -> std::io::Result<Shared> {
+    if !token::is_valid(&options.token) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "The token is not valid.",
+        ));
+    }
+    Ok(Shared {
+        client,
+        stop: AtomicBool::new(false),
+        token: Mutex::new(options.token),
+        permissions: Mutex::new(options.permissions),
+        active: AtomicUsize::new(0),
+        port,
+    })
+}
+
 pub fn start(client: Client, options: ServerOptions) -> std::io::Result<Server> {
     if !token::is_valid(&options.token) {
         return Err(std::io::Error::new(
@@ -55,14 +74,7 @@ pub fn start(client: Client, options: ServerOptions) -> std::io::Result<Server> 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.port))?;
     let address = listener.local_addr()?;
     assert!(address.ip().is_loopback());
-    let shared = Arc::new(Shared {
-        client,
-        stop: AtomicBool::new(false),
-        token: Mutex::new(options.token),
-        permissions: Mutex::new(options.permissions),
-        active: AtomicUsize::new(0),
-        port: address.port(),
-    });
+    let shared = Arc::new(shared(client, options, address.port())?);
     let (sender, receiver) = sync_channel::<TcpStream>(CONNECTIONS_MAX);
     let receiver = Arc::new(Mutex::new(receiver));
     let mut threads = Vec::with_capacity(CONNECTIONS_MAX + 1);
@@ -162,6 +174,69 @@ fn serve(shared: &Shared, mut connection: Connection) {
             return;
         }
     }
+}
+
+/// Answers one whole request that is held in memory, as the server answers it on a socket.
+pub fn answer_bytes(shared: &Shared, bytes: &[u8]) -> Vec<u8> {
+    let response = match answer_whole(shared, bytes) {
+        Ok(Some(response)) => response,
+        Ok(None) => return Vec::new(),
+        Err(error) => {
+            let status = error.status().unwrap_or(400);
+            Response::text(status, crate::http::reason(status))
+        }
+    };
+    crate::http::encode(&response, false)
+}
+
+fn answer_whole(shared: &Shared, bytes: &[u8]) -> Result<Option<Response>, ReadError> {
+    let window = &bytes[..bytes.len().min(HEAD_BYTES_MAX + 4)];
+    let Some(end) = find_head_end(window) else {
+        let too_large = bytes.len() > HEAD_BYTES_MAX;
+        return Err(if too_large {
+            ReadError::HeadTooLarge
+        } else {
+            ReadError::TimedOut
+        });
+    };
+    let head = parse_head(&bytes[..end])?;
+    if let Err(response) = admit(shared, &head) {
+        return Ok(Some(response));
+    }
+    let body = &bytes[end + 4..];
+    if body.len() < head.content_length {
+        return Err(ReadError::TimedOut);
+    }
+    let call = Call {
+        client: &shared.client,
+        permissions: shared.permissions(),
+        stop: &shared.stop,
+        gone: &|| false,
+        head: &head,
+    };
+    Ok(protocol::handle(&call, &body[..head.content_length]))
+}
+
+/// Answers one JSON-RPC message with no HTTP around it, as a client of the earlier
+/// protocol versions sends it.
+pub fn answer_message(shared: &Shared, body: &[u8]) -> Option<Vec<u8>> {
+    let head = Head {
+        method: "POST".into(),
+        path: "/mcp".into(),
+        headers: Vec::new(),
+        content_length: body.len(),
+        keep_alive: false,
+    };
+    let call = Call {
+        client: &shared.client,
+        permissions: shared.permissions(),
+        stop: &shared.stop,
+        gone: &|| false,
+        head: &head,
+    };
+    protocol::handle(&call, body)
+        .map(|response| response.body)
+        .filter(|body| !body.is_empty())
 }
 
 fn answer_error(connection: Connection, error: ReadError) {

@@ -271,14 +271,14 @@ fn waits(kind: ErrorKind) -> bool {
     )
 }
 
-fn find_head_end(buffer: &[u8]) -> Option<usize> {
+pub fn find_head_end(buffer: &[u8]) -> Option<usize> {
     let window = buffer.len().min(HEAD_BYTES_MAX + 4);
     buffer[..window]
         .windows(4)
         .position(|four| four == b"\r\n\r\n")
 }
 
-fn parse_head(bytes: &[u8]) -> Result<Head, ReadError> {
+pub fn parse_head(bytes: &[u8]) -> Result<Head, ReadError> {
     let text = std::str::from_utf8(bytes).map_err(|_| ReadError::Malformed)?;
     let mut lines = text.split("\r\n");
     let first = lines.next().ok_or(ReadError::Malformed)?;
@@ -360,7 +360,7 @@ fn content_length(head: &Head) -> Result<usize, ReadError> {
     Ok(length)
 }
 
-fn encode(response: &Response, keep_alive: bool) -> Vec<u8> {
+pub fn encode(response: &Response, keep_alive: bool) -> Vec<u8> {
     let mut text = format!(
         "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n",
         response.status,

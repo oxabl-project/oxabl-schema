@@ -415,7 +415,7 @@ fn lists_tools_and_prompts() {
     assert_eq!(summary["annotations"]["readOnlyHint"], true);
 
     let prompts = result(&served, "prompts/list", json!({}));
-    assert_eq!(prompts["prompts"].as_array().must("prompts").len(), 4);
+    assert_eq!(prompts["prompts"].as_array().must("prompts").len(), 7);
     let prompt = result(
         &served,
         "prompts/get",
@@ -492,7 +492,15 @@ fn reads_the_schema_with_the_default_switches() {
     let rest = tool_ok(&served, "schema_summary", json!({ "offset": 1 }));
     assert_eq!(rest["page"]["offset"], 1);
     assert_ne!(rest["result"]["tables"][0]["name"], first.as_str());
-    let item = tool_ok(&served, "table", json!({ "name": "Item" }));
+    let both = tool_ok(&served, "table", json!({ "names": ["Item", "nothing"] }));
+    assert_eq!(both["result"][0]["name"], "Item");
+    assert!(both["result"][0].get("df").is_none());
+    assert!(both["result"][1]["error"].is_string());
+    let item = tool_ok(
+        &served,
+        "table",
+        json!({ "name": "Item", "include_df": true }),
+    );
     assert!(
         item["result"]["df"]
             .as_str()
@@ -510,6 +518,7 @@ fn reads_the_schema_with_the_default_switches() {
         ("forecasts", json!({})),
         ("connection_state", json!({})),
         ("store_stats", json!({})),
+        ("applied_migrations", json!({})),
         ("guide", json!({ "search": "migration" })),
         ("guide", json!({ "page": "assistants" })),
     ] {
@@ -625,6 +634,10 @@ fn edits_versions_and_migrations() {
 }
 
 fn exports(served: &Served, version: u64) {
+    let directory = served.folder.join("plan").display().to_string();
+    let arguments = json!({ "from": "empty", "to": "head", "directory": directory });
+    let files = tool_ok(served, "export_plan", arguments);
+    assert!(!files["result"].as_array().must("files").is_empty());
     let directory = served.folder.join("migration").display().to_string();
     let arguments = json!({ "version": version, "directory": directory });
     let files = tool_ok(served, "export_migration", arguments);
@@ -666,12 +679,7 @@ fn reads_rows_and_changes_a_database_when_allowed() {
     let version = committed["result"].as_u64().must("a version");
     tool_ok(&served, "save_migration", json!({ "version": version }));
     let simulation = tool_ok(&served, "simulate_migration", json!({ "version": version }));
-    assert!(
-        !simulation["result"]["steps"]
-            .as_array()
-            .must("steps")
-            .is_empty()
-    );
+    assert_eq!(simulation["result"]["passed"], true, "{simulation}");
     let refused = tool_error(
         &served,
         "apply_migration",

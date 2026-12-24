@@ -3,7 +3,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::protocol::{self, Call, RpcError};
-use crate::{Permissions, answer};
+use crate::{Permissions, answer, shape};
 
 /// The switch that a tool needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +36,8 @@ enum Kind {
     Object,
     Texts,
     Direction,
+    Flag,
+    Level,
 }
 
 struct Param {
@@ -62,7 +64,7 @@ struct Tool {
     database_text: bool,
 }
 
-struct Args<'a>(&'a Map<String, Value>);
+pub(crate) struct Args<'a>(&'a Map<String, Value>);
 
 const fn param(name: &'static str, kind: Kind, description: &'static str) -> Param {
     Param {
@@ -137,7 +139,7 @@ const fn database_text(mut tool: Tool) -> Tool {
     tool
 }
 
-const READ_TOOLS: [Tool; 15] = [
+const READ_TOOLS: [Tool; 16] = [
     reads(
         tool(
             "project",
@@ -176,11 +178,21 @@ const READ_TOOLS: [Tool; 15] = [
         tool(
             "table",
             "Table",
-            "One table in full: its fields with data types, formats, labels and initial \
-             values, its indexes and triggers, and its .df text.",
+            "Tables in full: their fields with data types, formats, labels and initial \
+             values, their indexes and triggers. Give names to read up to 20 tables at once.",
         ),
         &[
-            param("name", Kind::Text, "The name of the table."),
+            optional("name", Kind::Text, "The name of the table."),
+            optional(
+                "names",
+                Kind::Texts,
+                "The names of up to 20 tables, in place of name.",
+            ),
+            optional(
+                "include_df",
+                Kind::Flag,
+                "Add the .df text of each table. Default: false.",
+            ),
             optional(
                 "version",
                 Kind::Version,
@@ -278,8 +290,10 @@ const READ_TOOLS: [Tool; 15] = [
             "plan_migration",
             "Plan a migration",
             "Plans the migration from one version to another and saves nothing: the .df delta \
-             in an order that loads, the reverse delta, the risks (data loss, offline steps), \
-             the blockers, and generated ABL scripts that move data.",
+             in an order that loads, the reverse delta, the risks with codes (data loss, \
+             offline, recompile), the blockers, and generated ABL scripts that move data. To \
+             see the risk of a change before you keep it, edit the draft, plan from head to \
+             draft, then undo.",
         ),
         &[
             optional("from", Kind::Version, "Default: head."),
@@ -307,16 +321,47 @@ const READ_TOOLS: [Tool; 15] = [
             })
         },
     ),
+    reads(
+        tool(
+            "applied_migrations",
+            "Applied migrations",
+            "For each saved connection, the newest migration that was applied to its \
+             database: from and to which version, each step, and whether it finished. A \
+             migration that stopped goes on when apply_migration is called again for the \
+             same version.",
+        ),
+        &[],
+        |_| Ok(Command::Applied),
+    ),
     pages(
         reads(
             tool(
                 "findings",
                 "Findings",
-                "Problems and advice about the working copy, each with a stable code such as \
-                 IX002, the object, and edits that fix it. Measured findings come from the \
-                 connected database.",
+                "Problems and advice about the working copy, each with a stable code, the \
+                 object, and fix_edits when fix_finding can fix it. The code says the topic: \
+                 AR storage areas, IX indexes, FD fields, NM names, SQ sequences, SC security, \
+                 US measured use of the database (reads, scans, lock waits, full areas). \
+                 Measured findings need a measured database.",
             ),
-            &[OFFSET],
+            &[
+                optional(
+                    "codes",
+                    Kind::Texts,
+                    "Only codes that start with one of these, such as [\"IX\", \"US005\"].",
+                ),
+                optional(
+                    "level",
+                    Kind::Level,
+                    "The lowest level to list. Default: hint.",
+                ),
+                optional(
+                    "table",
+                    Kind::Text,
+                    "Only the findings of this table and its parts.",
+                ),
+                OFFSET,
+            ],
             |_| Ok(Command::Findings),
         ),
         "",
@@ -335,14 +380,23 @@ const READ_TOOLS: [Tool; 15] = [
             tool(
                 "history",
                 "Measurements",
-                "The stored measurements of the database, oldest first: activity, sizes, \
-                 sessions and lock waits.",
+                "The stored measurements of the database, oldest first. Each has the counters \
+                 of the database since it started (reads, writes, locks, waits), the size and \
+                 fill of each storage area, the sessions and the lock waits. The newest one \
+                 also has the reads and writes of each table and index, the record count of \
+                 each table and the value of each sequence. Tables and indexes with no \
+                 activity are left out. Compare two measurements to get rates.",
             ),
             &[
                 optional(
                     "limit",
                     Kind::Integer,
                     "The most measurements. Default: 10.",
+                ),
+                optional(
+                    "full",
+                    Kind::Flag,
+                    "Give every measurement in full. Default: false.",
                 ),
                 OFFSET,
             ],
@@ -380,7 +434,7 @@ const READ_TOOLS: [Tool; 15] = [
     ),
 ];
 
-const EDIT_TOOLS: [Tool; 14] = [
+const EDIT_TOOLS: [Tool; 16] = [
     needs(
         reads(
             tool(
@@ -439,6 +493,30 @@ const EDIT_TOOLS: [Tool; 14] = [
         ),
         Switch::Edit,
         Effect::Destructive,
+    ),
+    needs(
+        reads(
+            tool(
+                "discard_change",
+                "Discard one change",
+                "Gives one object of the working copy back its state in the newest version and \
+                 keeps every other change, as one undo step. A field or an index goes back \
+                 alone; a table or a sequence goes back whole. Name a removed object by its \
+                 old name.",
+            ),
+            &[
+                param("object", Kind::Object, "The object to give back."),
+                RENAMES,
+            ],
+            |args| {
+                Ok(Command::DiscardChange {
+                    object: args.parsed_required("object")?,
+                    renames: args.parsed("renames")?,
+                })
+            },
+        ),
+        Switch::Edit,
+        Effect::Write,
     ),
     needs(
         reads(
@@ -557,6 +635,32 @@ const EDIT_TOOLS: [Tool; 14] = [
         ),
         Switch::Edit,
         Effect::Write,
+    ),
+    needs(
+        reads(
+            tool(
+                "export_plan",
+                "Export a planned migration",
+                "Plans the migration from one version to another and writes its files in a \
+                 directory, without saving it: the .df deltas, the scripts and a readme.",
+            ),
+            &[
+                param("from", Kind::Version, VERSION_TEXT),
+                param("to", Kind::Version, VERSION_TEXT),
+                param("directory", Kind::Text, "The directory to write into."),
+                RENAMES,
+            ],
+            |args| {
+                Ok(Command::ExportPlan {
+                    from: args.version("from", VersionRef::Head)?,
+                    to: args.version("to", VersionRef::Draft)?,
+                    renames: args.parsed("renames")?,
+                    directory: args.text("directory")?,
+                })
+            },
+        ),
+        Switch::Edit,
+        Effect::Destructive,
     ),
     needs(
         reads(
@@ -698,8 +802,10 @@ const DATABASE_TOOLS: [Tool; 10] = [
             tool(
                 "measure",
                 "Measure",
-                "Measures the connected database now and stores the measurement: activity of \
-                 tables and indexes, sizes of areas, sessions and lock waits.",
+                "Measures the connected database now and stores the measurement: the counters \
+                 of the database, the activity of tables and indexes, the sizes of areas, the \
+                 sessions and lock waits. Tables and indexes with no activity are left out. \
+                 Measured findings and forecasts use the stored measurements.",
             ),
             &[],
             |_| Ok(Command::Measure),
@@ -864,6 +970,63 @@ fn every_tool() -> impl Iterator<Item = &'static Tool> {
     TOOLS.iter().flat_map(|group| group.iter())
 }
 
+/// The commands that no tool sends: a saved connection is a command line that the app runs,
+/// and closing the project would stop the window's work.
+pub const LEFT_OUT: [&str; 3] = ["close_project", "save_connection", "remove_connection"];
+
+/// The tool that sends a command, or `None` for a command in [`LEFT_OUT`].
+fn tool_of(command: &Command) -> Option<&'static str> {
+    let name = match command {
+        Command::CloseProject
+        | Command::SaveConnection { .. }
+        | Command::RemoveConnection { .. } => {
+            return None;
+        }
+        Command::CreateProject { .. } => "create_project",
+        Command::OpenProject { .. } => "open_project",
+        Command::Project => "project",
+        Command::Summary { .. } => "schema_summary",
+        Command::Table { .. } => "table",
+        Command::Find { .. } => "find",
+        Command::Relations { .. } => "relations",
+        Command::Edit { .. } => "edit_schema",
+        Command::Undo => "undo",
+        Command::Redo => "redo",
+        Command::Discard => "discard",
+        Command::DiscardChange { .. } => "discard_change",
+        Command::ImportDf { .. } => "import_df",
+        Command::ImportDatabase => "import_database",
+        Command::ExportDf { .. } => "export_df",
+        Command::Commit { .. } => "commit_version",
+        Command::Versions => "versions",
+        Command::Tag { .. } => "tag_version",
+        Command::Restore { .. } => "restore_version",
+        Command::Compare { .. } => "compare",
+        Command::PlanMigration { .. } => "plan_migration",
+        Command::SaveMigration { .. } => "save_migration",
+        Command::Migration { .. } => "migration",
+        Command::ExportPlan { .. } => "export_plan",
+        Command::ExportMigration { .. } => "export_migration",
+        Command::SimulateMigration { .. } => "simulate_migration",
+        Command::ApplyMigration { .. } => "apply_migration",
+        Command::Applied => "applied_migrations",
+        Command::Findings => "findings",
+        Command::Fix { .. } => "fix_finding",
+        Command::Forecasts => "forecasts",
+        Command::Connections => "connections",
+        Command::Connect { .. } => "connect",
+        Command::Disconnect => "disconnect",
+        Command::ConnectionState => "connection_state",
+        Command::Rows { .. } => "rows",
+        Command::SearchRows { .. } => "search_rows",
+        Command::Measure => "measure",
+        Command::History { .. } => "history",
+        Command::RunScript { .. } => "run_abl",
+        Command::StoreStats => "store_stats",
+    };
+    Some(name)
+}
+
 /// The name of every tool, in the order of the list.
 #[must_use]
 pub fn tool_names() -> Vec<&'static str> {
@@ -905,18 +1068,30 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
     let Some(build) = tool.build else {
         return Ok(Some(guide(&args)));
     };
+    if tool.name == "table" && args.present("names").is_some() {
+        return Ok(shape::tables(call, &args));
+    }
     let command = match build(&args) {
         Ok(command) => command,
         Err(message) => return Ok(Some(answer::error("invalid", &message))),
     };
+    assert_eq!(tool_of(&command), Some(tool.name));
     let Some(result) = protocol::run(call, command) else {
         return Ok(None);
     };
-    let shaped = match result {
-        Ok(reply) => answer::reply(&reply, tool.list, offset, tool.database_text),
-        Err(failure) => answer::failure(&failure),
+    let reply = match result {
+        Ok(reply) => reply,
+        Err(failure) => return Ok(Some(answer::failure(&failure))),
     };
-    Ok(Some(shaped))
+    let mut data = match answer::data(&reply) {
+        Ok(data) => data,
+        Err(error) => return Ok(Some(error)),
+    };
+    if let Err(message) = shape::adjust(tool.name, &args, &mut data) {
+        return Ok(Some(answer::error("invalid", &message)));
+    }
+    let list = tool.list;
+    Ok(Some(answer::shaped(data, list, offset, tool.database_text)))
 }
 
 fn refusal(switch: Switch, permissions: Permissions) -> Option<String> {
@@ -944,6 +1119,9 @@ fn refusal(switch: Switch, permissions: Permissions) -> Option<String> {
     ))
 }
 
+/// The most places of the guide that a search gives.
+const GUIDE_HITS_MAX: usize = 10;
+
 fn guide(args: &Args<'_>) -> Value {
     if let Ok(Some(slug)) = args.optional_text("page") {
         return match oxabl_schema_docs::page(&slug) {
@@ -956,7 +1134,17 @@ fn guide(args: &Args<'_>) -> Value {
         };
     }
     if let Ok(Some(text)) = args.optional_text("search") {
-        let hits: Vec<Value> = oxabl_schema_docs::search(&text, 10)
+        let mut found = oxabl_schema_docs::search(&text, GUIDE_HITS_MAX);
+        if found.is_empty() {
+            for word in text.split_whitespace().take(oxabl_schema_docs::WORDS_MAX) {
+                found.extend(oxabl_schema_docs::search(word, GUIDE_HITS_MAX));
+            }
+            found.sort_by(|a, b| (a.slug, a.heading).cmp(&(b.slug, b.heading)));
+            found.dedup_by(|a, b| a.slug == b.slug && a.heading == b.heading);
+            found.sort_by_key(|hit| std::cmp::Reverse(hit.score));
+            found.truncate(GUIDE_HITS_MAX);
+        }
+        let hits: Vec<Value> = found
             .into_iter()
             .map(|hit| {
                 json!({
@@ -1107,7 +1295,11 @@ fn schema_of(kind: Kind) -> Value {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string" },
-                    "phase": { "enum": ["before", "after"] },
+                    "phase": {
+                        "enum": ["before", "after"],
+                        "description": "before: runs on the old schema, before any part of \
+                            the change. after: runs on the new schema, after every part.",
+                    },
                     "abl": { "type": "string" },
                     "generated": { "type": "boolean" },
                 },
@@ -1117,20 +1309,22 @@ fn schema_of(kind: Kind) -> Value {
         Kind::Object => object_schema(),
         Kind::Texts => json!({ "type": "array", "items": { "type": "string" } }),
         Kind::Direction => json!({ "enum": ["next", "previous"] }),
+        Kind::Flag => json!({ "type": "boolean" }),
+        Kind::Level => json!({ "enum": ["hint", "warning", "problem"] }),
     }
 }
 
 impl Args<'_> {
-    fn present(&self, name: &str) -> Option<&Value> {
+    pub(crate) fn present(&self, name: &str) -> Option<&Value> {
         self.0.get(name).filter(|value| !value.is_null())
     }
 
-    fn text(&self, name: &str) -> Result<String, String> {
+    pub(crate) fn text(&self, name: &str) -> Result<String, String> {
         self.optional_text(name)?
             .ok_or_else(|| format!("{name} is missing."))
     }
 
-    fn optional_text(&self, name: &str) -> Result<Option<String>, String> {
+    pub(crate) fn optional_text(&self, name: &str) -> Result<Option<String>, String> {
         match self.present(name) {
             None => Ok(None),
             Some(Value::String(text)) => Ok(Some(text.clone())),
@@ -1161,7 +1355,7 @@ impl Args<'_> {
             .ok_or_else(|| format!("{name} must be the number of a version."))
     }
 
-    fn version(&self, name: &str, default: VersionRef) -> Result<VersionRef, String> {
+    pub(crate) fn version(&self, name: &str, default: VersionRef) -> Result<VersionRef, String> {
         match self.present(name) {
             None => Ok(default),
             Some(Value::String(text)) => Ok(version_ref(text)),
@@ -1173,7 +1367,7 @@ impl Args<'_> {
         }
     }
 
-    fn parsed<T: DeserializeOwned + Default>(&self, name: &str) -> Result<T, String> {
+    pub(crate) fn parsed<T: DeserializeOwned + Default>(&self, name: &str) -> Result<T, String> {
         match self.present(name) {
             None => Ok(T::default()),
             Some(value) => serde_json::from_value(value.clone())

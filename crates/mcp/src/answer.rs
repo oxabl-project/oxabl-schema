@@ -19,14 +19,19 @@ const WALK_BYTES_MAX: usize = 64 * ANSWER_BYTES_MAX;
 /// Room for the page, the note and the wrapper.
 const FRAME_BYTES: usize = 1024;
 
-/// The result of a command, shaped for a model.
-pub fn reply(reply: &Reply, list: Option<&str>, offset: usize, database_text: bool) -> Value {
-    let data = match serde_json::to_value(reply) {
-        Ok(mut value) => value
+/// The data of a reply as JSON, or the tool error that says why it is not.
+pub fn data(reply: &Reply) -> Result<Value, Value> {
+    match serde_json::to_value(reply) {
+        Ok(mut value) => Ok(value
             .get_mut("data")
-            .map_or_else(|| json!("done"), Value::take),
-        Err(error) => return self::error("invalid", &error.to_string()),
-    };
+            .map_or_else(|| json!("done"), Value::take)),
+        Err(error) => Err(self::error("invalid", &error.to_string())),
+    }
+}
+
+/// Data shaped for a model: no null and no empty list, a page of the list, and a note.
+pub fn shaped(mut data: Value, list: Option<&str>, offset: usize, database_text: bool) -> Value {
+    prune(&mut data, 0);
     let mut structured = json!({ "result": data });
     if let Some(pointer) = list {
         let page = page(&mut structured["result"], pointer, offset);
@@ -39,6 +44,32 @@ pub fn reply(reply: &Reply, list: Option<&str>, offset: usize, database_text: bo
     }
     fit(&mut structured);
     wrap(structured, false)
+}
+
+/// Removes the keys whose value is null, and below the top the empty lists, which a model
+/// reads as missing.
+fn prune(value: &mut Value, depth: usize) {
+    if depth >= DEPTH_MAX {
+        return;
+    }
+    match value {
+        Value::Object(fields) => {
+            let top = depth == 0;
+            fields.retain(|_, field| {
+                let empty = !top && field.as_array().is_some_and(Vec::is_empty);
+                !(field.is_null() || empty)
+            });
+            for field in fields.values_mut() {
+                prune(field, depth + 1);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                prune(item, depth + 1);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A result that the server made itself.

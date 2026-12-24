@@ -26,16 +26,71 @@ struct Prompt {
     text: &'static str,
 }
 
-const PROMPTS: [Prompt; 4] = [
+const PROMPTS: [Prompt; 7] = [
     Prompt {
         name: "review_schema",
-        title: "Review this schema",
-        description: "Review the working copy for problems of design, naming and indexes.",
+        title: "Review the design of this schema",
+        description: "Review the tables, keys, relations and names of the working copy.",
         argument: None,
-        text: "Review the schema of the open project. Start with schema_summary and findings, \
-               then read the tables that matter with table. Report problems of design, naming, \
-               indexes and missing labels or descriptions, most important first, with the edit \
-               that fixes each. Change nothing.",
+        text: "Review the design of the schema of the open project. Start with schema_summary, \
+               relations, and findings with codes IX, FD, NM and SQ. Read the tables that \
+               matter with table, several names at once. Report, most important first: tables \
+               without a natural or unique key, joins with no index behind them, fields that \
+               repeat or hold two things, integer keys that may run out, and names, labels and \
+               descriptions that mislead. Give the edit that fixes each. Change nothing.",
+    },
+    Prompt {
+        name: "review_storage_areas",
+        title: "Review the storage areas",
+        description: "Check where tables, indexes and large objects are kept, and what fills up.",
+        argument: None,
+        text: "Review the storage areas of the schema. Read findings with codes AR and US, and \
+               forecasts. If a database was measured, read history: the areas with their \
+               blocks, records per block and cluster size, and the record count of each table. \
+               Say which tables and indexes should move to an area of their own, which areas \
+               fill up and when, and which areas have records per block or cluster sizes that \
+               do not fit their tables. A move is a migration that needs the database offline; \
+               say so. Change nothing.",
+    },
+    Prompt {
+        name: "review_security",
+        title: "Review the security of this schema",
+        description: "Find fields that hold secrets or personal data, and risky settings.",
+        argument: None,
+        text: "Review the security of the schema. Read findings with code SC, and the tables \
+               with fields that may hold passwords, card numbers, personal data or free text. \
+               Check connection_state: a Develop connection lets the app change the database. \
+               Report what should be hashed, encrypted, hidden from SQL or kept out of logs \
+               and dumps, and what an assistant should not read. Read no rows. Change nothing.",
+    },
+    Prompt {
+        name: "check_migration_safety",
+        title: "Check a migration before it runs",
+        description: "Check the risks, blockers and scripts of a migration, and how to run it.",
+        argument: Some((
+            "version",
+            "The version that the migration leads to. Default: draft.",
+        )),
+        text: "Check the migration to version {version}. Plan it with plan_migration, or read \
+               the saved one with migration. List each risk with its code and what it means: \
+               data loss, an offline step, a recompile. Say whether every blocker has a way \
+               around it, whether each data script is safe to run twice and on many rows, and \
+               whether the migration was simulated (applied_migrations, simulate_migration). \
+               End with the order to run it in and the backup to take first. Change nothing.",
+    },
+    Prompt {
+        name: "find_performance_problems",
+        title: "Find performance problems",
+        description: "Find indexes and tables that slow the database, from the schema and its use.",
+        argument: None,
+        text: "Find performance problems of the schema. Read findings with codes IX and US, and \
+               forecasts. If a database was measured, read history: compare the newest \
+               measurement with an older one to get reads and writes per second for each table \
+               and index, and look at lock waits, long transactions and buffer hits. Look for \
+               tables without a good unique index, joins without an index, indexes that nothing \
+               reads, indexes that repeat others, tables read far more than written, and areas \
+               that grow toward their limit. Say what to change, what it costs, and how sure \
+               you are. Change nothing.",
     },
     Prompt {
         name: "write_migration_scripts",
@@ -59,16 +114,6 @@ const PROMPTS: [Prompt; 4] = [
         text: "Compare version {from} with the working copy using compare. Explain what changed \
                and why it matters for the programs that use the database: which changes can \
                lose data, which need a recompile, and which need the database offline.",
-    },
-    Prompt {
-        name: "find_performance_problems",
-        title: "Find performance problems",
-        description: "Find indexes and tables that slow the database.",
-        argument: None,
-        text: "Find performance problems of the schema. Read findings and forecasts, and the \
-               measurements with history if a database was measured. Look for tables without a \
-               good unique index, indexes that nothing reads, word indexes on large tables, and \
-               areas that grow toward their limit. Say what to change, and what it costs.",
     },
 ];
 
