@@ -318,7 +318,10 @@ impl SchemaSide {
         self.caches
             .readings_made
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let reading = Arc::new(Reading::new(image));
+        let reading = Arc::new(match readings.back() {
+            Some((_, base)) => base.updated(image),
+            None => Reading::new(image),
+        });
         if readings.len() >= READINGS_MAX {
             readings.pop_front();
         }

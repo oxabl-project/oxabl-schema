@@ -19,12 +19,12 @@ pub struct Advising {
 
 fn advise(
     image: &Image,
-    facts: Option<&DatabaseFacts>,
-    history: &[Telemetry],
+    (facts, history): (Option<&DatabaseFacts>, &[Telemetry]),
+    base: Option<&Reading>,
     readings: &AtomicU64,
 ) -> Advised {
     readings.fetch_add(1, Ordering::Relaxed);
-    let reading = Arc::new(Reading::new(image));
+    let reading = Arc::new(base.map_or_else(|| Reading::new(image), |base| base.updated(image)));
     let findings = reading.findings(facts, history);
     (reading, findings)
 }
@@ -136,9 +136,17 @@ impl SchemaSide {
         let facts = self.shared.connected().map(|connected| connected.facts);
         let measures = self.measures;
         let readings = Arc::clone(&self.caches.readings_made);
+        let base = self.caches.readings.back().map(|(_, r)| Arc::clone(r));
         let spawned = std::thread::Builder::new()
             .name("advice".to_string())
-            .spawn(move || advise(&draft, facts.as_ref(), &history, &readings));
+            .spawn(move || {
+                advise(
+                    &draft,
+                    (facts.as_ref(), &history),
+                    base.as_deref(),
+                    &readings,
+                )
+            });
         match spawned {
             Ok(handle) => {
                 self.caches.advising = Some(Advising {
