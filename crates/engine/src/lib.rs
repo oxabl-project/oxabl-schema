@@ -3,6 +3,7 @@
 //! [`Engine`] is one thread's state with its outside world behind traits.
 //! [`Client`] sends commands to an engine that runs on its own thread.
 
+mod advice;
 mod apply;
 mod catalog;
 mod client;
@@ -11,6 +12,7 @@ mod database;
 mod discard;
 mod edits;
 mod find;
+mod history;
 mod legs;
 mod memory;
 mod migration;
@@ -32,7 +34,7 @@ use oxabl_schema_image::Image;
 use oxabl_schema_link::{Cancel, Dialer};
 use oxabl_schema_store::{Shelf, Store};
 
-pub use client::{Client, Pending};
+pub use client::{Client, Pending, SAVE_DELAY};
 
 /// `Ok` when the schema of a database has no change from `wanted` but the
 /// attributes that a database sets itself; else the names that differ.
@@ -216,6 +218,15 @@ impl Step {
     }
 }
 
+/// Counts of work that grow with the size of what changed, not with the time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkDone {
+    /// Tables and sequences read from their text.
+    pub objects_parsed: u64,
+    /// Readings of a whole image for findings and relations.
+    pub readings: u64,
+}
+
 pub struct Engine {
     schema: schema::SchemaSide,
     database: database::DatabaseSide,
@@ -267,6 +278,19 @@ impl Engine {
     /// A [`Failure`] when the project file refuses it.
     pub fn save_draft(&mut self) -> Result<(), Failure> {
         self.schema.save_draft()
+    }
+
+    /// The work that the engine has done so far, for budgets of work in tests.
+    #[must_use]
+    pub fn work_done(&self) -> WorkDone {
+        WorkDone {
+            objects_parsed: self.schema.caches.catalog.count,
+            readings: self
+                .schema
+                .caches
+                .readings_made
+                .load(std::sync::atomic::Ordering::Relaxed),
+        }
     }
 
     /// Whether the working copy has changes that are not saved.

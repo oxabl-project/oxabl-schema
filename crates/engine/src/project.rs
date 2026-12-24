@@ -105,7 +105,7 @@ impl SchemaSide {
     }
 
     pub fn project(&mut self) -> Option<Project> {
-        let finding_count = self.findings().map_or(0, |list| list.len());
+        let finding_count = self.findings_shown().map_or(0, |list| list.len());
         let revision = self.revision;
         let work = self.work.as_ref()?;
         let path = work.path.to_string_lossy().into_owned();

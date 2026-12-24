@@ -22,6 +22,9 @@ pub const LISTENERS_MAX: usize = 64;
 /// The longest time that an edit waits before the draft is saved.
 pub const SAVE_DELAY: Duration = Duration::from_secs(2);
 
+/// How often the engine thread looks whether findings of another thread are done.
+pub const ADVICE_POLL: Duration = Duration::from_millis(10);
+
 /// The shortest time between two measurements of periodic sampling.
 pub const SAMPLE_EVERY_MIN: Duration = Duration::from_secs(1);
 
@@ -283,9 +286,14 @@ struct EngineThread {
 impl EngineThread {
     fn run(mut self) {
         loop {
+            let advice = self
+                .side
+                .advice_pending()
+                .then(|| Instant::now() + ADVICE_POLL);
             let deadline = [
                 self.first_unsaved.map(|at| at + SAVE_DELAY),
                 self.next_sample,
+                advice,
             ]
             .into_iter()
             .flatten()
@@ -315,6 +323,11 @@ impl EngineThread {
 
     fn timers(&mut self) {
         let now = Instant::now();
+        if self.side.advice_done() {
+            let mut events = Vec::new();
+            self.side.changed(&mut events);
+            publish(&self.listeners, &mut events);
+        }
         if self.side.draft_unsaved() {
             let first = *self.first_unsaved.get_or_insert(now);
             if now >= first + SAVE_DELAY {

@@ -54,7 +54,7 @@ impl SchemaSide {
             image.clone()
         };
         let counts = if draft {
-            findings_by_table(&self.findings()?)
+            findings_by_table(&self.findings_shown()?)
         } else {
             HashMap::new()
         };
@@ -138,7 +138,7 @@ impl SchemaSide {
     }
 
     /// The measurements that the rules read, oldest first.
-    fn measurements(&mut self) -> Result<Arc<Vec<Telemetry>>, Failure> {
+    pub fn measurements(&mut self) -> Result<Arc<Vec<Telemetry>>, Failure> {
         if let Some((measures, list)) = &self.caches.history {
             if *measures == self.measures {
                 return Ok(Arc::clone(list));
@@ -151,22 +151,6 @@ impl SchemaSide {
                 .map_err(storage)?,
         );
         self.caches.history = Some((self.measures, Arc::clone(&list)));
-        Ok(list)
-    }
-
-    pub fn findings(&mut self) -> Result<Arc<Vec<Finding>>, Failure> {
-        let draft = self.work()?.draft.clone();
-        let digest = draft.digest();
-        if let Some((cached, measures, list)) = &self.caches.findings {
-            if *cached == digest && *measures == self.measures {
-                return Ok(Arc::clone(list));
-            }
-        }
-        let history = self.measurements()?;
-        let facts = self.shared.connected().map(|connected| connected.facts);
-        let reading = self.reading(&draft);
-        let list = Arc::new(reading.findings(facts.as_ref(), &history));
-        self.caches.findings = Some((digest, self.measures, Arc::clone(&list)));
         Ok(list)
     }
 

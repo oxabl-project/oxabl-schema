@@ -64,6 +64,9 @@ pub const READINGS_MAX: usize = 4;
 #[derive(Default)]
 pub struct Caches {
     pub readings: VecDeque<(Digest, Arc<Reading>)>,
+    pub advising: Option<crate::advice::Advising>,
+    /// The readings made so far, on any thread.
+    pub readings_made: Arc<std::sync::atomic::AtomicU64>,
     pub catalog: Catalog,
     pub finder: Finder,
     pub findings: Option<(Digest, u64, Arc<Vec<Finding>>)>,
@@ -177,6 +180,11 @@ impl SchemaSide {
             Command::ExportDf { version, path } => self.export_df(version, path),
             Command::Commit { message, tag } => self.commit(message, tag.as_deref(), events),
             Command::Versions => Ok(Reply::Versions(self.work()?.store().versions())),
+            Command::ObjectHistory {
+                object,
+                before,
+                limit,
+            } => self.object_history(object, *before, *limit),
             Command::ConnectionState => Ok(Reply::ConnectionState(self.shared.state())),
             Command::Tag { version, tag } => self.tag(*version, tag, events),
             Command::Restore { version } => self.restore(*version, events),
@@ -307,6 +315,9 @@ impl SchemaSide {
         if let Some((_, reading)) = readings.iter().find(|(d, _)| *d == digest) {
             return Arc::clone(reading);
         }
+        self.caches
+            .readings_made
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let reading = Arc::new(Reading::new(image));
         if readings.len() >= READINGS_MAX {
             readings.pop_front();
