@@ -121,6 +121,7 @@ PROCEDURE runProgram:
     END.
     cOutput = tempFile(".txt").
     OUTPUT TO VALUE(cOutput).
+    RUN sessionFormats.
     COMPILE VALUE(cFile) NO-ERROR.
     IF COMPILER:ERROR THEN DO:
         DO i = 1 TO MIN(COMPILER:NUM-MESSAGES, 50):
@@ -136,6 +137,7 @@ PROCEDURE runProgram:
         END.
         lPassed = NOT ERROR-STATUS:ERROR AND ERROR-STATUS:NUM-MESSAGES = 0.
     END.
+    RUN agentFormats.
     OUTPUT CLOSE.
     OS-DELETE VALUE(cFile).
     RUN sendFile(cOutput, FALSE, giOutputMax).

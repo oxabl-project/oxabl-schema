@@ -1,0 +1,10 @@
+OXS1	READY
+OXS1	HELLO	1	abcdef0123456789
+OXS1	FACT	logical_name	=fake
+OXS1	FACT	openedge_version	=12.8.9
+OXS1	FACT	block_bytes	=8192
+OXS1	FACT	codepage	=UTF-8
+OXS1	FACT	collation	=BASIC
+OXS1	FACT	table_range	?
+OXS1	FACT	index_range	?
+OXS1	OK

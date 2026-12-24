@@ -23,7 +23,7 @@ const POLL: Duration = Duration::from_millis(25);
 /// How long the runtime has to quit before it is ended.
 const QUIT_WAIT: Duration = Duration::from_secs(5);
 
-enum Event {
+pub(crate) enum Event {
     Line(Vec<u8>),
     TooLong,
     End,
@@ -214,6 +214,24 @@ fn keep(noise: &Noise, line: &[u8]) {
 }
 
 fn read_lines(stdout: impl Read, events: &SyncSender<Event>, noise: &Noise) {
+    let sent = split_lines(
+        stdout,
+        |event| events.send(event).is_ok(),
+        |line| keep(noise, line),
+    );
+    if sent {
+        events.send(Event::End).ok();
+    }
+}
+
+/// Splits the output of the runtime into events: protocol lines, lines that
+/// are too long, and other lines, which go to `noise`. Gives false when
+/// `event` stops taking events.
+pub(crate) fn split_lines(
+    stdout: impl Read,
+    mut event: impl FnMut(Event) -> bool,
+    mut noise: impl FnMut(&[u8]),
+) -> bool {
     let mut reader = BufReader::new(stdout);
     let mut line = Vec::new();
     let mut overflow = false;
@@ -232,22 +250,24 @@ fn read_lines(stdout: impl Read, events: &SyncSender<Event>, noise: &Noise) {
         reader.consume(take + usize::from(ended));
         if ended {
             let full = std::mem::take(&mut line);
-            if !full.starts_with(PREFIX) {
-                keep(noise, &full);
+            let taken = if !full.starts_with(PREFIX) {
+                noise(&full);
+                true
             } else if overflow || full.len() > LINE_BYTES_MAX {
-                if events.send(Event::TooLong).is_err() {
-                    return;
-                }
-            } else if events.send(Event::Line(full)).is_err() {
-                return;
+                event(Event::TooLong)
+            } else {
+                event(Event::Line(full))
+            };
+            if !taken {
+                return false;
             }
             overflow = false;
         }
     }
     if !line.is_empty() && !line.starts_with(PREFIX) {
-        keep(noise, &line);
+        noise(&line);
     }
-    events.send(Event::End).ok();
+    true
 }
 
 fn write_lines(mut stdin: ChildStdin, lines: &Receiver<Vec<u8>>) {

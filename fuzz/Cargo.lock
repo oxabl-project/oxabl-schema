@@ -156,6 +156,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
+name = "errno"
+version = "0.3.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+dependencies = [
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -256,6 +266,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "linux-raw-sys"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -342,10 +358,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxabl_schema_advise"
+version = "0.1.0"
+dependencies = [
+ "oxabl_common",
+ "oxabl_schema",
+ "oxabl_schema_api",
+ "oxabl_schema_image",
+]
+
+[[package]]
 name = "oxabl_schema_api"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "oxabl_schema_docs"
+version = "0.1.0"
+
+[[package]]
+name = "oxabl_schema_engine"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "oxabl_common",
+ "oxabl_schema",
+ "oxabl_schema_advise",
+ "oxabl_schema_api",
+ "oxabl_schema_image",
+ "oxabl_schema_link",
+ "oxabl_schema_migrate",
+ "oxabl_schema_store",
+ "serde_json",
 ]
 
 [[package]]
@@ -354,8 +400,13 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "oxabl_schema",
+ "oxabl_schema_api",
+ "oxabl_schema_engine",
  "oxabl_schema_image",
+ "oxabl_schema_link",
+ "oxabl_schema_mcp",
  "oxabl_schema_store",
+ "serde_json",
 ]
 
 [[package]]
@@ -366,6 +417,37 @@ dependencies = [
  "oxabl_ast",
  "oxabl_common",
  "oxabl_schema",
+]
+
+[[package]]
+name = "oxabl_schema_link"
+version = "0.1.0"
+dependencies = [
+ "oxabl_schema_api",
+ "oxabl_sys",
+ "rustix",
+]
+
+[[package]]
+name = "oxabl_schema_mcp"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "oxabl_schema_api",
+ "oxabl_schema_docs",
+ "oxabl_schema_engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxabl_schema_migrate"
+version = "0.1.0"
+dependencies = [
+ "oxabl_schema",
+ "oxabl_schema_api",
+ "oxabl_schema_image",
+ "serde_json",
 ]
 
 [[package]]
@@ -387,6 +469,15 @@ dependencies = [
  "schemars",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "oxabl_sys"
+version = "0.2.0"
+source = "git+https://github.com/oxabl-project/oxabl?rev=c58d693f6#c58d693f6a5ff2d7dd74165eabbc162dd0e9118d"
+dependencies = [
+ "rustix",
+ "windows-sys",
 ]
 
 [[package]]
@@ -599,6 +690,19 @@ name = "rustc-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
+
+[[package]]
+name = "rustix"
+version = "1.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
+dependencies = [
+ "bitflags",
+ "errno",
+ "libc",
+ "linux-raw-sys",
+ "windows-sys",
+]
 
 [[package]]
 name = "rustversion"

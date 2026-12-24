@@ -13,7 +13,8 @@
 //! request kind such as `ROWS`, or `START`.
 //!
 //! `--state DIR` keeps the database there after each change, so a new run
-//! sees it. A script for `RUN` knows `CREATE <table> field=value ...` and fails when it
+//! sees it. A script for `RUN` knows `CREATE <table> field=value ...`, with or
+//! without a period at the end, and fails when it
 //! holds `RETURN ERROR`.
 
 mod data;
@@ -408,8 +409,11 @@ fn change(state: &mut State, kind: &str, text: &str, out: &mut Out<impl Write>) 
             .next()
             .is_some_and(|word| word.eq_ignore_ascii_case("CREATE"))
         {
-            let table = words.next().unwrap_or_default();
-            let words: Vec<&str> = words.collect();
+            let table = words.next().unwrap_or_default().trim_end_matches('.');
+            let words: Vec<&str> = words
+                .map(|word| word.trim_end_matches('.'))
+                .filter(|word| !word.is_empty())
+                .collect();
             if let Err(problem) = database.insert(table, &words) {
                 out.send("TEXT", &[&encode(&problem)])?;
                 return out.send("OK", &["no"]);

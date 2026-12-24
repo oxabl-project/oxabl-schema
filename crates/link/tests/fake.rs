@@ -291,6 +291,13 @@ fn a_load_changes_the_schema_and_old_rows_take_the_initial_value() {
         .run("CREATE Item ItemNum=99 Name=Zed\n", &Cancel::default())
         .unwrap();
     assert!(run.passed, "{}", run.output);
+    let ended = link
+        .run(
+            "CREATE Item.\nCREATE Item ItemNum=98 Name=Yan.\n",
+            &Cancel::default(),
+        )
+        .must("the run answers");
+    assert!(ended.passed, "{}", ended.output);
     let failed = link.run("RETURN ERROR.\n", &Cancel::default()).unwrap();
     assert!(!failed.passed);
 }
@@ -458,4 +465,61 @@ fn a_suggestion_names_the_password_variable_only() {
     );
     assert!(remote.command.contains(&"SHOP_PASSWORD".to_string()));
     assert_eq!(remote.access, Access::ReadOnly);
+}
+
+/// The answers of the fake to every request, read as the link reads them.
+/// `OXS_WRITE_SEEDS=1` keeps them as the seeds of the fuzz target `agent`.
+#[test]
+fn the_answers_of_the_fake_decode() {
+    let requests = [
+        (
+            "facts",
+            "OXS1\tHELLO\tabcdef0123456789\tdevelop\nOXS1\tFACTS\n",
+        ),
+        (
+            "rows",
+            "OXS1\tHELLO\tabcdef0123456789\tread_only\nOXS1\tROWS\tVisit\t\t\t\tnext\t10\nOXS1\tROWS\tItem\tName\tName,Note\t\tprevious\t3\n",
+        ),
+        (
+            "search",
+            "OXS1\tHELLO\tabcdef0123456789\tread_only\nOXS1\tSEARCH\tred\t\t50\t1000\t5000\n",
+        ),
+        (
+            "measure",
+            "OXS1\tHELLO\tabcdef0123456789\tread_only\nOXS1\tMEASURE\n",
+        ),
+        (
+            "dump",
+            "OXS1\tHELLO\tabcdef0123456789\tread_only\nOXS1\tDUMP\n",
+        ),
+        (
+            "change",
+            "OXS1\tHELLO\tabcdef0123456789\tdevelop\nOXS1\tRUN\nOXS1\tTEXT\tCREATE Item ItemNum=50.\nOXS1\tEND\nOXS1\tLOAD\nOXS1\tTEXT\tADD FIELD \"X\" OF \"Nope\" AS character\nOXS1\tEND\nOXS1\tROWS\tNope\t\t\t\tnext\t1\nOXS1\tQUIT\n",
+        ),
+    ];
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/agent");
+    let write = std::env::var("OXS_WRITE_SEEDS").is_ok_and(|value| value == "1");
+    for (name, input) in requests {
+        let args = [
+            "--df".to_string(),
+            fixture("shop.df"),
+            "--rows".into(),
+            fixture("shop.rows"),
+        ];
+        let mut output = Vec::new();
+        oxabl_schema_fake_avm::serve(&args, input.as_bytes(), &mut output);
+        let decoded = oxabl_schema_link::decode_output(&output);
+        assert!(
+            decoded.replies > 0 && decoded.broken == 0,
+            "{name}: {decoded:?}"
+        );
+        if write {
+            std::fs::create_dir_all(&folder).must("a seed folder");
+            std::fs::write(folder.join(name), &output).must("a seed");
+        }
+    }
+    let decoded =
+        oxabl_schema_link::decode_output(b"OXS1\tFIELD\tha\nOXS1\tok\t%zz\nnoise\nOXS1\tOK\t\t\n");
+    assert_eq!((decoded.frames, decoded.broken, decoded.replies), (2, 1, 1));
+    assert!(oxabl_schema_link::line_round_trip("tab\there %41 é\r\n"));
 }

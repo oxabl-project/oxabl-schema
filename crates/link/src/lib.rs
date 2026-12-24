@@ -5,6 +5,7 @@
 
 mod child;
 mod command;
+mod decode;
 mod frame;
 mod link;
 mod program;
@@ -20,6 +21,7 @@ use oxabl_schema_api::{
 };
 
 pub use command::without_database;
+pub use decode::{Decoded, decode_output, line_round_trip};
 pub use link::{AblDialer, AblLink, HITS_MAX, ROWS_MAX, SEARCH_RECORDS_MAX, SEARCH_TIME};
 pub use program::{file_name as program_file_name, text as program_text};
 pub use suggest::{Suggestion, suggest};

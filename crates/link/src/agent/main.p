@@ -49,8 +49,9 @@ DO iSafe = 32 TO 126:
     IF iSafe <> 37 THEN gcSafe = gcSafe + CHR(iSafe).
 END.
 gcTab = CHR(9).
-SESSION:SET-NUMERIC-FORMAT(",", ".").
-SESSION:DATE-FORMAT = "ymd".
+ASSIGN gcNumSep = SESSION:NUMERIC-SEPARATOR gcNumPoint = SESSION:NUMERIC-DECIMAL-POINT
+       gcDateFormat = SESSION:DATE-FORMAT.
+RUN agentFormats.
 IF OPSYS <> "WIN32" THEN INPUT STREAM sIn FROM VALUE("/dev/stdin").
 RUN sendLine("READY").
 

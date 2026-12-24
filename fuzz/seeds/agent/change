@@ -1,0 +1,7 @@
+OXS1	READY
+OXS1	HELLO	1	abcdef0123456789
+OXS1	TEXT	1 rows created
+OXS1	OK	yes
+OXS1	REFUSED	field `X` declared `OF "Nope"` but no such table has been added
+OXS1	REFUSED	There is no table Nope.
+OXS1	BYE
