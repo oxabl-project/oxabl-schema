@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use oxabl_common::FileId;
 use oxabl_schema::{
-    LineEnd, PrintOptions, Schema, SchemaLoader, Table, parse_df_tree, print_sequence, print_table,
-    trailer, trailer_count,
+    LineEnd, PrintOptions, Schema, SchemaLoader, Table, print_sequence, print_table, trailer,
+    trailer_count,
 };
 
 pub use compare::Compared;
@@ -221,15 +221,17 @@ fn schema_of<'t>(texts: impl Iterator<Item = &'t str>) -> Schema {
 }
 
 fn codepage_of(text: &str) -> Option<String> {
-    const TRAILER_BYTES_MAX: usize = 1024;
-    let start = text.len().saturating_sub(TRAILER_BYTES_MAX);
-    let start = (start..=text.len()).find(|at| text.is_char_boundary(*at))?;
-    let tail = &text[start..];
-    let line = tail
-        .lines()
-        .rev()
-        .find(|line| line.starts_with("cpstream="))?;
-    let name = line.trim_start_matches("cpstream=").trim();
-    let known = !name.is_empty() && parse_df_tree(tail, FILE).trailer().is_some();
-    known.then(|| name.to_string())
+    const TRAILER_LINES_MAX: usize = 32;
+    let mut name = None;
+    for line in text.lines().rev().map(str::trim).take(TRAILER_LINES_MAX) {
+        if line == "PSC" {
+            return name;
+        }
+        if let Some(value) = line.strip_prefix("cpstream=") {
+            name = (!value.is_empty()).then(|| value.to_string());
+        } else if line.starts_with('"') || line.contains(' ') {
+            return None;
+        }
+    }
+    None
 }
