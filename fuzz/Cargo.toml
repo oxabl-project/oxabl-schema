@@ -1,0 +1,36 @@
+[package]
+name = "oxabl_schema_fuzz"
+description = "Fuzz targets of oxabl-schema: `cargo xtask fuzz` runs them"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+oxabl_schema = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" }
+oxabl_schema_image = { path = "../crates/image" }
+
+# Not a member of the root workspace: cargo-fuzz builds it with nightly and sanitizers.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "df"
+path = "fuzz_targets/df.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "edit"
+path = "fuzz_targets/edit.rs"
+test = false
+doc = false
+bench = false
