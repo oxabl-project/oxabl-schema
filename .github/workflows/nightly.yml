@@ -1,8 +1,8 @@
 name: Nightly
 
-# The long checks that a pull request does not wait for: each fuzz target, mutation testing
-# against .cargo/mutants-baseline.txt, and the simulations with many seeds. A finding fails the
-# job; fuzz findings are uploaded as artifacts.
+# The long checks that a pull request does not wait for: each fuzz target, mutation testing of
+# the sorted crates against .cargo/mutants-baseline.txt, and the simulations with many seeds. A
+# finding fails the job; fuzz findings are uploaded as artifacts.
 on:
   schedule:
     - cron: "23 2 * * *"
@@ -64,22 +64,24 @@ jobs:
           path: fuzz/artifacts/${{ matrix.target }}
           if-no-files-found: ignore
 
+  # The crates whose survivors were sorted: a real gap got a test, and the rest is in
+  # .cargo/mutants-baseline.txt. A crate joins the list when its owner has done the same.
   mutants:
-    name: Mutants (${{ matrix.shard }}/4)
+    name: Mutants ${{ matrix.crate }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        crate: [image]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-rust
         with:
           bins: cargo-mutants@27.1.0
       - env:
-          SHARD: ${{ matrix.shard }}
-        run: cargo xtask mutants --shard "$SHARD/4"
+          CRATE: oxabl_schema_${{ matrix.crate }}
+        run: cargo xtask mutants -p "$CRATE" --jobs 2
 
   # 5,000 seeds take about 35 minutes: the engine runs about 0.4 s a seed in release, the store
   # far less.

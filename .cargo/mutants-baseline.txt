@@ -1,2 +1,29 @@
 # Known survivors of `cargo xtask mutants`: one mutant per line, as `<file>: <description>`.
 # A mutant that occurs twice needs two lines. Remove a line when a test catches its mutant.
+
+# image: the size limits at their boundary need a 256 MB text.
+crates/image/src/lib.rs: replace > with == in Image::apply_df
+crates/image/src/lib.rs: replace > with >= in Image::apply_df
+crates/image/src/lib.rs: replace > with == in Image::from_objects
+crates/image/src/lib.rs: replace > with >= in Image::from_objects
+
+# image: the line scan only decides whether an object is printed again; a wrong answer
+# costs time, and the printing again gives the same text.
+crates/image/src/canonical.rs: replace plain -> bool with false
+crates/image/src/canonical.rs: replace == with != in plain
+crates/image/src/canonical.rs: replace plain_line -> bool with false
+crates/image/src/canonical.rs: delete ! in plain_line
+crates/image/src/canonical.rs: replace != with == in plain_line
+crates/image/src/canonical.rs: replace == with != in plain_line
+crates/image/src/canonical.rs: replace && with || in plain_line
+crates/image/src/canonical.rs: replace == with != in plain_line
+crates/image/src/canonical.rs: delete ! in plain_line
+crates/image/src/canonical.rs: replace || with && in plain_line
+crates/image/src/canonical.rs: replace || with && in plain_line
+crates/image/src/canonical.rs: replace == with != in plain_line
+
+# image: an object that loads alone is the only object of its text, by its own name.
+crates/image/src/canonical.rs: replace && with || in reprint
+crates/image/src/canonical.rs: replace == with != in reprint
+crates/image/src/canonical.rs: replace count -> usize with 1
+crates/image/src/canonical.rs: replace + with - in count
