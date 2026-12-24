@@ -543,10 +543,26 @@ fn diagram_shows_neighbours_all_tables_finds_opens_and_saves(cx: &mut TestAppCon
 
 /// Saves the diagram where the person points.
 fn save_svg(cx: &mut TestAppContext, handle: AnyWindowHandle) {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ui-diagram.svg");
-    std::fs::remove_file(&path).ok();
     act(cx, handle, |window, cx| window.click("go-diagram", cx));
-    act(cx, handle, |window, cx| window.click("diagram-svg", cx));
+    let svg = save(cx, handle, "diagram-svg", "ui-diagram.svg");
+    assert!(svg.starts_with("<svg") && svg.contains(">Order<"));
+    let dbml = save(cx, handle, "diagram-dbml", "ui-diagram.dbml");
+    assert!(
+        dbml.contains("Table \"Order\" {") && dbml.contains("Ref: \"Order\"."),
+        "the tables and their joins are in the DBML"
+    );
+}
+
+/// Clicks a button that asks where to save, answers with a file, and reads it.
+fn save(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    button: &'static str,
+    name: &str,
+) -> String {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::remove_file(&path).ok();
+    act(cx, handle, |window, cx| window.click(button, cx));
     cx.run_until_parked();
     cx.simulate_new_path_selection({
         let path = path.clone();
@@ -554,8 +570,7 @@ fn save_svg(cx: &mut TestAppContext, handle: AnyWindowHandle) {
     });
     let saved = path.clone();
     wait_until(cx, handle, "the file", move |_, _| saved.exists());
-    let svg = std::fs::read_to_string(&path).sure();
-    assert!(svg.starts_with("<svg") && svg.contains(">Order<"));
+    std::fs::read_to_string(&path).sure()
 }
 
 trait FindPrefix {
