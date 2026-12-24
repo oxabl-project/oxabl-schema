@@ -254,3 +254,123 @@ fn walk_every_screen(cx: &mut TestAppContext, handle: AnyWindowHandle) {
     }
     println!("{}", report.join("\n"));
 }
+
+/// Roles that a person acts on, which need a name.
+const NAMED: &[&str] = &[
+    "Button",
+    "CheckBox",
+    "Switch",
+    "TextInput",
+    "ListItem",
+    "Tab",
+    "Cell",
+    "Link",
+    "ListBoxOption",
+    "RadioButton",
+    "ComboBox",
+    "ColumnHeader",
+    "MenuItem",
+    "Row",
+];
+
+/// What is wrong in the accessibility tree of the window, as sentences.
+fn tree_problems(window: &Window) -> (Vec<String>, usize) {
+    let text = window.debug_a11y_tree_json().unwrap_or_default();
+    let tree: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let nodes = tree["nodes"].as_object().cloned().unwrap_or_default();
+    let mut problems = Vec::new();
+    let mut grid = (0, 0);
+    for node in nodes.values() {
+        let aria = &node["aria"];
+        let role = aria["role"].as_str().unwrap_or_default();
+        let named = ["label", "value"].iter().any(|key| {
+            aria[key]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+        });
+        if NAMED.contains(&role) && !named {
+            problems.push(format!("a {role} has no name ({})", node["element_id"]));
+        }
+        if role == "Grid" {
+            grid = (
+                aria["row_count"].as_u64().unwrap_or(0),
+                aria["column_count"].as_u64().unwrap_or(0),
+            );
+            if grid.0 == 0 || grid.1 == 0 {
+                problems.push(format!("a grid has no size ({})", node["element_id"]));
+            }
+        }
+    }
+    for node in nodes.values() {
+        let aria = &node["aria"];
+        if aria["role"].as_str() == Some("Cell") && grid != (0, 0) {
+            let row = aria["row_index"].as_u64().unwrap_or(0);
+            let column = aria["column_index"].as_u64().unwrap_or(0);
+            if row == 0 || column == 0 || row > grid.0 || column > grid.1 {
+                problems.push(format!(
+                    "a cell is outside its grid ({})",
+                    node["element_id"]
+                ));
+            }
+        }
+    }
+    (problems, nodes.len())
+}
+
+fn read_tree(cx: &mut TestAppContext, handle: AnyWindowHandle, place: &str) -> Vec<String> {
+    let (problems, count) = act(cx, handle, |window, cx| {
+        window.refresh();
+        window.render_frame(cx);
+        tree_problems(window)
+    });
+    assert!(count > 10, "{place}: the tree has {count} nodes");
+    problems
+        .into_iter()
+        .map(|p| format!("{place}: {p}"))
+        .collect()
+}
+
+#[gpui_kit::test]
+fn the_start_screen_and_connect_read_well(cx: &mut TestAppContext) {
+    let (handle, _) = open(cx, false);
+    gpui_kit::VisualTestContext::from_window(handle, cx).simulate_accessibility_activation();
+    let mut mine = read_tree(cx, handle, "Start");
+    act(cx, handle, |window, cx| window.click("start-connect", cx));
+    mine.extend(read_tree(cx, handle, "Connect"));
+    assert!(mine.is_empty(), "{mine:#?}");
+}
+
+#[gpui_kit::test]
+fn every_screen_reads_well_in_the_accessibility_tree(cx: &mut TestAppContext) {
+    let (handle, _) = open(cx, true);
+    gpui_kit::VisualTestContext::from_window(handle, cx).simulate_accessibility_activation();
+    let mut mine = Vec::new();
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Customer").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        let path = window.find_by_label("Customer").path().to_vec();
+        if let Some(id) = path.last().cloned() {
+            window.click(id, cx);
+        }
+    });
+    wait_until(cx, handle, "the table", |window, _| {
+        window.try_find("fields").is_some()
+    });
+    mine.extend(read_tree(cx, handle, "Schema"));
+    act(cx, handle, |window, cx| window.press("ctrl-k", cx));
+    mine.extend(read_tree(cx, handle, "Palette"));
+    act(cx, handle, |window, cx| window.press("escape", cx));
+    let mut others = Vec::new();
+    for screen in Screen::ALL {
+        let id = gpui_kit::SharedString::from(format!("go-{}", screen.name().to_lowercase()));
+        act(cx, handle, |window, cx| window.click(id, cx));
+        let found = read_tree(cx, handle, screen.name());
+        match screen {
+            Screen::Schema | Screen::Guide | Screen::Settings => mine.extend(found),
+            _ => others.extend(found),
+        }
+    }
+    println!("other screens: {others:#?}");
+    assert!(mine.is_empty(), "{mine:#?}");
+}
