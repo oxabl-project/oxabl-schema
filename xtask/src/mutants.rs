@@ -87,12 +87,14 @@ pub fn run(root: &Path, arguments: &[String]) -> Result<(), Failure> {
     }
     args.extend(request.forwarded.iter().cloned());
     // cargo-mutants exits with 2 when a mutant survived and 3 on a timeout; the baseline judges.
-    // A compiler cache can hand back the build of the code without the mutant, which then seems
-    // to survive, so the run goes without one.
+    // A compiler cache or a target directory that the parallel copies share can hand back a build
+    // of the code without the mutant, which then seems to survive, so each copy builds alone.
     let status = std::process::Command::new("cargo")
         .args(&args)
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
         .current_dir(root)
         .status()
         .map_err(|error| Failure::Failed(format!("cannot start cargo mutants: {error}")))?;
