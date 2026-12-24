@@ -5204,13 +5204,17 @@ dependencies = [
 name = "oxabl_schema_engine"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
+ "oxabl_common",
  "oxabl_schema",
  "oxabl_schema_advise",
  "oxabl_schema_api",
+ "oxabl_schema_engine",
  "oxabl_schema_image",
  "oxabl_schema_link",
  "oxabl_schema_migrate",
  "oxabl_schema_store",
+ "serde_json",
 ]
 
 [[package]]

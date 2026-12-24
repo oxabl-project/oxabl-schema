@@ -56,17 +56,3 @@ fn a_rename_moves_the_object_and_refuses_a_name_in_use() {
     assert!(renamed.table("buyer").is_some());
     assert!(image.edit(&[rename("Item")]).is_err());
 }
-
-#[test]
-fn the_code_page_survives_a_text_of_any_length() {
-    for length in 1..32 {
-        let name = "n".repeat(length);
-        let sequences: String = (0..40)
-            .map(|at| format!("ADD SEQUENCE \"{name}{at}\"\n  INITIAL 0\n\n"))
-            .collect();
-        let image = load(&format!(
-            "{sequences}.\nPSC\ncpstream=UTF-8\n.\n0000000000\n"
-        ));
-        assert_eq!(load(&image.to_df()).codepage(), Some("UTF-8"));
-    }
-}

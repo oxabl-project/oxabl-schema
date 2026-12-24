@@ -1,0 +1,306 @@
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use oxabl_schema_api::{
+    Command, Event, Failure, FailureKind, Finding, Origin, Reply, Telemetry, VersionId, VersionRef,
+};
+use oxabl_schema_image::{Digest, Image};
+use oxabl_schema_link::Cancel;
+use oxabl_schema_store::{Shelf, Store, StoreError};
+
+use crate::catalog::Catalog;
+use crate::find::Finder;
+use crate::{DatabaseJob, SchemaJob, Shared, Step};
+
+/// The most stored images that the engine keeps besides the head.
+const VERSIONS_CACHED_MAX: usize = 16;
+
+/// The most measurements that findings and forecasts read.
+pub const HISTORY_READ_MAX: u32 = 1_000;
+
+/// Why a command could not end on this thread.
+pub enum Miss {
+    Failure(Failure),
+    /// The command needs the schema of the database.
+    Database,
+    /// The command goes on in the database thread.
+    Step(Box<DatabaseJob>),
+}
+
+impl From<Failure> for Miss {
+    fn from(failure: Failure) -> Miss {
+        Miss::Failure(failure)
+    }
+}
+
+pub type Answer = Result<Reply, Miss>;
+
+/// The open project and its working copy.
+pub struct Work {
+    pub path: PathBuf,
+    pub store: Box<dyn Store>,
+    pub head: Option<VersionId>,
+    pub head_image: Image,
+    pub draft: Image,
+    pub undo: VecDeque<Image>,
+    pub redo: Vec<Image>,
+    pub origin: Origin,
+    pub unsaved: bool,
+    pub versions: HashMap<VersionId, Image>,
+}
+
+#[derive(Default)]
+pub struct Caches {
+    pub catalog: Catalog,
+    pub finder: Finder,
+    pub findings: Option<(Digest, u64, Arc<Vec<Finding>>)>,
+    pub relations: Option<(Digest, Arc<Vec<oxabl_schema_api::Relation>>)>,
+    pub history: Option<(u64, Arc<Vec<Telemetry>>)>,
+}
+
+pub struct SchemaSide {
+    pub shared: Arc<Shared>,
+    pub shelf: Box<dyn Shelf>,
+    pub work: Option<Work>,
+    pub revision: u64,
+    pub measures: u64,
+    pub caches: Caches,
+    /// The schema of the database, while a command that needs it runs.
+    pub database: Option<Image>,
+}
+
+pub fn storage(error: StoreError) -> Failure {
+    match error {
+        StoreError::Io(message) => Failure::new(FailureKind::Storage, message),
+        StoreError::NotAProject => {
+            Failure::new(FailureKind::Invalid, "This file is not a project.")
+        }
+        StoreError::TooNew => Failure::new(
+            FailureKind::Storage,
+            "A newer version of the app wrote this project.",
+        ),
+        StoreError::Damaged(message) => Failure::new(
+            FailureKind::Storage,
+            format!("The project file is damaged: {message}"),
+        ),
+        StoreError::NoVersion(version) => Failure::new(
+            FailureKind::NotFound,
+            format!("There is no version {}.", version.0),
+        ),
+        StoreError::Locked => Failure::new(
+            FailureKind::Storage,
+            "Another window has this project open.",
+        ),
+        StoreError::Limit(what) => Failure::new(
+            FailureKind::Storage,
+            format!("The project has too many {what}."),
+        ),
+    }
+}
+
+pub fn no_project() -> Failure {
+    Failure::new(FailureKind::NoProject, "Open a project first.")
+}
+
+impl SchemaSide {
+    pub fn new(shared: Arc<Shared>, shelf: Box<dyn Shelf>) -> SchemaSide {
+        SchemaSide {
+            shared,
+            shelf,
+            work: None,
+            revision: 0,
+            measures: 0,
+            caches: Caches::default(),
+            database: None,
+        }
+    }
+
+    pub fn run(&mut self, job: SchemaJob, cancel: &Cancel, events: &mut Vec<Event>) -> Step {
+        if cancel.is_cancelled() {
+            return Step::Done(Err(Failure::new(FailureKind::Cancelled, "Cancelled.")));
+        }
+        let (command, answer) = match job {
+            SchemaJob::Command(command) => {
+                let answer = self.command(&command, events);
+                (command, answer)
+            }
+            SchemaJob::WithDatabase(command, image) => {
+                self.database = Some(*image);
+                let answer = self.command(&command, events);
+                self.database = None;
+                (command, answer)
+            }
+            SchemaJob::Measured(telemetry) => {
+                return Step::Done(self.measured(*telemetry, events));
+            }
+        };
+        match answer {
+            Ok(reply) => Step::Done(Ok(reply)),
+            Err(Miss::Failure(failure)) => Step::Done(Err(failure)),
+            Err(Miss::Step(job)) => Step::Database(*job),
+            Err(Miss::Database) => Step::Database(DatabaseJob::Dump(command)),
+        }
+    }
+
+    fn command(&mut self, command: &Command, events: &mut Vec<Event>) -> Answer {
+        match command {
+            Command::CreateProject { path, df } => self.create(path, df.as_deref(), events),
+            Command::OpenProject { path } => self.open(path, events),
+            Command::CloseProject => self.close(events),
+            Command::Project => Ok(Reply::Project(self.project())),
+            Command::Summary { version } => self.summary(version),
+            Command::Table { version, name } => self.table(version, name),
+            Command::Find { text, limit } => self.find(text, *limit),
+            Command::Relations { table } => self.relations(table.as_deref()),
+            Command::Edit { edits } => self.edit(edits, events),
+            Command::Undo => self.undo(events),
+            Command::Redo => self.redo(events),
+            Command::Discard => self.discard(events),
+            Command::ImportDf { path } => self.import_df(path, events),
+            Command::ImportDatabase => self.import_database(events),
+            Command::ExportDf { version, path } => self.export_df(version, path),
+            Command::Commit { message, tag } => self.commit(message, tag.as_deref(), events),
+            Command::Versions => Ok(Reply::Versions(self.work()?.store.versions())),
+            Command::Tag { version, tag } => self.tag(*version, tag, events),
+            Command::Restore { version } => self.restore(*version, events),
+            Command::Compare { from, to, renames } => self.compare(from, to, renames),
+            _ => self.review(command, events),
+        }
+    }
+
+    fn review(&mut self, command: &Command, events: &mut Vec<Event>) -> Answer {
+        match command {
+            Command::PlanMigration { from, to, renames } => self.plan(from, to, renames),
+            Command::SaveMigration {
+                version,
+                scripts,
+                renames,
+            } => self.save_migration(*version, scripts, renames, events),
+            Command::Migration { version } => self.migration(*version),
+            Command::ExportMigration { version, directory } => {
+                self.export_migration(*version, directory)
+            }
+            Command::SimulateMigration { version } => self.simulate(*version),
+            Command::ApplyMigration { version, confirm } => self.apply(*version, confirm),
+            Command::Findings => Ok(Reply::Findings(self.findings()?.to_vec())),
+            Command::Fix { code, object } => self.fix(code, object, events),
+            Command::Forecasts => self.forecasts(),
+            Command::History { limit } => self.history(*limit),
+            Command::StoreStats => Ok(Reply::StoreStats(self.work()?.store.stats())),
+            _ => Err(Failure::new(FailureKind::Invalid, "This command is not ready.").into()),
+        }
+    }
+
+    pub fn work(&self) -> Result<&Work, Failure> {
+        self.work.as_ref().ok_or_else(no_project)
+    }
+
+    pub fn work_mut(&mut self) -> Result<&mut Work, Failure> {
+        self.work.as_mut().ok_or_else(no_project)
+    }
+
+    pub fn changed(&mut self, events: &mut Vec<Event>) {
+        self.revision += 1;
+        events.push(Event::ProjectChanged {
+            revision: self.revision,
+        });
+    }
+
+    /// The image of a version, from one place for every command.
+    pub fn resolve(&mut self, version: &VersionRef) -> Result<Image, Miss> {
+        match version {
+            VersionRef::Empty => Ok(Image::default()),
+            VersionRef::Draft => Ok(self.work()?.draft.clone()),
+            VersionRef::Head => {
+                let work = self.work()?;
+                if work.head.is_none() {
+                    return Err(
+                        Failure::new(FailureKind::NotFound, "There is no version yet.").into(),
+                    );
+                }
+                Ok(work.head_image.clone())
+            }
+            VersionRef::Version(id) => Ok(self.version_image(*id)?),
+            VersionRef::Tag(tag) => {
+                let id = self.tagged(tag)?;
+                Ok(self.version_image(id)?)
+            }
+            VersionRef::Database => self.database.clone().ok_or(Miss::Database),
+            VersionRef::File(path) => Ok(self.read_df(path)?.0),
+        }
+    }
+
+    pub fn tagged(&self, tag: &str) -> Result<VersionId, Failure> {
+        self.work()?
+            .store
+            .versions()
+            .into_iter()
+            .find(|info| info.tags.iter().any(|t| t == tag))
+            .map(|info| info.id)
+            .ok_or_else(|| Failure::new(FailureKind::NotFound, format!("There is no tag {tag}.")))
+    }
+
+    pub fn version_image(&mut self, id: VersionId) -> Result<Image, Failure> {
+        let work = self.work_mut()?;
+        if work.head == Some(id) {
+            return Ok(work.head_image.clone());
+        }
+        if let Some(image) = work.versions.get(&id) {
+            return Ok(image.clone());
+        }
+        let image = work.store.image(id).map_err(storage)?;
+        if work.versions.len() >= VERSIONS_CACHED_MAX {
+            work.versions.clear();
+        }
+        work.versions.insert(id, image.clone());
+        Ok(image)
+    }
+
+    /// Reads a `.df` file and its problems.
+    pub fn read_df(&self, path: &str) -> Result<(Image, Vec<String>), Failure> {
+        let text = self.read_text(path)?;
+        let loaded = Image::from_df(&text)
+            .map_err(|error| Failure::new(FailureKind::Invalid, error.to_string()))?;
+        Ok((loaded.image, loaded.problems))
+    }
+
+    pub fn read_text(&self, path: &str) -> Result<String, Failure> {
+        let bytes = self
+            .shared
+            .world()
+            .read(std::path::Path::new(path))
+            .map_err(|message| Failure::new(FailureKind::NotFound, message))?;
+        crate::codepage::decode(&bytes)
+    }
+
+    pub fn draft_unsaved(&self) -> bool {
+        self.work.as_ref().is_some_and(|work| work.unsaved)
+    }
+
+    pub fn save_draft(&mut self) -> Result<(), Failure> {
+        let Some(work) = self.work.as_mut() else {
+            return Ok(());
+        };
+        if !work.unsaved {
+            return Ok(());
+        }
+        let draft = (work.draft != work.head_image).then_some(&work.draft);
+        work.store.save_draft(draft).map_err(storage)?;
+        work.unsaved = false;
+        Ok(())
+    }
+
+    fn measured(
+        &mut self,
+        telemetry: Telemetry,
+        events: &mut Vec<Event>,
+    ) -> Result<Reply, Failure> {
+        if let Some(work) = self.work.as_mut() {
+            work.store.record(&telemetry).map_err(storage)?;
+            self.measures += 1;
+        }
+        events.push(Event::Measured);
+        Ok(Reply::Telemetry(Box::new(telemetry)))
+    }
+}

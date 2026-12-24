@@ -3,16 +3,45 @@
 //! [`Engine`] is one thread's state with its outside world behind traits.
 //! [`Client`] sends commands to an engine that runs on its own thread.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+mod catalog;
+mod client;
+pub mod codepage;
+mod database;
+mod edits;
+mod find;
+mod memory;
+mod migration;
+mod project;
+mod reads;
+mod real;
+mod schema;
+#[cfg(feature = "test-support")]
+pub mod synthetic;
+mod views;
 
-use oxabl_schema_api::{Command, Connection, Event, Failure, FailureKind, Reply};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use oxabl_schema_api::{
+    Access, Command, Connection, DatabaseFacts, Event, Failure, FailureKind, Migration, Reply,
+    Telemetry, VersionId,
+};
+use oxabl_schema_image::Image;
 use oxabl_schema_link::{Cancel, Dialer};
 use oxabl_schema_store::Shelf;
 
+pub use client::{Client, Pending};
+pub use find::{FIND_LIMIT_MAX, FIND_TEXT_MAX};
+pub use memory::MemoryShelf;
+pub use real::RealWorld;
+
 /// The most events that wait for one listener. A full listener is dropped.
 pub const EVENTS_MAX: usize = 256;
+
+/// The most undo steps of the working copy.
+pub const UNDO_MAX: usize = 1_000;
+
+/// The most hops of one command between the engine and the database thread.
+const STEPS_MAX: usize = 4;
 
 /// Reads the time and small files. A simulation gives its own.
 pub trait World: Send {
@@ -32,78 +61,135 @@ pub struct Parts {
     pub dialer: Box<dyn Dialer>,
 }
 
+/// What both threads of an engine read.
+pub(crate) struct Shared {
+    world: Mutex<Box<dyn World>>,
+    connected: Mutex<Option<Connected>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Connected {
+    pub connection: Connection,
+    pub access: Access,
+    pub facts: DatabaseFacts,
+}
+
+pub(crate) fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    pub fn world(&self) -> MutexGuard<'_, Box<dyn World>> {
+        lock(&self.world)
+    }
+
+    pub fn connected(&self) -> Option<Connected> {
+        lock(&self.connected).clone()
+    }
+
+    pub fn set_connected(&self, connected: Option<Connected>) {
+        *lock(&self.connected) = connected;
+    }
+}
+
+/// A migration that runs in a database.
+pub(crate) struct Run {
+    pub version: VersionId,
+    pub migration: Migration,
+    pub from: Image,
+    pub to: Image,
+    pub rows: String,
+    pub confirm: String,
+}
+
+pub(crate) enum DatabaseJob {
+    Command(Command),
+    /// Dumps the schema of the database, then runs the command with it.
+    Dump(Command),
+    Simulate(Box<Run>),
+    Apply(Box<Run>),
+}
+
+pub(crate) enum SchemaJob {
+    Command(Command),
+    WithDatabase(Command, Box<Image>),
+    Measured(Box<Telemetry>),
+}
+
+pub(crate) enum Step {
+    Done(Result<Reply, Failure>),
+    Schema(SchemaJob),
+    Database(DatabaseJob),
+}
+
+impl Step {
+    pub fn first(command: Command) -> Step {
+        if database::owns(&command) {
+            Step::Database(DatabaseJob::Command(command))
+        } else {
+            Step::Schema(SchemaJob::Command(command))
+        }
+    }
+}
+
 pub struct Engine {
-    _parts: Parts,
+    schema: schema::SchemaSide,
+    database: database::DatabaseSide,
 }
 
 impl Engine {
     #[must_use]
     pub fn new(parts: Parts) -> Engine {
-        Engine { _parts: parts }
+        let shared = Arc::new(Shared {
+            world: Mutex::new(parts.world),
+            connected: Mutex::new(None),
+        });
+        Engine {
+            schema: schema::SchemaSide::new(Arc::clone(&shared), parts.shelf),
+            database: database::DatabaseSide::new(shared, parts.dialer),
+        }
     }
 
     /// Runs one command. Adds what changed to `events`.
     pub fn run(
         &mut self,
-        _command: Command,
-        _cancel: &Cancel,
-        _events: &mut Vec<Event>,
+        command: Command,
+        cancel: &Cancel,
+        events: &mut Vec<Event>,
     ) -> Result<Reply, Failure> {
-        Err(Failure::new(
-            FailureKind::Invalid,
-            "This command is not ready.",
-        ))
-    }
-}
-
-/// An answer that arrives later.
-pub struct Pending {
-    receiver: Receiver<Result<Reply, Failure>>,
-    cancel: Cancel,
-}
-
-impl Pending {
-    pub fn cancel(&self) {
-        self.cancel.cancel();
-    }
-
-    pub fn wait(self) -> Result<Reply, Failure> {
-        self.receiver
-            .recv()
-            .unwrap_or_else(|_| Err(Failure::new(FailureKind::Cancelled, "The app is closing.")))
-    }
-}
-
-/// Sends commands to one engine. Clones share the engine.
-#[derive(Clone)]
-pub struct Client {
-    _inner: Arc<PathBuf>,
-}
-
-impl Client {
-    #[must_use]
-    pub fn start(_parts: Parts) -> Client {
-        Client {
-            _inner: Arc::new(PathBuf::new()),
+        let mut step = Step::first(command);
+        for _ in 0..STEPS_MAX {
+            step = match step {
+                Step::Done(reply) => return reply,
+                Step::Schema(job) => self.schema.run(job, cancel, events),
+                Step::Database(job) => self.database.run(job, cancel, events),
+            };
+        }
+        match step {
+            Step::Done(reply) => reply,
+            _ => Err(Failure::new(
+                FailureKind::Invalid,
+                "The command did not end.",
+            )),
         }
     }
 
-    #[must_use]
-    pub fn send(&self, _command: Command) -> Pending {
-        let (sender, receiver): (SyncSender<Result<Reply, Failure>>, _) = sync_channel(1);
-        drop(sender);
-        Pending {
-            receiver,
-            cancel: Cancel::default(),
-        }
+    /// Saves the working copy now, when it changed since it was saved.
+    ///
+    /// # Errors
+    ///
+    /// A [`Failure`] when the project file refuses it.
+    pub fn save_draft(&mut self) -> Result<(), Failure> {
+        self.schema.save_draft()
     }
 
-    pub fn call(&self, command: Command) -> Result<Reply, Failure> {
-        self.send(command).wait()
+    /// Whether the working copy has changes that are not saved.
+    #[must_use]
+    pub fn draft_unsaved(&self) -> bool {
+        self.schema.draft_unsaved()
     }
 
-    #[must_use]
-    pub fn events(&self) -> Receiver<Event> {
-        sync_channel(EVENTS_MAX).1
+    fn split(self) -> (schema::SchemaSide, database::DatabaseSide) {
+        (self.schema, self.database)
     }
 }
