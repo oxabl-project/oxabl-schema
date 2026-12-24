@@ -251,6 +251,14 @@ fn the_texts_of_a_version_have_a_limit() {
 fn a_draft_like_the_last_one_or_the_head_writes_nothing() {
     let (_directory, mut store, _path) = project(Limits::default());
     store
+        .save_draft(Some(&Image::default()))
+        .must("an empty draft");
+    assert_eq!(store.draft().must("the draft"), None);
+    store
+        .save_draft(Some(&image("first")))
+        .must("a first draft");
+    assert_eq!(store.draft().must("the draft"), Some(image("first")));
+    store
         .commit(&image("base"), &version("base", None))
         .must("a commit");
     let base = store.stats().file_bytes;
@@ -269,6 +277,13 @@ fn a_draft_like_the_last_one_or_the_head_writes_nothing() {
     assert_eq!(store.stats().file_bytes, drafted);
     store.save_draft(None).must("no draft");
     assert_eq!(store.draft().must("the draft"), None);
+    let head = image("base");
+    let other_code_page =
+        Image::from_objects(head.objects().cloned(), Some("UTF-8".into())).must("an image");
+    store
+        .save_draft(Some(&other_code_page))
+        .must("a draft with another code page");
+    assert_eq!(store.draft().must("the draft"), Some(other_code_page));
 }
 
 #[test]
