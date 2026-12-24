@@ -13,6 +13,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 oxabl_schema = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" }
 oxabl_schema_image = { path = "../crates/image" }
+oxabl_schema_store = { path = "../crates/store" }
 
 # Not a member of the root workspace: cargo-fuzz builds it with nightly and sanitizers.
 [workspace]
@@ -31,6 +32,13 @@ bench = false
 [[bin]]
 name = "edit"
 path = "fuzz_targets/edit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "store"
+path = "fuzz_targets/store.rs"
 test = false
 doc = false
 bench = false
