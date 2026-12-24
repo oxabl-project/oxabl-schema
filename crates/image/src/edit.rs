@@ -19,6 +19,8 @@ pub enum EditProblem {
         index: String,
     },
     Image(ImageError),
+    /// A plain value or a type that does not fit, with the reason.
+    Value(String),
 }
 
 impl fmt::Display for EditProblem {
@@ -36,6 +38,7 @@ impl fmt::Display for EditProblem {
                 "{table} has no field {field}, but its index {index} uses it. Change or remove the index first."
             ),
             EditProblem::Image(error) => error.fmt(formatter),
+            EditProblem::Value(message) => formatter.write_str(message),
         }
     }
 }
@@ -69,7 +72,11 @@ impl Image {
     }
 
     /// Removes `keys` and puts in every object of `part`.
-    fn replace(&self, keys: &BTreeSet<ObjectKey>, part: &Image) -> Result<Image, EditProblem> {
+    pub(crate) fn replace(
+        &self,
+        keys: &BTreeSet<ObjectKey>,
+        part: &Image,
+    ) -> Result<Image, EditProblem> {
         let mut objects = self.objects.clone();
         for key in keys {
             objects.remove(key);

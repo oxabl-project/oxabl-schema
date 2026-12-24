@@ -15,7 +15,7 @@ The app saves your working copy in the project file soon after each edit and whe
 3. Type the new value and press `Enter`. Press `Tab` to move to the next cell.
 4. Press `Esc` to cancel the cell.
 
-The columns are Name, Type, Format, Label, Initial, Mandatory and Extent. The data type comes from a list. Mandatory is a yes or no cell: press `Space` to switch it. The other attributes, such as the description, the help text and the validation, are in the details panel on the right. Open it with `Ctrl+I`.
+The columns are Name, Type, Format, Label, Initial, Mandatory and Extent. The data type comes from a list. A new type keeps the other attributes of the field that fit it; a format or an initial value that does not fit becomes the default of the type. Type values as you want to see them, without quotes: `x(8)`, not `"x(8)"`. Mandatory is a yes or no cell: press `Space` to switch it. The other attributes, such as the description, the help text and the validation, are in the details panel on the right. Open it with `Ctrl+I`.
 
 ## Add, rename and remove
 

@@ -3,10 +3,12 @@
 //! An [`Image`] holds one object for each table and each sequence. Two images
 //! share the objects that are equal.
 
+mod attribute;
 mod canonical;
 mod compare;
 mod edit;
 mod object;
+mod retype;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -17,6 +19,7 @@ use oxabl_schema::{
     trailer_count,
 };
 
+pub use attribute::attribute_text;
 pub use compare::Compared;
 pub use edit::EditProblem;
 pub use object::{Digest, Object, ObjectKey};

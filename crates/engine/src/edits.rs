@@ -1,4 +1,4 @@
-use oxabl_schema::{AttrText, DfEdit, ObjectRef, Verb, parse_df_tree};
+use oxabl_schema::{DfEdit, ObjectRef, Verb, parse_df_tree};
 use oxabl_schema_api::{Edit, Event, Failure, FailureKind, ObjectKind, ObjectName, Origin, Reply};
 use oxabl_schema_image::Image;
 
@@ -58,16 +58,21 @@ pub fn apply(image: &Image, edit: &Edit) -> Result<Image, Failure> {
                 new_name: new_name.clone(),
             },
         ),
-        Edit::Set { object, attribute } => edit_one(
-            image,
-            DfEdit::SetAttribute {
-                object: object_ref(object),
-                attribute: AttrText {
-                    keyword: attribute.keyword.to_ascii_uppercase(),
-                    value: attribute.value.clone(),
-                },
-            },
-        ),
+        Edit::Set { object, attribute } => image
+            .set_attribute(
+                &object_ref(object),
+                &attribute.keyword,
+                attribute.value.as_deref(),
+            )
+            .map_err(|problem| invalid(problem.to_string())),
+        Edit::SetType { object, data_type } => {
+            if object.kind != ObjectKind::Field {
+                return Err(invalid("Only a field has a data type."));
+            }
+            image
+                .set_type(&object_ref(object), data_type)
+                .map_err(|problem| invalid(problem.to_string()))
+        }
         Edit::Unset { object, keyword } => edit_one(
             image,
             DfEdit::RemoveAttribute {

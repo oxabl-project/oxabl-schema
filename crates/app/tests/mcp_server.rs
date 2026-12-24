@@ -566,7 +566,7 @@ fn edits_versions_and_migrations() {
     let served = serve("edits", "edit");
     let label = json!({ "edits": [{ "edit": "set",
         "object": { "kind": "field", "table": "Item", "name": "Name" },
-        "attribute": { "keyword": "LABEL", "value": "\"Item name\"" } }] });
+        "attribute": { "keyword": "LABEL", "value": "Item name" } }] });
     tool_ok(&served, "edit_schema", label);
     let label_of = || {
         let item = tool_ok(&served, "table", json!({ "name": "Item" }));

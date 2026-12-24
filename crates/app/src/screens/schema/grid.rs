@@ -7,8 +7,9 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Role, ScrollStrategy,
-    SharedString, Subscription, UniformListScrollHandle, WeakEntity, Window, div, uniform_list,
+    App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role,
+    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, WeakEntity, Window, div,
+    uniform_list,
 };
 use oxabl_schema_api::{AttributeEdit, Edit, FieldView, TableView};
 
@@ -353,14 +354,10 @@ impl FieldGrid {
                 if data_type == view.data_type {
                     Vec::new()
                 } else {
-                    vec![
-                        Edit::Remove {
-                            object: df::field(&table.name, &view.name),
-                        },
-                        Edit::Add {
-                            df: df::retyped_field(&table.name, view, data_type),
-                        },
-                    ]
+                    vec![Edit::SetType {
+                        object: df::field(&table.name, &view.name),
+                        data_type: data_type.to_string(),
+                    }]
                 }
             }
         };
@@ -373,6 +370,26 @@ impl FieldGrid {
             *choice = index.min(df::TYPES.len() - 1);
             self.commit_and_focus(window, cx);
         }
+    }
+
+    /// A letter or a digit on a cell starts its edit with that text.
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        let modified = keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform;
+        if self.editing.is_some() || modified {
+            return;
+        }
+        let Some(text) = keys.key_char.as_deref() else {
+            return;
+        };
+        let printable =
+            text.chars().count() == 1 && !text.chars().any(|c| c.is_control() || c == ' ');
+        let column = COLUMNS[self.column];
+        if !printable || matches!(column, Column::Mandatory | Column::Type) {
+            return;
+        }
+        self.start_edit(Some(text), window, cx);
+        cx.stop_propagation();
     }
 
     fn on_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -437,13 +454,13 @@ fn text_edits(table: &str, view: &FieldView, column: Column, value: &str) -> Vec
             object,
             new_name: value.to_string(),
         }],
-        Column::Format => vec![set("FORMAT", df::quote(value))],
+        Column::Format => vec![set("FORMAT", value.to_string())],
         Column::Label if value.is_empty() => vec![Edit::Unset {
             object,
             keyword: "LABEL".into(),
         }],
-        Column::Label => vec![set("LABEL", df::quote(value))],
-        Column::Initial => vec![set("INITIAL", df::quote(value))],
+        Column::Label => vec![set("LABEL", value.to_string())],
+        Column::Initial => vec![set("INITIAL", value.to_string())],
         Column::Extent if value.is_empty() || value == "0" => {
             vec![Edit::Unset {
                 object,
@@ -644,6 +661,7 @@ impl Render for FieldGrid {
             .size_full()
             .flex()
             .flex_col()
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(|this, _: &CellUp, w, cx| this.on_up(w, cx)))
             .on_action(cx.listener(|this, _: &CellDown, w, cx| this.on_down(w, cx)))
             .on_action(cx.listener(|this, _: &CellLeft, _, cx| {

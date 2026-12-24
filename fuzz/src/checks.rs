@@ -7,6 +7,26 @@ use oxabl_schema_image::Image;
 const EDIT_COUNT_MAX: usize = 8;
 const ATTRIBUTES: [&str; 5] = ["LABEL", "DESCRIPTION", "FORMAT", "HELP", "COLUMN-LABEL"];
 const WORD_BYTES: &[u8; 14] = b"abcXYZ-_#9 \"~.";
+const PLAIN_KEYWORDS: [&str; 8] = [
+    "LABEL",
+    "FORMAT",
+    "INITIAL",
+    "ORDER",
+    "MANDATORY",
+    "DECIMALS",
+    "HELP",
+    "VALEXP",
+];
+const TYPES: [&str; 8] = [
+    "character",
+    "integer",
+    "int64",
+    "decimal",
+    "logical",
+    "date",
+    "datetime-tz",
+    "blob",
+];
 
 /// Any text that loads gives an image whose text loads to the same image.
 pub fn df(data: &[u8]) {
@@ -43,6 +63,7 @@ pub fn edit(base: &Image, data: &[u8]) {
     let Ok(edited) = base.edit(&edits) else {
         return;
     };
+    let edited = plain_step(&edited, &mut bytes).unwrap_or(edited);
     canonical(&edited);
     for key in base
         .changed_keys(&edited)
@@ -68,6 +89,34 @@ pub fn edit(base: &Image, data: &[u8]) {
     let compared = base.compare(&edited, &RenameHints::default());
     let untouched = compared.from.is_empty() && compared.to.is_empty();
     assert_eq!(changed.is_empty(), untouched);
+}
+
+/// One more change through a plain value or a new data type, when the input asks for it.
+fn plain_step(image: &Image, bytes: &mut Bytes<'_>) -> Option<Image> {
+    let step = bytes.byte() % 3;
+    if step == 0 {
+        return None;
+    }
+    let object = choose_field(image, bytes)?;
+    if step == 1 {
+        let keyword = *bytes.pick(&PLAIN_KEYWORDS)?;
+        let value = (!bytes.byte().is_multiple_of(4)).then(|| bytes.word());
+        return image.set_attribute(&object, keyword, value.as_deref()).ok();
+    }
+    let data_type = *bytes.pick(&TYPES)?;
+    image.set_type(&object, data_type).ok()
+}
+
+fn choose_field(image: &Image, bytes: &mut Bytes<'_>) -> Option<ObjectRef> {
+    let tables: Vec<&str> = image
+        .objects()
+        .filter(|object| object.key().is_table())
+        .map(|object| object.key().name())
+        .collect();
+    let table_name = (*bytes.pick(&tables)?).to_owned();
+    let table = image.table(&table_name)?;
+    let field = bytes.pick(&table.fields)?;
+    Some(ObjectRef::field(&table_name, &field.display_name))
 }
 
 /// Reads choices from the input, and zero when it runs out.

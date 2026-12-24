@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use oxabl_schema_api::{FieldView, IndexView, ObjectKind, ObjectName};
+use oxabl_schema_api::{IndexView, ObjectKind, ObjectName};
 
 /// The data types that a new field may have.
 pub const TYPES: &[&str] = &[
@@ -97,44 +97,6 @@ pub fn new_field(table: &str, name: &str, order: u32) -> String {
         quote(format),
         quote(initial)
     )
-}
-
-/// The text of a field with another data type, keeping what still fits.
-#[must_use]
-pub fn retyped_field(table: &str, view: &FieldView, data_type: &str) -> String {
-    let (format, initial) = defaults(data_type);
-    let mut text = format!(
-        "ADD FIELD {} OF {} AS {data_type}\n  FORMAT {}\n  INITIAL {}\n",
-        quote(&view.name),
-        quote(table),
-        quote(format),
-        quote(initial)
-    );
-    let strings = [
-        ("DESCRIPTION", &view.description),
-        ("LABEL", &view.label),
-        ("COLUMN-LABEL", &view.column_label),
-        ("HELP", &view.help),
-    ];
-    for (keyword, value) in strings {
-        if let Some(value) = value {
-            writeln!(text, "  {keyword} {}", quote(value)).ok();
-        }
-    }
-    if data_type == "decimal" {
-        writeln!(text, "  DECIMALS {}", view.decimals.unwrap_or(2)).ok();
-    }
-    if let Some(extent) = view.extent.filter(|e| *e > 0) {
-        writeln!(text, "  EXTENT {extent}").ok();
-    }
-    if let Some(order) = view.order {
-        writeln!(text, "  ORDER {order}").ok();
-    }
-    if view.mandatory {
-        text.push_str("  MANDATORY\n");
-    }
-    text.push('\n');
-    text
 }
 
 /// The text of an index with the fields in the given order.

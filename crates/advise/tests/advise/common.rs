@@ -1,7 +1,7 @@
-use oxabl_schema::{AttrText, DfEdit, ObjectRef};
+use oxabl_schema::{DfEdit, ObjectRef};
 use oxabl_schema_advise::{Evidence, findings};
 use oxabl_schema_api::{Edit, Finding, ObjectKind, ObjectName};
-use oxabl_schema_image::{Image, ObjectKey};
+use oxabl_schema_image::{Image, ObjectKey, attribute_text};
 
 pub fn load(text: &str) -> Image {
     let Ok(loaded) = Image::from_df(text) else {
@@ -101,13 +101,13 @@ pub fn df_edits(image: &Image, edits: &[Edit]) -> Vec<DfEdit> {
                 object: reference(object),
                 new_name: new_name.clone(),
             }),
-            Edit::Set { object, attribute } => out.push(DfEdit::SetAttribute {
-                object: reference(object),
-                attribute: AttrText {
-                    keyword: attribute.keyword.clone(),
-                    value: attribute.value.clone(),
-                },
-            }),
+            Edit::Set { object, attribute } => {
+                let object = reference(object);
+                let attribute =
+                    attribute_text(object.kind, &attribute.keyword, attribute.value.as_deref())
+                        .unwrap_or_else(|problem| panic!("a fix sets a valid value: {problem}"));
+                out.push(DfEdit::SetAttribute { object, attribute });
+            }
             Edit::Unset { object, keyword } => out.push(DfEdit::RemoveAttribute {
                 object: reference(object),
                 keyword: keyword.clone(),
@@ -121,6 +121,7 @@ pub fn df_edits(image: &Image, edits: &[Edit]) -> Vec<DfEdit> {
                     directive: df.clone(),
                 });
             }
+            Edit::SetType { .. } => panic!("no fix changes a data type"),
         }
     }
     out

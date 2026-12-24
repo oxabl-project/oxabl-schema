@@ -387,8 +387,9 @@ const EDIT_TOOLS: [Tool; 14] = [
                 "edit_schema",
                 "Edit the schema",
                 "Changes the working copy. Every edit applies or none, as one step that the \
-                 person sees in the window at once and can undo. Attribute values are written \
-                 as in a .df file: strings in double quotes. Read the table first.",
+                 person sees in the window at once and can undo. Attribute values are plain \
+                 text without quotes: LABEL with Customer, FORMAT with x(8), ORDER with 10. \
+                 Read the table first.",
             ),
             &[param("edits", Kind::Edits, "The edits, in order.")],
             |args| {
@@ -1040,8 +1041,9 @@ fn object_schema() -> Value {
     })
 }
 
-const SET_TEXT: &str =
-    "Sets one .df attribute, such as LABEL with \"\\\"Name\\\"\" or MANDATORY with no value.";
+const SET_TEXT: &str = "Sets one .df attribute to a plain value, such as LABEL with \"Customer \
+     name\", FORMAT with \"x(8)\" or MANDATORY with no value. INITIAL with \"?\" is the unknown \
+     value.";
 
 fn edit_schema() -> Value {
     let object = object_schema();
@@ -1077,6 +1079,10 @@ fn edit_schema() -> Value {
             json!({ "object": object, "keyword": { "type": "string" } }), &["object", "keyword"]),
         variant("replace", "Replaces a whole table or sequence by its .df text.",
             json!({ "object": object, "df": { "type": "string" } }), &["object", "df"]),
+        variant("set_type", "Changes the data type of a field in place, such as integer to \
+            int64. The other attributes stay when they fit the new type.",
+            json!({ "object": object, "data_type": { "type": "string" } }),
+            &["object", "data_type"]),
     ] })
 }
 

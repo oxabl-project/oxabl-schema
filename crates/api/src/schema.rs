@@ -186,7 +186,9 @@ pub struct RenameHint {
     pub new_name: String,
 }
 
-/// One `.df` attribute: `LABEL` with `Customer`, `MANDATORY` with no value.
+/// One `.df` attribute with a plain value, as a person writes it: `LABEL` with `Customer`,
+/// `FORMAT` with `x(8)`, `ORDER` with `10`, `MANDATORY` with no value. The engine adds the quotes
+/// that the attribute needs, and `?` alone is the unknown value of an `INITIAL`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttributeEdit {
     pub keyword: String,
@@ -219,5 +221,11 @@ pub enum Edit {
     Replace {
         object: ObjectName,
         df: String,
+    },
+    /// Changes the data type of a field in place, such as `int64`. Every other attribute stays
+    /// when it fits the new type.
+    SetType {
+        object: ObjectName,
+        data_type: String,
     },
 }

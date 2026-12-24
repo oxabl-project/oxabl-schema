@@ -38,7 +38,7 @@ fn set_label(label: &str) -> Command {
             object: customer_field("Name"),
             attribute: AttributeEdit {
                 keyword: "LABEL".into(),
-                value: Some(format!("\"{label}\"")),
+                value: Some(label.to_owned()),
             },
         }],
     }

@@ -165,16 +165,11 @@ impl Inspector {
                 keyword: keyword.to_string(),
             }
         } else {
-            let written = if attribute.kind == Kind::Text {
-                df::quote(&value)
-            } else {
-                value
-            };
             Edit::Set {
                 object,
                 attribute: AttributeEdit {
                     keyword: keyword.to_string(),
-                    value: Some(written),
+                    value: Some(value),
                 },
             }
         };

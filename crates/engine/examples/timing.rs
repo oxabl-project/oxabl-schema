@@ -37,7 +37,7 @@ fn edit(round: u32) -> Command {
             },
             attribute: AttributeEdit {
                 keyword: "LABEL".into(),
-                value: Some(format!("\"Label {round}\"")),
+                value: Some(format!("Label {round}")),
             },
         }],
     }
