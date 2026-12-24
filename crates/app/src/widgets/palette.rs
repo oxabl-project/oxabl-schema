@@ -46,7 +46,7 @@ impl Palette {
     }
 
     pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.matches.clear();
+        self.matches = self.recent(cx);
         self.state
             .update(cx, |state, cx| state.set_query("", window, cx));
         self.state.update(cx, |state, cx| state.focus(window, cx));
@@ -56,7 +56,7 @@ impl Palette {
         self.query = self.query.wrapping_add(1);
         let query = self.query;
         if text.trim().is_empty() {
-            self.matches.clear();
+            self.matches = self.recent(cx);
             cx.notify();
             return;
         }
@@ -78,6 +78,26 @@ impl Palette {
                 .ok();
             });
         });
+    }
+
+    /// The tables that the person opened last, as matches of an empty search.
+    fn recent(&self, cx: &App) -> Vec<SearchMatch> {
+        let session = self.session.read(cx);
+        let open = session.selected.as_ref().map(|s| s.name().to_string());
+        session
+            .recent_tables
+            .iter()
+            .filter(|name| Some(*name) != open.as_ref())
+            .map(|name| SearchMatch {
+                object: ObjectName {
+                    kind: ObjectKind::Table,
+                    table: None,
+                    name: name.clone(),
+                },
+                text: name.clone(),
+                ranges: Vec::new(),
+            })
+            .collect()
     }
 
     fn confirm(&mut self, index: IndexPath, cx: &mut Context<Self>) {
@@ -111,8 +131,9 @@ impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
         let has_project = self.session.read(cx).project.is_some();
+        let searching = !self.state.read(cx).query(cx).trim().is_empty();
         let objects = CommandGroup::new()
-            .label("Objects")
+            .label(if searching { "Objects" } else { "Recent" })
             .items(self.matches.iter().map(|m| {
                 CommandItem::new()
                     .label(object_label(&m.object))

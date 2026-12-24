@@ -305,3 +305,61 @@ fn typing_on_a_cell_starts_its_edit(cx: &mut TestAppContext) {
         cell_label(window, 3, 2) == "Label Street"
     });
 }
+
+#[gpui_kit::test]
+fn pastes_fields_duplicates_and_copies_a_table(cx: &mut TestAppContext) {
+    let (handle, shell) = open(cx);
+    wait_label(cx, handle, "Customer");
+    act(cx, handle, |window, cx| click_label(window, "Customer", cx));
+    wait_until(cx, handle, "the table", |window, _| {
+        !cell_label(window, 3, 1).is_empty()
+    });
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+        "Loyalty\tinteger\t>>>9\tLoyalty points\nNickname\n".into(),
+    ));
+    act(cx, handle, |window, cx| {
+        window.click(cell(0, 1), cx);
+        window.press("ctrl-v", cx);
+    });
+    wait_until(cx, handle, "the pasted fields", |window, _| {
+        window.try_find_by_label("Loyalty").is_some()
+            && window.try_find_by_label("Nickname").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        window.dispatch_action(Box::new(oxabl_schema_app::actions::CopyTempTable), cx)
+    });
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert!(
+        copied.starts_with("DEFINE TEMP-TABLE ttCustomer NO-UNDO"),
+        "{copied}"
+    );
+    assert!(
+        copied.contains("FIELD Loyalty AS INTEGER FORMAT \">>>9\" LABEL \"Loyalty points\""),
+        "{copied}"
+    );
+    act(cx, handle, |window, cx| window.press("ctrl-d", cx));
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    wait_until(cx, handle, "the copy", move |_, cx| {
+        let session = session.read(cx);
+        session
+            .table
+            .as_ref()
+            .is_some_and(|t| t.name == "Customer-copy" && t.fields.len() == 20)
+    });
+    act(cx, handle, |window, cx| window.press("ctrl-k", cx));
+    act(cx, handle, |window, _| {
+        let options: Vec<_> = window
+            .find_all_by_role(gpui_kit::Role::ListBoxOption)
+            .iter()
+            .map(|e| e.label().map(str::to_string))
+            .collect();
+        assert_eq!(
+            options.first(),
+            Some(&Some("Customer".to_string())),
+            "{options:?}"
+        );
+    });
+}

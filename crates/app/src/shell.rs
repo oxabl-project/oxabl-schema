@@ -643,6 +643,18 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ToggleInspector, w, cx| {
                 this.with_schema(w, cx, SchemaScreen::toggle_inspector)
             }))
+            .on_action(cx.listener(|this, _: &CopyTableDf, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::copy_df)
+            }))
+            .on_action(cx.listener(|this, _: &CopyTempTable, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::copy_temp_table)
+            }))
+            .on_action(cx.listener(|this, _: &DuplicateTable, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::duplicate_table)
+            }))
+            .on_action(cx.listener(|this, _: &PasteFields, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::paste_fields)
+            }))
     }
 
     fn register_view_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {

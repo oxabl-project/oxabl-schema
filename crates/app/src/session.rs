@@ -20,6 +20,8 @@ use crate::mcp::Mcp;
 
 /// How often the session looks for changes that another client made.
 const EVENT_POLL: Duration = Duration::from_millis(250);
+/// The most tables that the palette offers as recent.
+pub const RECENT_TABLES_MAX: usize = 8;
 /// The most events that one poll reads.
 const EVENTS_PER_POLL: usize = 64;
 /// The most ended steps of a run that the session keeps.
@@ -103,6 +105,8 @@ pub struct Session {
     pub mcp_url: Option<String>,
     /// The MCP server of the window.
     pub mcp: Entity<Mcp>,
+    /// The tables that the person opened last, newest first.
+    pub recent_tables: Vec<String>,
     /// The saved connections, as the engine read them last.
     pub connections: Vec<Connection>,
     /// The steps of the simulation or apply that runs or ran last.
@@ -142,6 +146,7 @@ impl Session {
             mcp_url: None,
             mcp,
             connections: Vec::new(),
+            recent_tables: Vec::new(),
             running: Running::default(),
             busy: 0,
             events,
@@ -331,6 +336,11 @@ impl Session {
     pub fn select(&mut self, selected: Option<Selected>, cx: &mut Context<Self>) {
         if self.selected == selected {
             return;
+        }
+        if let Some(Selected::Table(name)) = &selected {
+            self.recent_tables.retain(|t| t != name);
+            self.recent_tables.insert(0, name.clone());
+            self.recent_tables.truncate(RECENT_TABLES_MAX);
         }
         self.selected = selected;
         self.table = None;

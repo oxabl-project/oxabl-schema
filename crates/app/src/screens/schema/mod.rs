@@ -14,6 +14,7 @@ use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Editor, EditorState, Input, InputState};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
@@ -27,7 +28,10 @@ use self::grid::{FieldGrid, GridEvent};
 use self::indexes::{IndexEvent, IndexPanel};
 use self::inspector::{Inspector, Target};
 use self::objects::{ObjectList, ObjectsEvent};
-use crate::actions::{AddField, AddIndex, RemoveSelected, RenameSelected, ToggleInspector};
+use crate::actions::{
+    AddField, AddIndex, CopyTableDf, CopyTempTable, DuplicateTable, PasteFields, RemoveSelected,
+    RenameSelected, ToggleInspector,
+};
 use crate::session::{Selected, Session};
 use crate::theme::Look;
 use crate::widgets::{df_highlight, icon_button, quiet};
@@ -329,6 +333,76 @@ impl SchemaScreen {
         self.session.update(cx, |s, cx| s.edit(edits, cx));
     }
 
+    pub fn copy_df(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(table) = self.session.read(cx).table.clone() {
+            copy_text(table.df.clone(), ".df text", window, cx);
+        }
+    }
+
+    pub fn copy_temp_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(table) = self.session.read(cx).table.clone() {
+            copy_text(df::temp_table(&table), "Temp-table", window, cx);
+        }
+    }
+
+    pub fn duplicate_table(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let Some(table) = session.table.clone() else {
+            return;
+        };
+        let tables = session
+            .summary
+            .as_ref()
+            .map(|s| s.tables.iter().map(|t| t.name.clone()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let name = df::fresh_name(
+            &format!("{}-copy", table.name),
+            tables.iter().map(String::as_str),
+        );
+        let edits = vec![Edit::Add {
+            df: df::renamed_table(&table.df, &table.name, &name),
+        }];
+        self.session.update(cx, |s, cx| {
+            s.edit_and_select(edits, Selected::Table(name), cx)
+        });
+    }
+
+    /// Adds a field for each row of a spreadsheet in the clipboard.
+    pub fn paste_fields(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = self.session.read(cx).table.clone() else {
+            return;
+        };
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let order = table
+            .fields
+            .iter()
+            .filter_map(|f| f.order)
+            .max()
+            .unwrap_or(0);
+        match df::pasted_fields(&table.name, &text, order.saturating_add(10)) {
+            Ok(fields) if fields.is_empty() => {}
+            Ok(fields) => {
+                let count = fields.len();
+                let edits = fields.into_iter().map(|df| Edit::Add { df }).collect();
+                self.tab = TableTab::Fields;
+                self.session.update(cx, |s, cx| {
+                    s.edit(edits, cx);
+                    s.announce(
+                        match count {
+                            1 => "1 field added.".to_string(),
+                            n => format!("{n} fields added."),
+                        },
+                        cx,
+                    );
+                });
+            }
+            Err(message) => self.session.update(cx, |s, cx| s.fail(message, cx)),
+        }
+    }
+
     pub fn add_index(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(table) = self.session.read(cx).table.clone() else {
             return;
@@ -476,6 +550,14 @@ impl SchemaScreen {
     }
 }
 
+fn copy_text(text: String, what: &str, window: &mut Window, cx: &mut App) {
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+    window.push_notification(
+        gpui_kit::component::notification::Notification::success(format!("{what} copied.")),
+        cx,
+    );
+}
+
 /// Whether the window is narrower than `threshold` at the current text scale.
 fn narrow(threshold: f32, window: &Window, cx: &App) -> bool {
     let scale = f32::from(Look::global(cx).scale) / 100.0;
@@ -596,6 +678,16 @@ impl SchemaScreen {
             .child(
                 icon_button("table-details", IconName::PanelRight, "Details")
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleInspector), cx)),
+            )
+            .child(
+                icon_button("table-more", IconName::Ellipsis, "More").dropdown_menu(
+                    |menu, _, _| {
+                        menu.menu("Copy as .df", Box::new(CopyTableDf))
+                            .menu("Copy as temp-table", Box::new(CopyTempTable))
+                            .menu("Paste fields", Box::new(PasteFields))
+                            .menu("Duplicate table", Box::new(DuplicateTable))
+                    },
+                ),
             )
     }
 

@@ -154,3 +154,137 @@ pub fn fresh_name<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) 
     }
     format!("{base}-{TRIES_MAX}")
 }
+
+/// The most fields that one paste adds.
+pub const PASTE_FIELDS_MAX: usize = 500;
+
+/// The `ADD FIELD` text of rows pasted from a spreadsheet: name, then
+/// optionally type, format and label, split by tabs.
+///
+/// # Errors
+///
+/// A sentence that names the first row that is not a field.
+pub fn pasted_fields(table: &str, text: &str, first_order: u32) -> Result<Vec<String>, String> {
+    let rows: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if rows.len() > PASTE_FIELDS_MAX {
+        return Err(format!(
+            "Paste at most {PASTE_FIELDS_MAX} fields at a time."
+        ));
+    }
+    let mut fields = Vec::with_capacity(rows.len());
+    let mut order = first_order;
+    for (at, row) in rows.iter().enumerate() {
+        let cells: Vec<&str> = row.split('\t').map(str::trim).collect();
+        let name = cells.first().copied().unwrap_or_default();
+        let valid = !name.is_empty() && !name.contains(char::is_whitespace);
+        let data_type = cells
+            .get(1)
+            .copied()
+            .filter(|t| !t.is_empty())
+            .unwrap_or("character");
+        let data_type = data_type.to_ascii_lowercase();
+        if !valid || !TYPES.contains(&data_type.as_str()) {
+            return Err(format!(
+                "Row {} is not a field: give a name, then a type such as character.",
+                at + 1
+            ));
+        }
+        let (format, initial) = defaults(&data_type);
+        let format = cells
+            .get(2)
+            .copied()
+            .filter(|f| !f.is_empty())
+            .unwrap_or(format);
+        let mut text = format!(
+            "ADD FIELD {} OF {} AS {data_type}\n  FORMAT {}\n  INITIAL {}\n",
+            quote(name),
+            quote(table),
+            quote(format),
+            quote(initial)
+        );
+        if let Some(label) = cells.get(3).copied().filter(|l| !l.is_empty()) {
+            writeln!(text, "  LABEL {}", quote(label)).ok();
+        }
+        writeln!(text, "  ORDER {order}\n").ok();
+        order = order.saturating_add(10);
+        fields.push(text);
+    }
+    Ok(fields)
+}
+
+/// The `.df` text of a table under another name, with its fields and indexes.
+#[must_use]
+pub fn renamed_table(df: &str, from: &str, to: &str) -> String {
+    let old = quote(from);
+    let new = quote(to);
+    let mut text = String::with_capacity(df.len() + 64);
+    for line in df.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let replaced = if trimmed.starts_with("ADD TABLE ") {
+            line.replacen(&format!("ADD TABLE {old}"), &format!("ADD TABLE {new}"), 1)
+        } else if trimmed.starts_with("ADD FIELD ") {
+            line.replacen(&format!(" OF {old}"), &format!(" OF {new}"), 1)
+        } else if trimmed.starts_with("ADD INDEX ") {
+            line.replacen(&format!(" ON {old}"), &format!(" ON {new}"), 1)
+        } else if trimmed.starts_with("DUMP-NAME ") {
+            format!("  DUMP-NAME {}\n", quote(&to.to_lowercase()))
+        } else {
+            line.to_string()
+        };
+        text.push_str(&replaced);
+    }
+    text
+}
+
+/// The table as an ABL temp-table, for a program that holds its rows.
+#[must_use]
+pub fn temp_table(view: &oxabl_schema_api::TableView) -> String {
+    let name: String = view
+        .name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let mut text = format!("DEFINE TEMP-TABLE tt{name} NO-UNDO\n");
+    for field in &view.fields {
+        write!(
+            text,
+            "  FIELD {} AS {}",
+            field.name,
+            field.data_type.to_uppercase()
+        )
+        .ok();
+        if let Some(extent) = field.extent.filter(|e| *e > 0) {
+            write!(text, " EXTENT {extent}").ok();
+        }
+        if let Some(format) = &field.format {
+            write!(text, " FORMAT {}", quote(format)).ok();
+        }
+        if let Some(label) = &field.label {
+            write!(text, " LABEL {}", quote(label)).ok();
+        }
+        text.push('\n');
+    }
+    for index in view.indexes.iter().filter(|i| !i.word) {
+        write!(text, "  INDEX {}", index.name).ok();
+        if index.primary {
+            text.push_str(" IS PRIMARY");
+            if index.unique {
+                text.push_str(" UNIQUE");
+            }
+        } else if index.unique {
+            text.push_str(" IS UNIQUE");
+        }
+        for part in &index.fields {
+            write!(text, " {}", part.name).ok();
+            if !part.ascending {
+                text.push_str(" DESCENDING");
+            }
+        }
+        text.push('\n');
+    }
+    text.push_str("  .\n");
+    text
+}

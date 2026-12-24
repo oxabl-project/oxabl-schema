@@ -46,6 +46,10 @@ gpui_kit::actions!(
         DisconnectDatabase,
         ToggleGuide,
         GuideBack,
+        CopyTableDf,
+        CopyTempTable,
+        DuplicateTable,
+        PasteFields,
     ]
 );
 
@@ -112,6 +116,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-q", Quit, shell),
         KeyBinding::new("escape", Dismiss, shell),
         KeyBinding::new("alt-left", GuideBack, Some("Guide")),
+        KeyBinding::new("ctrl-v", PasteFields, grid),
+        KeyBinding::new("ctrl-d", DuplicateTable, shell),
         KeyBinding::new("up", CellUp, grid),
         KeyBinding::new("down", CellDown, grid),
         KeyBinding::new("left", CellLeft, grid),
@@ -211,6 +217,18 @@ pub const PALETTE: &[PaletteEntry] = &[
     entry("Dark theme", || Box::new(UseDark), false),
     entry("System theme", || Box::new(UseSystem), false),
     entry("Help for this page", || Box::new(Help), false),
+    entry("Copy the table as .df", || Box::new(CopyTableDf), true),
+    entry(
+        "Copy the table as a temp-table",
+        || Box::new(CopyTempTable),
+        true,
+    ),
+    entry("Duplicate the table", || Box::new(DuplicateTable), true),
+    entry(
+        "Paste fields from a spreadsheet",
+        || Box::new(PasteFields),
+        true,
+    ),
     entry("Connect to a database", || Box::new(OpenConnect), false),
     entry("Disconnect", || Box::new(DisconnectDatabase), false),
     entry("Show or hide the guide", || Box::new(ToggleGuide), false),

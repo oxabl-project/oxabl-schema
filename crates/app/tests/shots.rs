@@ -114,6 +114,18 @@ impl Run {
         });
     }
 
+    fn look(&mut self, dark: bool, scale: u16, contrast: theme::Contrast) {
+        let appearance = if dark {
+            theme::Appearance::Dark
+        } else {
+            theme::Appearance::Light
+        };
+        self.cx.update(|cx| {
+            theme::apply(appearance, scale, None, cx);
+            theme::set_contrast(Some(contrast), None, cx);
+        });
+    }
+
     fn dark(&mut self, dark: bool) {
         let appearance = if dark {
             theme::Appearance::Dark
@@ -157,6 +169,7 @@ fn main() {
     let started = Instant::now();
     states(&mut run);
     second_part(&mut run);
+    third_part(&mut run);
     println!("done in {} ms", started.elapsed().as_millis());
 }
 
@@ -265,4 +278,43 @@ fn second_part(run: &mut Run) {
     run.shot(handle, "guide-panel-narrow");
     let (handle, _) = run.open(size(px(900.), px(600.)), SP2K);
     run.shot(handle, "start-disabled-rail");
+}
+
+fn third_part(run: &mut Run) {
+    use theme::Contrast::{High, Normal};
+    let (handle, shell) = run.open(size(px(1280.), px(800.)), SP2K);
+    run.look(false, 200, Normal);
+    run.shot(handle, "big-start");
+    run.create(&shell);
+    run.select(&shell, "Customer");
+    run.shot(handle, "big-schema");
+    run.act(handle, |window, cx| window.click("go-settings", cx));
+    run.shot(handle, "big-settings");
+    run.act(handle, |window, cx| window.click("go-guide", cx));
+    run.shot(handle, "big-guide");
+    run.act(handle, |window, cx| window.click("status-connection", cx));
+    run.shot(handle, "big-connect");
+    run.act(handle, |window, cx| window.click("connect-cancel", cx));
+    run.look(false, 100, High);
+    run.act(handle, |window, cx| window.click("go-schema", cx));
+    run.act(handle, |window, cx| {
+        for _ in 0..3 {
+            window.press("tab", cx);
+        }
+    });
+    run.shot(handle, "high-light-focus");
+    run.look(true, 100, High);
+    run.shot(handle, "high-dark-focus");
+    run.look(true, 100, Normal);
+    run.act(handle, |window, cx| {
+        window.click("object-list", cx);
+        window.press("enter", cx);
+    });
+    run.shot(handle, "focus-dark-grid");
+    run.look(false, 100, Normal);
+    run.act(handle, |window, cx| {
+        window.press("shift-tab", cx);
+        window.press("shift-tab", cx);
+    });
+    run.shot(handle, "focus-light");
 }
