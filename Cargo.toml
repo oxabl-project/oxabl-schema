@@ -1,0 +1,69 @@
+[workspace]
+members = ["crates/*"]
+
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/oxabl-project/oxabl-schema"
+publish = false
+
+[workspace.dependencies]
+gpui-kit = { version = "1.1.0", features = ["tree-sitter", "tree-sitter-diff", "tree-sitter-markdown", "tree-sitter-markdown-inline"] }
+oxabl_ast = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" }
+oxabl_common = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" }
+oxabl_schema = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" }
+oxabl_schema_advise = { path = "crates/advise" }
+oxabl_schema_docs = { path = "crates/docs" }
+oxabl_schema_engine = { path = "crates/engine" }
+oxabl_schema_link = { path = "crates/link" }
+oxabl_schema_mcp = { path = "crates/mcp" }
+oxabl_schema_migrate = { path = "crates/migrate" }
+oxabl_schema_store = { path = "crates/store" }
+oxabl_schema_api = { path = "crates/api" }
+oxabl_schema_image = { path = "crates/image" }
+blake3 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.debugging]
+inherits = "dev"
+debug = true
+
+[profile.dist]
+inherits = "release"
+lto = "fat"
+strip = "symbols"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+too_many_lines = "deny"
+too_many_arguments = "deny"
+unwrap_used = "deny"
+expect_used = "warn"
+let_underscore_must_use = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+disallowed_methods = "deny"
+undocumented_unsafe_blocks = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+large_types_passed_by_value = "warn"
+fn_params_excessive_bools = "warn"
+collapsible_if = "allow"
+collapsible_else_if = "allow"

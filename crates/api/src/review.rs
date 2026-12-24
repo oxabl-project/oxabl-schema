@@ -1,0 +1,123 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{ObjectName, RenameHint, VersionRef};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingLevel {
+    Hint,
+    Warning,
+    Problem,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    /// A stable code, such as `IX002`.
+    pub code: String,
+    pub level: FindingLevel,
+    pub object: Option<ObjectName>,
+    pub title: String,
+    pub advice: String,
+    /// Whether the finding comes from measurements of the database.
+    pub measured: bool,
+    /// Edits that resolve the finding.
+    pub fix: Vec<crate::Edit>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RiskLevel {
+    Safe,
+    Caution,
+    DataLoss,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Risk {
+    /// A stable code, such as `MG003`.
+    pub code: String,
+    pub level: RiskLevel,
+    pub object: ObjectName,
+    pub title: String,
+    pub online: bool,
+    pub recompile: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionKind {
+    PreDeploy,
+    Trigger,
+    PostDeploy,
+    Offline,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationSection {
+    pub kind: SectionKind,
+    pub df: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptPhase {
+    Before,
+    After,
+}
+
+/// An ABL program that moves or fills data around a schema change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationScript {
+    pub name: String,
+    pub phase: ScriptPhase,
+    pub abl: String,
+    /// Whether the app wrote the script and no person changed it.
+    pub generated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Migration {
+    pub from: VersionRef,
+    pub to: VersionRef,
+    pub renames: Vec<RenameHint>,
+    /// The whole delta, in an order that loads.
+    pub up: String,
+    /// The reverse delta. It does not bring data back.
+    pub down: Option<String>,
+    pub sections: Vec<MigrationSection>,
+    pub scripts: Vec<MigrationScript>,
+    pub risks: Vec<Risk>,
+    /// Changes that no `.df` directive can make.
+    pub blockers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimulationStep {
+    pub name: String,
+    pub passed: bool,
+    pub elapsed_ms: u64,
+    pub message: Option<String>,
+}
+
+/// A migration that ran in a database made for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Simulation {
+    pub passed: bool,
+    pub steps: Vec<SimulationStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForecastPoint {
+    pub at_ms: i64,
+    pub value: u64,
+}
+
+/// A measured series and when it meets its limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Forecast {
+    pub title: String,
+    pub object: Option<ObjectName>,
+    pub measured: Vec<ForecastPoint>,
+    pub limit: Option<u64>,
+    pub limit_at_ms: Option<i64>,
+}

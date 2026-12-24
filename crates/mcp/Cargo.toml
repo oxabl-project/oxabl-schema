@@ -1,0 +1,16 @@
+[package]
+name = "oxabl_schema_mcp"
+description = "The MCP server of the app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+oxabl_schema_api.workspace = true
+oxabl_schema_docs.workspace = true
+oxabl_schema_engine.workspace = true
+
+[lints]
+workspace = true

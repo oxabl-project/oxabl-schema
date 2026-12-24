@@ -1,0 +1,27 @@
+//! The commands, replies and data that every client of the engine uses.
+//!
+//! The window, the MCP server and the command line send a [`Command`] and get
+//! a [`Reply`]. No client has an operation that the others lack.
+
+mod command;
+mod database;
+mod review;
+mod schema;
+mod version;
+
+pub use command::{Command, Event, Failure, FailureKind, Reply};
+pub use database::{
+    Access, Activity, AreaSize, ColumnValue, Connection, ConnectionState, DatabaseFacts,
+    IndexActivity, LockWait, PageDirection, Row, RowPage, RowQuery, ScriptRun, SearchHit,
+    SearchQuery, SearchResult, Session, TableActivity, TableSize, Telemetry,
+};
+pub use review::{
+    Finding, FindingLevel, Forecast, ForecastPoint, Migration, MigrationScript, MigrationSection,
+    Risk, RiskLevel, ScriptPhase, SectionKind, Simulation, SimulationStep,
+};
+pub use schema::{
+    AttributeChange, AttributeEdit, ChangeKind, Edit, FieldView, IndexFieldView, IndexView,
+    ObjectChange, ObjectKind, ObjectName, Relation, RenameHint, SchemaChanges, SchemaSummary,
+    SearchMatch, SequenceView, TableSummary, TableView, TriggerView,
+};
+pub use version::{Origin, Project, StoreStats, VersionId, VersionInfo, VersionRef};

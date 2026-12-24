@@ -1,0 +1,20 @@
+[package]
+name = "oxabl_schema_engine"
+description = "Runs every command of the app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+oxabl_schema.workspace = true
+oxabl_schema_advise.workspace = true
+oxabl_schema_api.workspace = true
+oxabl_schema_image.workspace = true
+oxabl_schema_link.workspace = true
+oxabl_schema_migrate.workspace = true
+oxabl_schema_store.workspace = true
+
+[lints]
+workspace = true

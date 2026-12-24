@@ -1,0 +1,23 @@
+[package]
+name = "oxabl-schema"
+description = "A desktop app for OpenEdge database schemas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+driver = ["gpui-kit/driver"]
+
+[dependencies]
+gpui-kit.workspace = true
+oxabl_schema_api.workspace = true
+oxabl_schema_docs.workspace = true
+oxabl_schema_engine.workspace = true
+oxabl_schema_link.workspace = true
+oxabl_schema_mcp.workspace = true
+oxabl_schema_store.workspace = true
+
+[lints]
+workspace = true

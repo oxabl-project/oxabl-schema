@@ -1,0 +1,210 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Connection, ConnectionState, Edit, Finding, Forecast, Migration, MigrationScript, Project,
+    Relation, RenameHint, RowPage, RowQuery, SchemaChanges, SchemaSummary, ScriptRun, SearchMatch,
+    SearchQuery, SearchResult, Simulation, StoreStats, TableView, Telemetry, VersionId,
+    VersionInfo, VersionRef,
+};
+
+/// One operation of the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum Command {
+    /// Makes a project file. `df` is a file to import as the first version.
+    CreateProject {
+        path: String,
+        df: Option<String>,
+    },
+    OpenProject {
+        path: String,
+    },
+    CloseProject,
+    Project,
+    Summary {
+        version: VersionRef,
+    },
+    Table {
+        version: VersionRef,
+        name: String,
+    },
+    Find {
+        text: String,
+        limit: u32,
+    },
+    Relations {
+        table: Option<String>,
+    },
+    /// Applies every edit or none, as one step of undo.
+    Edit {
+        edits: Vec<Edit>,
+    },
+    Undo,
+    Redo,
+    Discard,
+    /// Replaces the working copy by a `.df` file, or applies a delta file.
+    ImportDf {
+        path: String,
+    },
+    /// Replaces the working copy by the schema of the database.
+    ImportDatabase,
+    ExportDf {
+        version: VersionRef,
+        path: String,
+    },
+    Commit {
+        message: String,
+        tag: Option<String>,
+    },
+    Versions,
+    Tag {
+        version: VersionId,
+        tag: String,
+    },
+    /// Makes the working copy equal to an earlier version.
+    Restore {
+        version: VersionId,
+    },
+    Compare {
+        from: VersionRef,
+        to: VersionRef,
+        renames: Vec<RenameHint>,
+    },
+    PlanMigration {
+        from: VersionRef,
+        to: VersionRef,
+        renames: Vec<RenameHint>,
+    },
+    /// Keeps a migration, with its scripts, in the version that it leads to.
+    SaveMigration {
+        version: VersionId,
+        scripts: Vec<MigrationScript>,
+        renames: Vec<RenameHint>,
+    },
+    Migration {
+        version: VersionId,
+    },
+    ExportMigration {
+        version: VersionId,
+        directory: String,
+    },
+    /// Runs a migration in a database that the app makes and removes.
+    SimulateMigration {
+        version: VersionId,
+    },
+    /// Loads a migration into the connected database. `confirm` is its name.
+    ApplyMigration {
+        version: VersionId,
+        confirm: String,
+    },
+    Findings,
+    Fix {
+        code: String,
+        object: crate::ObjectName,
+    },
+    Forecasts,
+    Connections,
+    SaveConnection {
+        connection: Connection,
+    },
+    RemoveConnection {
+        name: String,
+    },
+    Connect {
+        name: String,
+    },
+    Disconnect,
+    ConnectionState,
+    Rows {
+        query: RowQuery,
+    },
+    SearchRows {
+        query: SearchQuery,
+    },
+    Measure,
+    /// The stored measurements, oldest first.
+    History {
+        limit: u32,
+    },
+    /// Runs an ABL program in the connected database. `confirm` is its name.
+    RunScript {
+        abl: String,
+        confirm: String,
+    },
+    StoreStats,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "reply", content = "data", rename_all = "snake_case")]
+pub enum Reply {
+    Done,
+    Project(Option<Project>),
+    Summary(SchemaSummary),
+    Table(Box<TableView>),
+    Matches(Vec<SearchMatch>),
+    Relations(Vec<Relation>),
+    Committed(VersionId),
+    Versions(Vec<VersionInfo>),
+    Changes(SchemaChanges),
+    Migration(Box<Migration>),
+    Files(Vec<String>),
+    Simulation(Simulation),
+    Findings(Vec<Finding>),
+    Forecasts(Vec<Forecast>),
+    Connections(Vec<Connection>),
+    ConnectionState(ConnectionState),
+    Rows(RowPage),
+    SearchRows(SearchResult),
+    Telemetry(Box<Telemetry>),
+    History(Vec<Telemetry>),
+    ScriptRun(ScriptRun),
+    StoreStats(StoreStats),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    /// The request is not valid as it is.
+    Invalid,
+    NotFound,
+    NoProject,
+    NotConnected,
+    /// The connection is read-only, or `confirm` is not the name.
+    Refused,
+    Storage,
+    Database,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Failure {
+    pub kind: FailureKind,
+    pub message: String,
+}
+
+/// What every client hears when something changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    ProjectChanged { revision: u64 },
+    ConnectionChanged,
+    Measured,
+}
+
+impl Failure {
+    #[must_use]
+    pub fn new(kind: FailureKind, message: impl Into<String>) -> Self {
+        Failure {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Failure {}
