@@ -10,14 +10,6 @@ The diagram shows tables and the joins that the app guesses between them. The sc
 
 Each join has a confidence between 0 and 1000. A higher number means that more of the fields match. Treat it as a hint and check it against your code.
 
-## Use it
-
-1. Pick a table to start from.
-2. Follow a join to its other table.
-3. Click a table to open it on the **Schema** screen.
-
-For a schema with thousands of tables, start from one table. The diagram does not draw every table at once.
-
 ## Limits
 
 - The app finds at most 10,000 likely joins.
