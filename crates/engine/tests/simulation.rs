@@ -1,0 +1,797 @@
+//! A seeded run of random commands over a world, a shelf and a database that
+//! fail at random, checked against a simple model.
+//!
+//! `OXS_SEED` runs one seed, `OXS_SEEDS` runs that many, `OXS_STEPS` sets the
+//! commands of each run.
+
+use std::fmt::Debug;
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use oxabl_schema_api::{
+    Access, AttributeEdit, Command, Connection, DatabaseFacts, Edit, Failure, FailureKind,
+    ObjectKind, ObjectName, Reply, RowPage, RowQuery, ScriptRun, SearchQuery, SearchResult,
+    Telemetry, VersionId, VersionRef,
+};
+use oxabl_schema_engine::synthetic::{MemoryWorld, Rng};
+use oxabl_schema_engine::{Engine, MemoryShelf, Parts, codepage};
+use oxabl_schema_image::Image;
+use oxabl_schema_link::{Cancel, Dialer, Link, LinkError};
+use oxabl_schema_store::{NewVersion, Shelf, Store, StoreError, StoredMigration};
+
+const SPORTS: &str = include_str!("../../image/tests/fixtures/sp2k.df");
+const PROJECT: &str = "sim.oxs";
+const DRAFT: &str = "draft.df";
+const DEFAULT_SEEDS: u64 = 8;
+const DEFAULT_STEPS: u64 = 200;
+
+/// Chance of a fault in a thousand.
+const FAULT_PER_MILLE: u64 = 60;
+
+/// The random source of faults. No fault comes before it is armed.
+struct Faults {
+    rng: Rng,
+    armed: bool,
+}
+
+type Dice = Arc<Mutex<Faults>>;
+
+/// The value, or a panic that names the problem.
+trait Must<T> {
+    fn must(self) -> T;
+}
+
+impl<T, E: Debug> Must<T> for Result<T, E> {
+    fn must(self) -> T {
+        match self {
+            Ok(value) => value,
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+}
+
+impl<T> Must<T> for Option<T> {
+    fn must(self) -> T {
+        match self {
+            Some(value) => value,
+            None => panic!("nothing is there"),
+        }
+    }
+}
+
+fn roll(dice: &Dice, per_mille: u64) -> bool {
+    let mut faults = dice.lock().unwrap_or_else(PoisonError::into_inner);
+    faults.armed && faults.rng.below(1_000) < per_mille
+}
+
+struct FaultyShelf {
+    inner: MemoryShelf,
+    dice: Dice,
+}
+
+struct FaultyStore {
+    inner: Box<dyn Store>,
+    dice: Dice,
+}
+
+fn io_fault(dice: &Dice) -> Result<(), StoreError> {
+    if roll(dice, FAULT_PER_MILLE) {
+        return Err(StoreError::Io("The disk said no.".into()));
+    }
+    Ok(())
+}
+
+impl Shelf for FaultyShelf {
+    fn create(&self, path: &Path) -> Result<Box<dyn Store>, StoreError> {
+        let inner = self.inner.create(path)?;
+        Ok(Box::new(FaultyStore {
+            inner,
+            dice: Arc::clone(&self.dice),
+        }))
+    }
+
+    fn open(&self, path: &Path) -> Result<Box<dyn Store>, StoreError> {
+        io_fault(&self.dice)?;
+        let inner = self.inner.open(path)?;
+        Ok(Box::new(FaultyStore {
+            inner,
+            dice: Arc::clone(&self.dice),
+        }))
+    }
+}
+
+impl Store for FaultyStore {
+    fn versions(&self) -> Vec<oxabl_schema_api::VersionInfo> {
+        self.inner.versions()
+    }
+    fn head(&self) -> Option<VersionId> {
+        self.inner.head()
+    }
+    fn image(&mut self, version: VersionId) -> Result<Image, StoreError> {
+        io_fault(&self.dice)?;
+        self.inner.image(version)
+    }
+    fn commit(&mut self, image: &Image, version: &NewVersion) -> Result<VersionId, StoreError> {
+        io_fault(&self.dice)?;
+        self.inner.commit(image, version)
+    }
+    fn tag(&mut self, version: VersionId, tag: &str) -> Result<(), StoreError> {
+        io_fault(&self.dice)?;
+        self.inner.tag(version, tag)
+    }
+    fn draft(&mut self) -> Result<Option<Image>, StoreError> {
+        io_fault(&self.dice)?;
+        self.inner.draft()
+    }
+    fn save_draft(&mut self, draft: Option<&Image>) -> Result<(), StoreError> {
+        io_fault(&self.dice)?;
+        self.inner.save_draft(draft)
+    }
+    fn migration(&mut self, version: VersionId) -> Result<Option<StoredMigration>, StoreError> {
+        self.inner.migration(version)
+    }
+    fn save_migration(
+        &mut self,
+        version: VersionId,
+        m: &StoredMigration,
+    ) -> Result<(), StoreError> {
+        io_fault(&self.dice)?;
+        self.inner.save_migration(version, m)
+    }
+    fn record(&mut self, telemetry: &Telemetry) -> Result<(), StoreError> {
+        io_fault(&self.dice)?;
+        self.inner.record(telemetry)
+    }
+    fn history(&mut self, limit: u32) -> Result<Vec<Telemetry>, StoreError> {
+        self.inner.history(limit)
+    }
+    fn stats(&self) -> oxabl_schema_api::StoreStats {
+        self.inner.stats()
+    }
+}
+
+/// A database whose schema is an image.
+struct SimDialer {
+    schema: Arc<Mutex<Image>>,
+    dice: Dice,
+}
+
+struct SimLink {
+    schema: Arc<Mutex<Image>>,
+    dice: Dice,
+    facts: DatabaseFacts,
+    lost: bool,
+}
+
+impl Dialer for SimDialer {
+    fn dial(&self, _: &Connection, cancel: &Cancel) -> Result<Box<dyn Link>, LinkError> {
+        if cancel.is_cancelled() {
+            return Err(LinkError::Cancelled);
+        }
+        if roll(&self.dice, FAULT_PER_MILLE) {
+            return Err(LinkError::Start("The runtime did not start.".into()));
+        }
+        Ok(Box::new(SimLink {
+            schema: Arc::clone(&self.schema),
+            dice: Arc::clone(&self.dice),
+            facts: DatabaseFacts {
+                logical_name: "sim".into(),
+                ..DatabaseFacts::default()
+            },
+            lost: false,
+        }))
+    }
+
+    fn dial_scratch(&self, c: &Connection, cancel: &Cancel) -> Result<Box<dyn Link>, LinkError> {
+        let link = SimLink {
+            schema: Arc::new(Mutex::new(Image::default())),
+            dice: Arc::clone(&self.dice),
+            facts: DatabaseFacts::default(),
+            lost: false,
+        };
+        self.dial(c, cancel)
+            .map(|_| Box::new(link) as Box<dyn Link>)
+    }
+}
+
+impl SimLink {
+    /// Fails now and then: a lost link, a refusal or a cancel.
+    fn fault(&mut self) -> Result<(), LinkError> {
+        if self.lost {
+            return Err(LinkError::Lost("The runtime ended.".into()));
+        }
+        let pick = {
+            let mut faults = self.dice.lock().unwrap_or_else(PoisonError::into_inner);
+            if faults.armed {
+                faults.rng.below(1_000)
+            } else {
+                1_000
+            }
+        };
+        match pick {
+            0..20 => {
+                self.lost = true;
+                Err(LinkError::Lost("The runtime ended.".into()))
+            }
+            20..40 => Err(LinkError::Refused("The database refused.".into())),
+            40..50 => Err(LinkError::Cancelled),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Link for SimLink {
+    fn facts(&self) -> &DatabaseFacts {
+        &self.facts
+    }
+    fn dump(&mut self, _: &Cancel) -> Result<String, LinkError> {
+        self.fault()?;
+        Ok(self
+            .schema
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .to_df())
+    }
+    fn rows(&mut self, query: &RowQuery, _: &Cancel) -> Result<RowPage, LinkError> {
+        self.fault()?;
+        Ok(RowPage {
+            fields: query.fields.clone(),
+            ..RowPage::default()
+        })
+    }
+    fn search(&mut self, _: &SearchQuery, _: &Cancel) -> Result<SearchResult, LinkError> {
+        self.fault()?;
+        Ok(SearchResult::default())
+    }
+    fn measure(&mut self, _: &Cancel) -> Result<Telemetry, LinkError> {
+        self.fault()?;
+        Ok(Telemetry {
+            uptime_s: 1,
+            ..Telemetry::default()
+        })
+    }
+    fn load(&mut self, df: &str, _: &Cancel) -> Result<(), LinkError> {
+        self.fault()?;
+        let mut schema = self.schema.lock().unwrap_or_else(PoisonError::into_inner);
+        let loaded = schema
+            .apply_df(df)
+            .map_err(|e| LinkError::Refused(e.to_string()))?;
+        *schema = loaded.image;
+        Ok(())
+    }
+    fn run(&mut self, _: &str, _: &Cancel) -> Result<ScriptRun, LinkError> {
+        self.fault()?;
+        Ok(ScriptRun {
+            passed: true,
+            output: String::new(),
+            elapsed_ms: 0,
+        })
+    }
+}
+
+/// What the engine should hold, as the bytes of exported drafts.
+#[derive(Default)]
+struct Model {
+    open: bool,
+    draft: Vec<u8>,
+    undo: Vec<Vec<u8>>,
+    redo: Vec<Vec<u8>>,
+    versions: Vec<Vec<u8>>,
+    revision: u64,
+}
+
+struct Sim {
+    engine: Engine,
+    world: MemoryWorld,
+    rng: Rng,
+    model: Model,
+    database: Arc<Mutex<Image>>,
+    names: Vec<(String, Vec<String>)>,
+}
+
+fn sports() -> Image {
+    Image::from_df(SPORTS).must().image
+}
+
+impl Sim {
+    fn new(seed: u64) -> Sim {
+        let world = MemoryWorld::new();
+        world.put("sports.df", SPORTS.as_bytes());
+        let dice = Arc::new(Mutex::new(Faults {
+            rng: Rng::new(seed.wrapping_mul(31)),
+            armed: false,
+        }));
+        let database = Arc::new(Mutex::new(sports()));
+        let parts = Parts {
+            world: Box::new(world.clone()),
+            shelf: Box::new(FaultyShelf {
+                inner: MemoryShelf::new(),
+                dice: Arc::clone(&dice),
+            }),
+            dialer: Box::new(SimDialer {
+                schema: Arc::clone(&database),
+                dice: Arc::clone(&dice),
+            }),
+        };
+        let connection = Connection {
+            name: "dev".into(),
+            command: vec!["run".into()],
+            access: Access::Develop,
+            ..Connection::default()
+        };
+        oxabl_schema_engine::World::save_connections(&world, &[connection]).must();
+        let mut sim = Sim {
+            engine: Engine::new(parts),
+            world,
+            rng: Rng::new(seed),
+            model: Model::default(),
+            database,
+            names: Vec::new(),
+        };
+        sim.start();
+        dice.lock().unwrap_or_else(PoisonError::into_inner).armed = true;
+        sim
+    }
+
+    fn run(&mut self, command: Command) -> Result<Reply, Failure> {
+        let mut events = Vec::new();
+        let result = self
+            .engine
+            .run(command.clone(), &Cancel::default(), &mut events);
+        if let Err(failure) = &result {
+            assert!(
+                !failure.message.contains("went wrong"),
+                "{command:?} panicked"
+            );
+        }
+        result
+    }
+
+    fn start(&mut self) {
+        let create = Command::CreateProject {
+            path: PROJECT.into(),
+            df: Some("sports.df".into()),
+        };
+        self.run(create).must();
+        self.model.open = true;
+        self.model.draft = self.draft();
+        self.model.versions.push(self.model.draft.clone());
+        self.refresh_names();
+    }
+
+    /// The bytes of the working copy.
+    fn draft(&mut self) -> Vec<u8> {
+        let export = Command::ExportDf {
+            version: VersionRef::Draft,
+            path: DRAFT.into(),
+        };
+        self.run(export).must();
+        self.world.get(DRAFT).must()
+    }
+
+    fn refresh_names(&mut self) {
+        let Ok(Reply::Summary(summary)) = self.run(Command::Summary {
+            version: VersionRef::Draft,
+        }) else {
+            panic!("a summary")
+        };
+        self.names.clear();
+        for table in summary.tables.iter().take(8) {
+            let view = self.run(Command::Table {
+                version: VersionRef::Draft,
+                name: table.name.clone(),
+            });
+            if let Ok(Reply::Table(view)) = view {
+                self.names.push((
+                    view.name.clone(),
+                    view.fields.iter().map(|f| f.name.clone()).collect(),
+                ));
+            }
+        }
+    }
+
+    fn pick(&mut self, n: usize) -> usize {
+        usize::try_from(self.rng.below(n.max(1) as u64)).must()
+    }
+
+    fn field(&mut self) -> ObjectName {
+        let at = self.pick(self.names.len());
+        let Some((table, fields)) = self.names.get(at).cloned() else {
+            return ObjectName {
+                kind: ObjectKind::Table,
+                table: None,
+                name: "none".into(),
+            };
+        };
+        let name = fields
+            .get(self.pick(fields.len()))
+            .cloned()
+            .unwrap_or_default();
+        ObjectName {
+            kind: ObjectKind::Field,
+            table: Some(table),
+            name,
+        }
+    }
+
+    fn edit(&mut self) -> Command {
+        let object = self.field();
+        let n = self.rng.below(100);
+        let edit = match self.rng.below(5) {
+            0 => Edit::Rename {
+                object,
+                new_name: format!("f{n}"),
+            },
+            1 => Edit::Remove { object },
+            2 => Edit::Add {
+                df: format!("ADD TABLE \"t{n}\"\n  AREA \"Data\"\n\n"),
+            },
+            3 => Edit::Unset {
+                object,
+                keyword: "LABEL".into(),
+            },
+            _ => Edit::Set {
+                object,
+                attribute: AttributeEdit {
+                    keyword: "LABEL".into(),
+                    value: Some(format!("\"L{n}\"")),
+                },
+            },
+        };
+        Command::Edit { edits: vec![edit] }
+    }
+
+    fn version(&mut self) -> VersionId {
+        let count = self.model.versions.len().max(1);
+        VersionId(u32::try_from(self.pick(count + 1) + 1).must())
+    }
+
+    fn step(&mut self) {
+        let choice = self.rng.below(20);
+        if !self.model.open {
+            self.reopen();
+            return;
+        }
+        match choice {
+            0..=5 => self.change(),
+            6 => self.undo_redo(Command::Undo),
+            7 => self.undo_redo(Command::Redo),
+            8 => self.commit(),
+            9 => self.restore(),
+            10 => self.compare(),
+            11 => self.round_trip(),
+            12 => self.close(),
+            13 => self.database(),
+            14 => self.import_database(),
+            15 => self.discard(),
+            _ => self.read(),
+        }
+        self.check_project();
+    }
+
+    /// An edit: on success the draft is new and the old one is one undo away.
+    fn change(&mut self) {
+        let command = self.edit();
+        let before = self.model.draft.clone();
+        match self.run(command) {
+            Ok(_) => {
+                let after = self.draft();
+                if after != before {
+                    self.model.undo.push(before);
+                    self.model.redo.clear();
+                }
+                self.model.draft = after;
+                self.refresh_names();
+            }
+            Err(_) => assert_eq!(self.draft(), before, "a failed edit changed the draft"),
+        }
+    }
+
+    fn undo_redo(&mut self, command: Command) {
+        let undo = command == Command::Undo;
+        let result = self.run(command);
+        let (from, to) = if undo {
+            (&mut self.model.undo, &mut self.model.redo)
+        } else {
+            (&mut self.model.redo, &mut self.model.undo)
+        };
+        match (result, from.pop()) {
+            (Ok(_), Some(wanted)) => {
+                to.push(std::mem::replace(&mut self.model.draft, wanted));
+            }
+            (Err(_), None) => {}
+            (result, wanted) => panic!(
+                "undo or redo: {result:?} with a model step {}",
+                wanted.is_some()
+            ),
+        }
+        assert_eq!(self.draft(), self.model.draft, "undo or redo is not exact");
+        self.refresh_names();
+    }
+
+    fn commit(&mut self) {
+        let tag = (self.rng.below(2) == 0).then(|| format!("t{}", self.rng.below(5)));
+        let unchanged = self.model.versions.last() == Some(&self.model.draft);
+        match self.run(Command::Commit {
+            message: "step".into(),
+            tag,
+        }) {
+            Ok(Reply::Committed(id)) => {
+                assert!(!unchanged, "a commit of nothing");
+                self.model.versions.push(self.model.draft.clone());
+                assert_eq!(id.0 as usize, self.model.versions.len());
+            }
+            Ok(other) => panic!("commit answered {other:?}"),
+            Err(failure) if failure.message.starts_with("Version") => {
+                self.model.versions.push(self.model.draft.clone());
+            }
+            Err(failure) => assert!(
+                unchanged || failure.kind == FailureKind::Storage,
+                "a commit failed: {failure}"
+            ),
+        }
+        let Ok(Reply::Versions(list)) = self.run(Command::Versions) else {
+            panic!("versions")
+        };
+        assert_eq!(
+            list.len(),
+            self.model.versions.len(),
+            "a failed commit made a version"
+        );
+    }
+
+    fn restore(&mut self) {
+        let version = self.version();
+        let before = self.model.draft.clone();
+        match self.run(Command::Restore { version }) {
+            Ok(_) => {
+                let wanted = self.model.versions[version.0 as usize - 1].clone();
+                if wanted != before {
+                    self.model.undo.push(before);
+                    self.model.redo.clear();
+                }
+                self.model.draft = wanted;
+                assert_eq!(
+                    self.draft(),
+                    self.model.draft,
+                    "restore is not the committed draft"
+                );
+                self.refresh_names();
+            }
+            Err(_) => assert_eq!(self.draft(), before),
+        }
+    }
+
+    fn compare(&mut self) {
+        let (a, b) = (self.version(), self.version());
+        let compare = Command::Compare {
+            from: VersionRef::Version(a),
+            to: VersionRef::Version(b),
+            renames: Vec::new(),
+        };
+        if let Ok(Reply::Changes(changes)) = self.run(compare) {
+            let texts = &self.model.versions;
+            let same = texts[a.0 as usize - 1] == texts[b.0 as usize - 1];
+            assert_eq!(changes.objects.is_empty(), same, "compare {a:?} {b:?}");
+        }
+    }
+
+    /// Imports the exported draft: nothing changes.
+    fn round_trip(&mut self) {
+        let before = self.draft();
+        self.world.put("again.df", &before);
+        let result = self.run(Command::ImportDf {
+            path: "again.df".into(),
+        });
+        assert!(result.is_ok(), "import of an export failed: {result:?}");
+        assert_eq!(self.draft(), before, "import(export(x)) is not x");
+    }
+
+    fn close(&mut self) {
+        if self.run(Command::CloseProject).is_ok() {
+            self.model.open = false;
+            self.model.undo.clear();
+            self.model.redo.clear();
+        }
+    }
+
+    fn reopen(&mut self) {
+        if self
+            .run(Command::OpenProject {
+                path: PROJECT.into(),
+            })
+            .is_ok()
+        {
+            self.model.open = true;
+            assert_eq!(self.draft(), self.model.draft, "the draft was not kept");
+            self.check_project();
+        }
+    }
+
+    fn database(&mut self) {
+        let command = match self.rng.below(6) {
+            0 => Command::Connect { name: "dev".into() },
+            1 => Command::Disconnect,
+            2 => Command::Measure,
+            3 => Command::Rows {
+                query: RowQuery {
+                    table: "Customer".into(),
+                    limit: 10,
+                    ..RowQuery::default()
+                },
+            },
+            4 => Command::History { limit: 5 },
+            _ => Command::ConnectionState,
+        };
+        let before = self.model.draft.clone();
+        let answer = self.run(command);
+        if let Err(failure) = &answer {
+            assert_ne!(failure.kind, FailureKind::Invalid, "{failure}");
+        }
+        assert_eq!(self.draft(), before, "a database command changed the draft");
+    }
+
+    fn import_database(&mut self) {
+        let before = self.model.draft.clone();
+        match self.run(Command::ImportDatabase) {
+            Ok(_) => {
+                let image = self
+                    .database
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                let wanted = codepage::encode(&image.to_df(), image.codepage()).must();
+                assert_eq!(self.draft(), wanted, "the draft is not the database");
+                if wanted != before {
+                    self.model.undo.push(before);
+                    self.model.redo.clear();
+                }
+                self.model.draft = wanted;
+                self.refresh_names();
+            }
+            Err(_) => assert_eq!(self.draft(), before),
+        }
+    }
+
+    fn discard(&mut self) {
+        let before = self.model.draft.clone();
+        let head = self.model.versions.last().cloned().must();
+        self.run(Command::Discard).must();
+        if head != before {
+            self.model.undo.push(before);
+            self.model.redo.clear();
+        }
+        self.model.draft = head;
+        assert_eq!(self.draft(), self.model.draft);
+        self.refresh_names();
+    }
+
+    fn read(&mut self) {
+        let find = Command::Find {
+            text: "cu".into(),
+            limit: 5,
+        };
+        assert!(matches!(self.run(find), Ok(Reply::Matches(_))));
+        let summary = self.run(Command::Summary {
+            version: VersionRef::Head,
+        });
+        assert!(matches!(summary, Ok(Reply::Summary(_)) | Err(_)));
+    }
+
+    fn check_project(&mut self) {
+        let Ok(Reply::Project(project)) = self.run(Command::Project) else {
+            panic!("project")
+        };
+        let Some(project) = project else {
+            assert!(!self.model.open);
+            return;
+        };
+        assert!(
+            project.revision >= self.model.revision,
+            "the revision went back"
+        );
+        self.model.revision = project.revision;
+        assert_eq!(project.can_undo, !self.model.undo.is_empty());
+        assert_eq!(project.can_redo, !self.model.redo.is_empty());
+        let clean = self.model.versions.last() == Some(&self.model.draft);
+        assert_eq!(
+            project.changed_objects == 0,
+            clean,
+            "the change count is wrong"
+        );
+    }
+}
+
+fn env(name: &str) -> Option<u64> {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+}
+
+#[test]
+fn random_commands_keep_the_invariants() {
+    let steps = env("OXS_STEPS").unwrap_or(DEFAULT_STEPS);
+    let seeds: Vec<u64> = match env("OXS_SEED") {
+        Some(seed) => vec![seed],
+        None => (1..=env("OXS_SEEDS").unwrap_or(DEFAULT_SEEDS)).collect(),
+    };
+    for seed in seeds {
+        eprintln!("seed {seed}");
+        let mut sim = Sim::new(seed);
+        for _ in 0..steps {
+            sim.step();
+        }
+    }
+}
+
+#[test]
+fn a_migration_runs_in_a_test_database_then_in_the_database() {
+    let mut sim = Sim::new(0);
+    sim.engine = Engine::new(Parts {
+        world: Box::new(sim.world.clone()),
+        shelf: Box::new(MemoryShelf::new()),
+        dialer: Box::new(SimDialer {
+            schema: Arc::clone(&sim.database),
+            dice: Arc::new(Mutex::new(Faults {
+                rng: Rng::new(0),
+                armed: false,
+            })),
+        }),
+    });
+    sim.start();
+    let label = AttributeEdit {
+        keyword: "LABEL".into(),
+        value: Some("\"Buyer\"".into()),
+    };
+    let object = ObjectName {
+        kind: ObjectKind::Field,
+        table: Some("Customer".into()),
+        name: "Name".into(),
+    };
+    sim.run(Command::Edit {
+        edits: vec![Edit::Set {
+            object,
+            attribute: label,
+        }],
+    })
+    .unwrap();
+    sim.run(Command::Commit {
+        message: "Label".into(),
+        tag: None,
+    })
+    .unwrap();
+    let version = VersionId(2);
+    let not_connected = sim.run(Command::SimulateMigration { version }).unwrap_err();
+    assert_eq!(not_connected.kind, FailureKind::NotConnected);
+    sim.run(Command::Connect { name: "dev".into() }).unwrap();
+    let Ok(Reply::Simulation(simulation)) = sim.run(Command::SimulateMigration { version }) else {
+        panic!("a simulation")
+    };
+    assert!(simulation.passed, "{simulation:?}");
+    let wrong = Command::ApplyMigration {
+        version,
+        confirm: "prod".into(),
+    };
+    assert_eq!(sim.run(wrong).unwrap_err().kind, FailureKind::Refused);
+    let apply = Command::ApplyMigration {
+        version,
+        confirm: "dev".into(),
+    };
+    let Ok(Reply::Simulation(applied)) = sim.run(apply.clone()) else {
+        panic!("applied")
+    };
+    assert!(applied.passed, "{applied:?}");
+    let database = sim
+        .database
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let committed = sim.draft();
+    let wanted = codepage::encode(&database.to_df(), database.codepage()).unwrap();
+    assert!(
+        wanted == committed,
+        "the database is not at the new version"
+    );
+    let drift = sim.run(apply).unwrap_err();
+    assert_eq!(drift.kind, FailureKind::Refused);
+}
