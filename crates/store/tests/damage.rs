@@ -5,9 +5,7 @@
 mod common;
 
 use common::Must;
-use oxabl_schema_api::{
-    AppliedMigration, Origin, RenameHint, SimulationStep, TableActivity, Telemetry, VersionId,
-};
+use oxabl_schema_api::{AppliedMigration, Origin, RenameHint, TableActivity, Telemetry, VersionId};
 use oxabl_schema_image::Image;
 use oxabl_schema_store::{
     FileShelf, Limits, NewVersion, Shelf, Store, StoreError, StoredMigration, read_bytes,
@@ -49,14 +47,7 @@ fn applied() -> AppliedMigration {
         to: VersionId(2),
         started_ms: 1,
         updated_ms: 2,
-        steps: vec![SimulationStep {
-            name: "Load".into(),
-            passed: true,
-            elapsed_ms: 3,
-            message: None,
-            version: Some(VersionId(2)),
-            todo: None,
-        }],
+        steps: Vec::new(),
         done: true,
         schema_digest: Some("00ff".into()),
     }
