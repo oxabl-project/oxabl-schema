@@ -190,3 +190,117 @@ fn a_history_over_ten_thousand_versions_reads_only_what_it_returns() {
     assert!(reads <= 2 * found.len() as u64, "{reads} reads");
     assert!(bytes * 100 < size, "{bytes} bytes of {size}");
 }
+
+/// A store that answers `object_history` with the default of the trait, from whole images.
+struct ByImages(FileStore);
+
+impl Store for ByImages {
+    fn versions(&self) -> Vec<oxabl_schema_api::VersionInfo> {
+        self.0.versions()
+    }
+    fn head(&self) -> Option<VersionId> {
+        self.0.head()
+    }
+    fn image(&mut self, version: VersionId) -> Result<Image, StoreError> {
+        self.0.image(version)
+    }
+    fn commit(&mut self, image: &Image, version: &NewVersion) -> Result<VersionId, StoreError> {
+        self.0.commit(image, version)
+    }
+    fn tag(&mut self, version: VersionId, tag: &str) -> Result<(), StoreError> {
+        self.0.tag(version, tag)
+    }
+    fn draft(&mut self) -> Result<Option<Image>, StoreError> {
+        self.0.draft()
+    }
+    fn save_draft(&mut self, draft: Option<&Image>) -> Result<(), StoreError> {
+        self.0.save_draft(draft)
+    }
+    fn migration(
+        &mut self,
+        version: VersionId,
+    ) -> Result<Option<oxabl_schema_store::StoredMigration>, StoreError> {
+        self.0.migration(version)
+    }
+    fn save_migration(
+        &mut self,
+        version: VersionId,
+        migration: &oxabl_schema_store::StoredMigration,
+    ) -> Result<(), StoreError> {
+        self.0.save_migration(version, migration)
+    }
+    fn record(&mut self, telemetry: &oxabl_schema_api::Telemetry) -> Result<(), StoreError> {
+        self.0.record(telemetry)
+    }
+    fn history(&mut self, limit: u32) -> Result<Vec<oxabl_schema_api::Telemetry>, StoreError> {
+        self.0.history(limit)
+    }
+    fn stats(&self) -> oxabl_schema_api::StoreStats {
+        self.0.stats()
+    }
+    fn record_applied(
+        &mut self,
+        applied: &oxabl_schema_api::AppliedMigration,
+    ) -> Result<(), StoreError> {
+        self.0.record_applied(applied)
+    }
+    fn applied(&mut self) -> Result<Vec<oxabl_schema_api::AppliedMigration>, StoreError> {
+        self.0.applied()
+    }
+}
+
+#[test]
+fn the_history_from_images_agrees_with_the_history_from_layers() {
+    let mut counted = store();
+    let mut image = first();
+    counted.store.commit(&image, &version(1)).must("a commit");
+    let mut seed = 11;
+    for n in 2..=60_u32 {
+        let table = usize::try_from(next(&mut seed) % 3).must("a table");
+        image = if next(&mut seed).is_multiple_of(7) {
+            let object = ObjectRef::table(&name(table));
+            match image.edit(&[DfEdit::RemoveDirective { object }]) {
+                Ok(removed) => removed,
+                Err(_) => image,
+            }
+        } else if image.object(&ObjectKey::table(&name(table))).is_none() {
+            let text = format!("ADD TABLE \"{}\"\n  AREA \"Data\"\n", name(table));
+            image.apply_df(&text).must("an add").image
+        } else {
+            relabel(&image, table, &format!("Label {n}"))
+        };
+        counted
+            .store
+            .commit(&image, &version(u64::from(n)))
+            .must("a commit");
+    }
+    let mut layers = counted.store;
+    let mut wanted = Vec::new();
+    for table in 0..4 {
+        for (at, limit) in [
+            (60, 1_000),
+            (60, 1),
+            (60, 3),
+            (30, 1_000),
+            (30, 2),
+            (1, 1_000),
+            (2, 0),
+        ] {
+            let key = ObjectKey::table(&name(table));
+            let history = layers
+                .object_history(&key, VersionId(at), limit)
+                .must("a history");
+            wanted.push((table, at, limit, history));
+        }
+    }
+    let mut images = ByImages(layers);
+    for (table, at, limit, history) in wanted {
+        let key = ObjectKey::table(&name(table));
+        let found = images
+            .object_history(&key, VersionId(at), limit)
+            .must("a history");
+        assert_eq!(found, history, "table {table} at {at}, at most {limit}");
+    }
+    let past_head = images.object_history(&ObjectKey::table(&name(0)), VersionId(61), 10);
+    assert_eq!(past_head.err(), Some(StoreError::NoVersion(VersionId(61))));
+}
