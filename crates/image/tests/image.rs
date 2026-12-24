@@ -58,6 +58,13 @@ fn a_rename_moves_the_object_and_refuses_a_name_in_use() {
         .edit(&[rename("Item")])
         .map_err(|problem| problem.to_string());
     assert_eq!(taken, Err("Item is already there.".to_owned()));
+    let missing = DfEdit::RemoveDirective {
+        object: ObjectRef::table("Nobody"),
+    };
+    let missing = image
+        .edit(&[missing])
+        .map_err(|problem| problem.to_string());
+    assert_eq!(missing, Err("Nobody is not there.".to_owned()));
 }
 
 #[test]
@@ -296,6 +303,12 @@ fn every_kind_of_value_is_written_its_own_way() {
         ),
         (&table, "DUMP-NAME", Some("buyers"), "DUMP-NAME \"buyers\""),
         (&table, "FROZEN", None, "FROZEN"),
+        (
+            &table,
+            "CIPHER-NAME",
+            Some("AES_CBC_128"),
+            "CIPHER-NAME \"AES_CBC_128\"",
+        ),
     ];
     for (object, keyword, value, text) in written {
         let result = set(object, keyword, value);
@@ -320,6 +333,12 @@ fn values_that_do_not_fit_are_refused() {
             "INITIAL",
             Some("?"),
             "INITIAL takes a whole number.",
+        ),
+        (
+            &sequence,
+            "MAX-VAL",
+            Some("lots"),
+            "MAX-VAL takes a whole number.",
         ),
         (
             &sequence,
@@ -421,4 +440,46 @@ fn a_new_type_brings_its_own_defaults() {
         panic!("a field keeps its own type");
     };
     assert_eq!(text, image);
+}
+
+#[test]
+fn a_type_change_drops_what_no_longer_fits() {
+    let image = load(SPORTS);
+    let retyped = |table: &str, field: &str, data_type: &str| {
+        let object = ObjectRef::field(table, field);
+        let Ok(edited) = image.set_type(&object, data_type) else {
+            panic!("{field} becomes {data_type}");
+        };
+        field_text(&edited, table, field)
+    };
+    let password = retyped("Supplier", "Password", "integer");
+    assert!(!password.contains("CASE-SENSITIVE"), "{password}");
+    let balance = retyped("Customer", "Balance", "logical");
+    assert!(balance.contains("INITIAL \"no\""), "{balance}");
+    let raw = retyped("Customer", "Name", "raw");
+    assert!(raw.contains("INITIAL \"\""), "{raw}");
+    let text = "ADD TABLE \"t\"\n\nADD FIELD \"f\" OF \"t\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"?\"\n";
+    let Ok(dated) = load(text).set_type(&ObjectRef::field("t", "f"), "date") else {
+        panic!("f becomes date");
+    };
+    let dated = field_text(&dated, "t", "f");
+    assert!(
+        dated.contains("INITIAL ?") && !dated.contains("INITIAL \"?\""),
+        "{dated}"
+    );
+}
+
+#[test]
+fn a_large_text_loads() {
+    let mut text = String::new();
+    for table in 0..400 {
+        text.push_str(&format!("ADD TABLE \"t{table}\"\n\n"));
+        for field in 0..40 {
+            text.push_str(&format!(
+                "ADD FIELD \"f{field}\" OF \"t{table}\" AS character\n  FORMAT \"x(8)\"\n  LABEL \"Field {field} of table {table}\"\n\n"
+            ));
+        }
+    }
+    assert!(text.len() > 1_100_000, "{}", text.len());
+    assert_eq!(load(&text).len(), 400);
 }

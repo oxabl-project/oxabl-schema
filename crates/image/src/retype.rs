@@ -25,7 +25,6 @@ const TYPES: [&str; 11] = [
 /// The `FORMAT` and `INITIAL` that a field of the type starts with.
 fn defaults(data_type: &SchemaType) -> (&'static str, &'static str) {
     match data_type {
-        SchemaType::Character => ("x(8)", ""),
         SchemaType::Integer | SchemaType::Int64 => ("->,>>>,>>9", "0"),
         SchemaType::Decimal => ("->>,>>9.99", "0"),
         SchemaType::Logical => ("yes/no", "no"),
