@@ -1,28 +1,29 @@
 ---
 title: Settings
-summary: Choose the theme and the text size, and find where the app keeps your connections.
+summary: Choose the theme and the text size, and find where the app keeps its settings and your connections.
 order: 17
 ---
 
-Open **Settings** in the rail.
+Open **Settings** in the rail, or press `Ctrl+,`.
 
 ## Appearance
 
-- **Theme**: light, dark, or the theme of your system. The default follows the system.
-- **Text size**: also set with `Ctrl++` and `Ctrl+-`.
-
-The app respects the setting of your system to reduce motion.
+- **Theme**: light, dark, or the theme of your system. The default follows the system. The command palette has an entry for each.
+- **Text size**: from 70 to 200 percent, in steps of 10. Make it larger or smaller with `Ctrl++` and `Ctrl+-`. `Ctrl+0` returns to 100.
 
 ## Connections
 
-The list of saved [connections](database.md). Add, change or remove one here.
+The saved [connections](database.md).
 
 ## MCP server
 
-The address and the token of the server for [AI assistants](assistants.md).
+Whether the server for [AI assistants](assistants.md) is on. The status bar says `MCP on` or `MCP off`.
 
-## Where the settings are kept
+## Where things are kept
 
-Connections are in a file in your user configuration folder: `~/.config/oxabl-schema` on Linux and `%APPDATA%\oxabl-schema` on Windows. Only you can read it. It holds no passwords.
+Both files are in the `oxabl-schema` folder of your user configuration folder. That is `~/.config` on Linux and `%APPDATA%` on Windows.
 
-Recent projects and the project files you make are somewhere else: a project is the `.oxs` file where you saved it. See [Project files](files.md).
+- `settings.json` holds the theme, the text size and the recent projects.
+- `connections.json` holds the connections. It holds no passwords.
+
+A project is the `.oxs` file where it was saved. See [Project files](files.md).

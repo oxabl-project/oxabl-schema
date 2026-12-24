@@ -19,11 +19,11 @@ In a narrow window the side panels open on top of the centre instead.
 
 ## Find anything
 
-Press `Ctrl+K`. Type part of a name, a label or a description. The list shows tables, fields, indexes and sequences, best match first, with the matching letters marked. Press `Enter` to go to the one you picked.
+Press `Ctrl+K`. Type part of a name, a label or a description. The list shows tables, fields, indexes and sequences, best match first. Press `Enter` to go to the one you picked.
 
 The same box runs commands. Every action in the app is in it, with its shortcut.
 
-Typing a few letters in order is enough. `cstord` finds `cust-order`.
+Typing a few letters of a name, in order, is enough. `cstord` finds `cust-order`. Spaces do not count.
 
 ## Likely relations
 

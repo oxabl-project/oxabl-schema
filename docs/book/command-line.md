@@ -1,27 +1,21 @@
 ---
 title: Command line
-summary: Run the operations of the app from a terminal, for scripts and for checks in your build.
+summary: Start the app from a terminal with a project file or a .df file, and what the options do.
 order: 15
 ---
 
-The app program, `oxabl-schema`, can also run an operation and print its answer. It is the same operation that the window runs.
+Start the app from a terminal:
 
 ```sh
-oxabl-schema --help
+oxabl-schema
+oxabl-schema project.oxs
+oxabl-schema schema.df
 ```
 
-shows the commands that your version has.
+- With no file, the app shows the start screen.
+- With a `.oxs` file, the app opens that project.
+- With a `.df` file, the app makes a project next to the file, with the same name and the ending `.oxs`, and opens it.
 
-## Typical uses
+`oxabl-schema --help` prints these lines.
 
-- Read a table of a project as text or JSON.
-- Compare two versions and fail when something differs.
-- Plan a migration and export it to a folder.
-- Print the findings of a schema, for example in a build.
-
-The answer goes to the standard output. A failure prints a short message and ends with a non-zero code.
-
-## Exit codes
-
-- `0`: the operation worked.
-- Not `0`: it failed. The message says why.
+Only the first file counts.

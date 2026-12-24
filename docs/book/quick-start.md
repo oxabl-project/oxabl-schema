@@ -9,12 +9,11 @@ You need a `.df` file. Dump one from your database with the Data Dictionary, or 
 ## 1. Make a project
 
 1. Start oxabl schema.
-2. Choose **New from .df file** and pick your file.
-3. Choose where to save the project. The file ends in `.oxs`.
+2. Choose **New from .df** and pick your file.
 
 You can also drop a `.df` or `.oxs` file on the window.
 
-The app reads the file and shows its tables on the left. The first version is already in the project.
+The app saves the project next to your file, with the same name and the ending `.oxs`. It shows the tables on the left. The first version is already in the project.
 
 ## 2. Look around
 
@@ -26,15 +25,15 @@ See [Browse and search](browse.md).
 
 ## 3. Change something
 
-1. Click a field.
-2. Press `Enter` and change its label.
-3. Press `Enter` again to accept it.
+1. Open a table and click the **Label** cell of a field.
+2. Type a new label.
+3. Press `Enter` to accept it.
 
 The change is in your working copy. Press `Ctrl+Z` to undo it. See [Edit](edit.md).
 
 ## 4. Keep a version
 
-1. Choose **Commit** in the title bar.
+1. Choose **Commit** in the title bar. It is off until you have changed something.
 2. Write a short message. Add a tag if you want one, such as `release-12`.
 3. Confirm.
 

@@ -13,14 +13,14 @@ A project is one file that ends in `.oxs`.
 - The migrations and scripts that you saved.
 - The measurements that you took.
 
-A version stores only what changed since the one before. An object that did not change is stored once, so a project with hundreds of versions stays small. **Settings** can show how large the file is and how large the versions would be as `.df` files.
+A version stores only what changed since the one before. An object that did not change is stored once, so a project with hundreds of versions stays small.
 
 ## Keep it safe
 
 - The file is written so that a crash or a power loss does not lose a committed version. When a write was cut short, the app drops that last partial write the next time it opens the file and keeps every version before it.
-- If the app finds damage in the middle of the file, it tells you where and does not show a wrong schema.
+- If the app finds damage in the middle of the file, it tells you at which byte and does not show a wrong schema.
 - Back it up like any other file. It is fine to keep it in a Git repository, but only one person can have it open at a time and a merge of two copies is not possible.
-- One app at a time can open a project. A second one is told that the file is in use.
+- One window at a time can open a project. A second one is told: The project is open in another window.
 
 ## Share a schema
 

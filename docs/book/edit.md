@@ -15,16 +15,17 @@ The app saves your working copy in the project file soon after each edit and whe
 3. Type the new value and press `Enter`. Press `Tab` to move to the next cell.
 4. Press `Esc` to cancel the cell.
 
-The data type comes from a list. Less used attributes, such as validation, are in the right panel.
+The columns are Name, Type, Format, Label, Initial, Mandatory and Extent. The data type comes from a list. Mandatory is a yes or no cell: press `Space` to switch it. The other attributes, such as the description, the help text and the validation, are in the details panel on the right. Open it with `Ctrl+I`.
 
-## Add and remove
+## Add, rename and remove
 
-Use the command palette (`Ctrl+K`):
+Use the buttons above the table, or the command palette (`Ctrl+K`):
 
-- Add or remove a field, an index, a table or a sequence.
-- Rename any of them.
+- **Add field** and **Add index** for the table that is open.
+- **Add table** and **Add sequence** above the list on the left.
+- **Rename** and **Remove** for what is selected.
 
-To add a table in one step, paste its `.df` text in the **Text** tab.
+To add or change a whole table in one step, use the **Text** tab. Change the `.df` text and choose **Apply**. **Revert** drops what you typed.
 
 A removed table or field is gone from the working copy. Undo brings it back.
 
@@ -32,20 +33,15 @@ A removed table or field is gone from the working copy. Undo brings it back.
 
 Open the **Indexes** tab. For each index you can:
 
-- Change which fields it has and in which order.
+- Add a field, remove it, or move it up or down to change the order.
 - Set each field to ascending or descending.
-- Make it unique, make it a word index, or make it inactive.
-- Make it the primary index.
+- Switch **Primary**, **Unique**, **Word** and **Inactive**.
 
 ## Undo and redo
 
-`Ctrl+Z` undoes the last edit. Redo is in the command palette, with its shortcut. A group of edits that you make in one step, such as a fix from [Health](health.md), is one undo step.
+`Ctrl+Z` undoes the last edit. `Ctrl+Shift+Z` or `Ctrl+Y` redoes it. The title bar has buttons for both. A group of edits that you make in one step, such as a fix from [Health](health.md), is one undo step.
 
 The app keeps up to 1,000 steps.
-
-## Discard
-
-**Discard changes** makes the working copy equal to the newest version again. All edits since that version are dropped. It is one step, so `Ctrl+Z` brings them back.
 
 ## Check before you commit
 

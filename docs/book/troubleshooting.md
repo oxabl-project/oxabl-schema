@@ -6,7 +6,7 @@ order: 19
 
 ## A project will not open
 
-- **The file is in use.** Another app has it open. Close it there.
+- **The project is open in another window.** Close it there, then open it again.
 - **The file is damaged.** The message says where. Open a backup copy. Versions before the damage may still be fine.
 - **The file cannot be written.** Check the folder and your permissions. The app needs to write to open a project.
 
