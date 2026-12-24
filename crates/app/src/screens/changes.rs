@@ -17,13 +17,14 @@ use gpui_kit::{
     uniform_list,
 };
 use oxabl_schema_api::{
-    ChangeKind, Command, ObjectChange, ObjectKind, RenameHint, Reply, SchemaChanges, VersionInfo,
-    VersionRef,
+    ChangeKind, Command, ObjectChange, ObjectKind, ObjectName, RenameHint, Reply, SchemaChanges,
+    VersionInfo, VersionRef,
 };
 
 use crate::actions::{CellDown, CellFirst, CellLast, CellUp, GRID};
 use crate::session::{Session, Show};
 use crate::theme::Look;
+use crate::widgets::history::HistoryPanel;
 use crate::widgets::version_pick::{self, OnPick};
 use crate::widgets::{
     caption, change_mark, change_word, count, icon_button, quiet, review, text_diff,
@@ -40,7 +41,10 @@ const RENAMES_MAX: usize = 1_000;
 enum View {
     Fields,
     Text,
+    History,
 }
+
+const VIEWS: [View; 3] = [View::Fields, View::Text, View::History];
 
 /// One line of the tree: a table or sequence, or one of its fields or indexes.
 #[derive(Debug, Clone)]
@@ -65,6 +69,7 @@ pub struct ChangesScreen {
     failure: Option<String>,
     view: View,
     diff: Entity<DiffState>,
+    history: Entity<HistoryPanel>,
     diff_top: Option<usize>,
     /// Whether the diff has the colors of the dark theme.
     diff_dark: bool,
@@ -95,6 +100,7 @@ impl ChangesScreen {
                 .with_syntax_highlighter(move |language, text| highlighter(language, text))
         });
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter changes"));
+        let history = cx.new(|cx| HistoryPanel::new(session.clone(), window, cx));
         let filtered = cx.subscribe(&filter, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.refilter(cx);
@@ -118,6 +124,7 @@ impl ChangesScreen {
             loading: false,
             failure: None,
             view: View::Fields,
+            history,
             diff,
             diff_top: None,
             diff_dark: cx.theme().is_dark(),
@@ -262,6 +269,7 @@ impl ChangesScreen {
         self.cursor = Some(at);
         self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
         self.sync_diff(cx);
+        self.sync_history(cx);
         cx.notify();
     }
 
@@ -270,6 +278,18 @@ impl ChangesScreen {
         let top = self.changes.as_ref()?.objects.get(row.top)?;
         let member = row.member.and_then(|m| top.members.get(m));
         Some((top, member))
+    }
+
+    /// Shows the history of the object in view, as the newest version names it.
+    fn sync_history(&mut self, cx: &mut Context<Self>) {
+        if self.view != View::History {
+            return;
+        }
+        let object = self
+            .current()
+            .and_then(|(top, member)| newest_name(top, member));
+        self.history
+            .update(cx, |history, cx| history.show(object, cx));
     }
 
     fn sync_diff(&mut self, cx: &mut Context<Self>) {
@@ -506,6 +526,31 @@ fn rows(changes: &SchemaChanges, filter: &str) -> Vec<Row> {
         }
     }
     out
+}
+
+/// The name of the object in view as the old side has it, or `None` for an
+/// object that is new.
+fn newest_name(top: &ObjectChange, member: Option<&ObjectChange>) -> Option<ObjectName> {
+    let old = |change: &ObjectChange| {
+        (change.kind != Some(ChangeKind::Added)).then(|| {
+            change
+                .old_name
+                .clone()
+                .unwrap_or_else(|| change.object.name.clone())
+        })
+    };
+    let table = old(top)?;
+    match member {
+        None => Some(ObjectName {
+            name: table,
+            ..top.object.clone()
+        }),
+        Some(member) => Some(ObjectName {
+            kind: member.object.kind,
+            table: Some(table),
+            name: old(member)?,
+        }),
+    }
 }
 
 fn shown_name(object: &ObjectChange) -> String {
@@ -913,7 +958,7 @@ impl ChangesScreen {
         let shown = member.unwrap_or(top);
         let title = format!("{} {}", kind_word(shown.object.kind), shown_name(shown));
         let can_discard = self.to == VersionRef::Draft && self.from == VersionRef::Head;
-        let tab = usize::from(self.view == View::Text);
+        let tab = VIEWS.iter().position(|v| *v == self.view).unwrap_or(0);
         div()
             .size_full()
             .flex()
@@ -959,8 +1004,10 @@ impl ChangesScreen {
                         .selected_index(tab)
                         .child(Tab::new().label("Fields").aria_label("Fields"))
                         .child(Tab::new().label("Text").aria_label("Text"))
+                        .child(Tab::new().label("History").aria_label("History"))
                         .on_click(cx.listener(|this, at: &usize, _, cx| {
-                            this.view = if *at == 1 { View::Text } else { View::Fields };
+                            this.view = VIEWS[(*at).min(VIEWS.len() - 1)];
+                            this.sync_history(cx);
                             cx.notify();
                         })),
                 ),
@@ -968,6 +1015,7 @@ impl ChangesScreen {
             .child(div().flex_1().min_h_0().child(match self.view {
                 View::Fields => attribute_view(top, member, cx),
                 View::Text => self.text_view(cx),
+                View::History => self.history.clone().into_any_element(),
             }))
             .into_any_element()
     }

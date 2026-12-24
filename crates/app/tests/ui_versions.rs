@@ -529,13 +529,55 @@ fn a_review_page_is_self_contained_and_follows_the_theme(cx: &mut TestAppContext
     };
     let page = review::html(&changes, "Newest version", "Working copy");
     let lower = page.to_lowercase();
-    for refused in ["<script", "http:", "https:", "src=", "href=", "@import", "url("] {
+    for refused in [
+        "<script", "http:", "https:", "src=", "href=", "@import", "url(",
+    ] {
         assert!(!lower.contains(refused), "the page holds {refused}");
     }
     assert!(page.contains("prefers-color-scheme:dark"));
-    assert!(page.contains("&lt;b&gt;Name&lt;/b&gt; &amp; &quot;co&quot;"), "{page}");
+    assert!(
+        page.contains("&lt;b&gt;Name&lt;/b&gt; &amp; &quot;co&quot;"),
+        "{page}"
+    );
     assert!(!page.contains("<b>Name</b>"));
     assert!(page.contains(">D</span> Fax"), "{page}");
     let text = review::markdown(&changes, "Newest version", "Working copy");
     assert!(text.contains("- **Fax** field (removed)"), "{text}");
+}
+
+fn history_label(window: &Window, at: u64) -> String {
+    Ui::label_of(window, ElementId::NamedInteger("history".into(), at))
+}
+
+#[gpui_kit::test]
+fn the_history_of_a_changed_field_lists_its_versions(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    let label = |text: &str| Edit::Set {
+        object: field("Customer", "Name"),
+        attribute: oxabl_schema_api::AttributeEdit {
+            keyword: "LABEL".into(),
+            value: Some(text.into()),
+        },
+    };
+    ui.edit(cx, vec![label("Who")]);
+    ui.commit(cx, "Name the label");
+    ui.edit(cx, vec![label("Client")]);
+    ui.act(cx, |window, cx| window.click("go-changes", cx));
+    ui.wait(cx, "the change", |window, _| {
+        change_row(window, "Name, changed").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        let row = change_row(window, "Name, changed");
+        window.click(row.unwrap_or_else(|| panic!("Name is in the tree")), cx);
+    });
+    ui.wait(cx, "the field", |window, _| {
+        Ui::label_of(window, "change-title") == "field Name"
+    });
+    ui.act(cx, |window, cx| Ui::click_label(window, "History", cx));
+    ui.wait(cx, "the history", |window, _| {
+        history_label(window, 0) == "Version 2, changed, 1 attribute changed, Name the label"
+            && history_label(window, 1).starts_with("Version 1, added, Added")
+            && history_label(window, 2).is_empty()
+    });
+    ui.check_names(cx, "History");
 }

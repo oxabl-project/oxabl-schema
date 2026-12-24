@@ -139,7 +139,7 @@ const fn database_text(mut tool: Tool) -> Tool {
     tool
 }
 
-const READ_TOOLS: [Tool; 16] = [
+const READ_TOOLS: [Tool; 17] = [
     reads(
         tool(
             "project",
@@ -319,6 +319,39 @@ const READ_TOOLS: [Tool; 16] = [
         |args| {
             Ok(Command::Migration {
                 version: args.version_id("version")?,
+            })
+        },
+    ),
+    reads(
+        tool(
+            "object_history",
+            "History of an object",
+            "The versions where one table, sequence, field or index changed, newest first, \
+             with the attributes that changed, following renames. For older versions, call \
+             again with before set to next and object set to next_object of the answer.",
+        ),
+        &[
+            param(
+                "object",
+                Kind::Object,
+                "The object, named as in the newest version.",
+            ),
+            optional(
+                "before",
+                Kind::VersionId,
+                "Only versions older than this one.",
+            ),
+            optional("limit", Kind::Integer, "The most versions. Default: 20."),
+        ],
+        |args| {
+            let before = match args.present("before") {
+                Some(_) => Some(args.version_id("before")?),
+                None => None,
+            };
+            Ok(Command::ObjectHistory {
+                object: args.parsed_required("object")?,
+                before,
+                limit: args.integer("limit", 20)?,
             })
         },
     ),
@@ -1000,6 +1033,7 @@ fn tool_of(command: &Command) -> Option<&'static str> {
         Command::ExportDf { .. } => "export_df",
         Command::Commit { .. } => "commit_version",
         Command::Versions => "versions",
+        Command::ObjectHistory { .. } => "object_history",
         Command::Tag { .. } => "tag_version",
         Command::Restore { .. } => "restore_version",
         Command::Compare { .. } => "compare",
