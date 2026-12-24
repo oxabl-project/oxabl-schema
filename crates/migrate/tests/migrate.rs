@@ -1,0 +1,365 @@
+//! Plans between pairs of schemas, from end to end: the sections load in
+//! order and give the target, `down` goes back, and every script parses.
+
+mod common;
+
+use std::path::PathBuf;
+
+use common::{check_down, check_scripts, check_sections, load, plan_of, rename};
+use oxabl_schema::{AttrText, DfEdit, Field, ObjectRef, SchemaType, Table};
+use oxabl_schema_api::{ObjectKind, RenameHint, SectionKind};
+use oxabl_schema_image::Image;
+use oxabl_schema_migrate::{bundle, changes, likely_renames};
+
+use SectionKind::{Offline, PostDeploy, PreDeploy, Trigger};
+
+/// A case: the name of its files, the sections, risks that it must have, and
+/// the scripts.
+type Case = (
+    &'static str,
+    &'static [SectionKind],
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+const CASES: &[Case] = &[
+    ("add-table", &[PreDeploy], &["MG001"], &[]),
+    ("add-field", &[PreDeploy], &["MG003"], &[]),
+    (
+        "add-mandatory-field",
+        &[PreDeploy, PostDeploy],
+        &["MG003", "MG019"],
+        &["fill-item-weight"],
+    ),
+    (
+        "add-unique-index",
+        &[PreDeploy],
+        &["MG005", "MG029"],
+        &["check-item-code"],
+    ),
+    ("add-inactive-index", &[PreDeploy], &["MG004"], &[]),
+    (
+        "type-change",
+        &[PreDeploy, Offline],
+        &["MG015"],
+        &["copy-item-price"],
+    ),
+    (
+        "type-change-primary",
+        &[PreDeploy, Offline],
+        &["MG015"],
+        &["copy-item-itemnum", "check-item-itemnum"],
+    ),
+    ("int64", &[PreDeploy], &["MG017"], &[]),
+    ("drop-field", &[Offline], &["MG011"], &["export-item-code"]),
+    ("drop-table", &[PostDeploy], &["MG012"], &["export-note"]),
+    (
+        "becomes-mandatory",
+        &[PostDeploy],
+        &["MG019"],
+        &["fill-item-name"],
+    ),
+    ("narrower", &[PreDeploy], &["MG026"], &["width-item-name"]),
+    (
+        "case-insensitive",
+        &[Offline],
+        &["MG020"],
+        &["check-item-name"],
+    ),
+    (
+        "extent",
+        &[PreDeploy, Offline],
+        &["MG018"],
+        &["copy-item-tags"],
+    ),
+    ("trigger", &[Trigger], &["MG008"], &[]),
+    ("sequences", &[PreDeploy], &["MG002", "MG028"], &[]),
+    ("label", &[PreDeploy], &["MG006"], &[]),
+    (
+        "new-primary",
+        &[Offline],
+        &["MG023", "MG029"],
+        &["check-item-code"],
+    ),
+    ("activate", &[], &["MG005"], &[]),
+    ("validation", &[PostDeploy], &["MG007"], &[]),
+    ("drop-index", &[PostDeploy], &["MG013"], &[]),
+    ("reshape-index", &[Offline], &["MG021"], &[]),
+    ("rename-field", &[Offline], &["MG009"], &[]),
+    ("rename-table", &[Offline], &["MG010"], &[]),
+    ("move-area", &[Offline], &["MG025"], &[]),
+    (
+        "narrower-number",
+        &[PreDeploy],
+        &["MG026"],
+        &["width-item-price"],
+    ),
+    (
+        "extent-mandatory",
+        &[PostDeploy],
+        &["MG019"],
+        &["fill-item-tags"],
+    ),
+];
+
+fn renames_of(name: &str) -> Vec<RenameHint> {
+    match name {
+        "rename-field" => vec![rename(ObjectKind::Field, Some("Item"), "Code", "Sku")],
+        "rename-table" => vec![rename(ObjectKind::Table, None, "Note", "Memo")],
+        _ => Vec::new(),
+    }
+}
+
+fn read(name: &str) -> Option<String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/cases")
+        .join(name);
+    std::fs::read_to_string(path).ok()
+}
+
+#[test]
+fn every_case_plans_and_proves() {
+    let base = read("base.df").expect("the base is there");
+    for &(name, sections, risks, scripts) in CASES {
+        let from_text = read(&format!("{name}.from.df")).unwrap_or_else(|| base.clone());
+        let to_text = read(&format!("{name}.df")).expect("the case is there");
+        let (from, to) = (load(&from_text), load(&to_text));
+        let migration = plan_of(&from, &to, &renames_of(name));
+        let kinds: Vec<SectionKind> = migration.sections.iter().map(|s| s.kind).collect();
+        let codes: Vec<&str> = migration.risks.iter().map(|r| r.code.as_str()).collect();
+        let names: Vec<&str> = migration.scripts.iter().map(|s| s.name.as_str()).collect();
+        let shown = format!("{name}: {kinds:?} {codes:?} {names:?}\n{}", migration.up);
+        assert_eq!(kinds, sections, "{shown}");
+        assert!(risks.iter().all(|c| codes.contains(c)), "{shown}");
+        assert!(!codes.contains(&"MG000"), "{shown}");
+        assert_eq!(names, scripts, "{shown}");
+        assert!(migration.blockers.is_empty(), "{shown}");
+        check_sections(&from, &to, &migration).unwrap_or_else(|e| panic!("{name}: {e}"));
+        check_down(&from, &to, &migration).unwrap_or_else(|e| panic!("{name}: {e}"));
+        check_scripts(&migration).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+#[test]
+fn what_a_delta_cannot_do_is_a_blocker() {
+    let base = load(&read("base.df").expect("the base is there"));
+    let to = load(&read("clear-area.df").expect("the case is there"));
+    let migration = plan_of(&base, &to, &[]);
+    assert_eq!(migration.blockers.len(), 1, "{:?}", migration.blockers);
+    assert!(migration.blockers[0].contains("AREA"));
+    assert!(migration.sections.is_empty());
+}
+
+#[test]
+fn a_bundle_holds_the_steps_and_the_files() {
+    let base = load(&read("base.df").expect("the base is there"));
+    let to = load(&read("type-change.df").expect("the case is there"));
+    let migration = plan_of(&base, &to, &[]);
+    let files = bundle(&migration);
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "README.md",
+            "migration.json",
+            "up.df",
+            "down.df",
+            "1-pre-deploy.df",
+            "4-offline.df",
+            "before/01-copy-item-price.p"
+        ]
+    );
+    let readme = &files[0].text;
+    assert!(
+        readme.contains("Run `before/01-copy-item-price.p`."),
+        "{readme}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&files[1].text).expect("the JSON parses");
+    assert_eq!(json["sections"].as_array().map(Vec::len), Some(2));
+}
+
+#[test]
+fn changes_name_objects_and_suggest_renames() {
+    let base = load(&read("base.df").expect("the base is there"));
+    let to = load(&read("rename-field.df").expect("the case is there"));
+    let suggested = likely_renames(&base, &to);
+    assert_eq!(
+        suggested,
+        vec![rename(ObjectKind::Field, Some("Item"), "Code", "Sku")]
+    );
+    let plain = changes(&base, &to, &[]);
+    assert_eq!(plain.objects.len(), 1);
+    assert_eq!(plain.objects[0].members.len(), 2);
+    assert!(
+        plain.objects[0]
+            .old_df
+            .as_deref()
+            .is_some_and(|t| t.contains("\"Code\""))
+    );
+    assert!(
+        plain.objects[0]
+            .new_df
+            .as_deref()
+            .is_some_and(|t| t.contains("\"Sku\""))
+    );
+    let renamed = changes(&base, &to, &suggested);
+    assert_eq!(renamed.objects[0].members.len(), 1);
+    assert_eq!(
+        renamed.objects[0].members[0].old_name.as_deref(),
+        Some("Code")
+    );
+    let wrong = vec![rename(ObjectKind::Field, Some("Item"), "Nope", "Sku")];
+    assert_eq!(changes(&base, &to, &wrong).problems.len(), 1);
+}
+
+/// A small generator, so that a failure names the seed that makes it again.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        let bound = u64::try_from(bound.max(1)).unwrap_or(u64::MAX);
+        usize::try_from(self.next() % bound).unwrap_or(0)
+    }
+}
+
+const SPORTS: &str = include_str!("../../image/tests/fixtures/sp2k.df");
+/// The seeds of one run. `MIGRATE_SEEDS` sets more.
+const SEEDS: u64 = 40;
+const EDITS_MAX: usize = 6;
+
+fn attribute(keyword: &str, value: &str) -> AttrText {
+    AttrText {
+        keyword: keyword.to_string(),
+        value: Some(value.to_string()),
+    }
+}
+
+type Edit = (DfEdit, Option<RenameHint>);
+
+/// One random edit of `image`, with the rename that a person would give
+/// for it.
+fn random_edit(image: &Image, random: &mut Random) -> Option<Edit> {
+    let tables: Vec<Table> = image.schema().tables().map(|(_, t)| t.clone()).collect();
+    let table = &tables[random.below(tables.len())];
+    let field = &table.fields[random.below(table.fields.len())];
+    let new_name = format!("{}X{}", field.display_name, random.below(1000));
+    match random.below(3) {
+        0 => field_edit(table, field, random.below(5)),
+        1 => shape_edit(table, field, random, new_name),
+        _ => Some((
+            DfEdit::SetAttribute {
+                object: ObjectRef::table(&table.display_name),
+                attribute: attribute("DESCRIPTION", "\"Changed\""),
+            },
+            None,
+        )),
+    }
+}
+
+fn field_edit(table: &Table, field: &Field, choice: usize) -> Option<Edit> {
+    let object = ObjectRef::field(&table.display_name, &field.display_name);
+    let indexed = (table.indexes.iter()).any(|i| i.fields.iter().any(|p| p.name == field.name));
+    let set = |attribute| DfEdit::SetAttribute {
+        object: object.clone(),
+        attribute,
+    };
+    let edit = match choice {
+        0 => set(attribute("LABEL", "\"Changed\"")),
+        1 => set(attribute("FORMAT", "\"x(4)\"")),
+        2 => set(AttrText {
+            keyword: "MANDATORY".to_string(),
+            value: None,
+        }),
+        3 if field.data_type == SchemaType::Character => set(attribute("AS", "decimal")),
+        3 => set(attribute("AS", "character")),
+        _ if indexed => return None,
+        _ => DfEdit::RemoveDirective { object },
+    };
+    Some((edit, None))
+}
+
+fn shape_edit(table: &Table, field: &Field, random: &mut Random, new_name: String) -> Option<Edit> {
+    let (t, f) = (table.display_name.as_str(), field.display_name.as_str());
+    let edit = match random.below(4) {
+        0 => DfEdit::AddDirective {
+            after: Some(ObjectRef::field(t, f)),
+            directive: format!(
+                "ADD FIELD \"{new_name}\" OF \"{t}\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  ORDER {}\n",
+                9000 + random.below(900)
+            ),
+        },
+        1 => {
+            let hint = rename(ObjectKind::Field, Some(t), f, &new_name);
+            let object = ObjectRef::field(t, f);
+            return Some((DfEdit::Rename { object, new_name }, Some(hint)));
+        }
+        2 => {
+            if table.indexes.iter().filter(|i| !i.word).count() < 2 {
+                return None;
+            }
+            let index = table.indexes.get(random.below(table.indexes.len()))?;
+            DfEdit::RemoveDirective {
+                object: ObjectRef::index(t, &index.display_name),
+            }
+        }
+        _ => DfEdit::AddDirective {
+            after: None,
+            directive: format!(
+                "ADD INDEX \"{new_name}\" ON \"{t}\"\n  AREA \"Schema Area\"\n  INDEX-FIELD \"{f}\" ASCENDING\n"
+            ),
+        },
+    };
+    Some((edit, None))
+}
+
+#[test]
+fn random_edits_of_a_schema_plan_and_prove() {
+    let from = load(SPORTS);
+    let mut fallbacks = Vec::new();
+    let seeds = std::env::var("MIGRATE_SEEDS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(SEEDS);
+    for seed in 1..=seeds {
+        let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut to = from.clone();
+        let mut renames = Vec::new();
+        let count = 1 + random.below(EDITS_MAX);
+        for _ in 0..count * 4 {
+            if renames.len() + to.changed_keys(&from).len() >= count {
+                break;
+            }
+            let Some((edit, hint)) = random_edit(&to, &mut random) else {
+                continue;
+            };
+            if let Ok(edited) = to.edit(&[edit]) {
+                to = edited;
+                renames.extend(hint);
+            }
+        }
+        let migration = plan_of(&from, &to, &renames);
+        let failure = |what: String| format!("seed {seed}: {what}\nrenames {renames:?}");
+        assert!(
+            migration.blockers.is_empty(),
+            "{}",
+            failure(format!("{:?}", migration.blockers))
+        );
+        if migration.risks.iter().any(|r| r.code == "MG000") {
+            fallbacks.push(seed);
+        }
+        check_sections(&from, &to, &migration).unwrap_or_else(|e| panic!("{}", failure(e)));
+        check_down(&from, &to, &migration).unwrap_or_else(|e| panic!("{}", failure(e)));
+        check_scripts(&migration).unwrap_or_else(|e| panic!("{}", failure(e)));
+    }
+    assert!(
+        fallbacks.is_empty(),
+        "the steps did not load for seeds {fallbacks:?}"
+    );
+}

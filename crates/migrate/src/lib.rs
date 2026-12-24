@@ -1,7 +1,31 @@
 //! Migrations between two schema images.
+//!
+//! A plan splits the delta into sections that run around a deploy of new
+//! programs, proves that the sections give the target, and writes the ABL
+//! scripts that move and check data between them.
 
-use oxabl_schema_api::{Migration, MigrationScript, RenameHint, SchemaChanges, VersionRef};
+mod abl;
+mod bundle;
+mod changes;
+mod convert;
+mod hints;
+mod names;
+mod risk;
+mod script;
+mod sections;
+mod stage;
+mod table;
+
+use oxabl_schema::{LineEnd, trailer, trailer_count};
+use oxabl_schema_api::{
+    Migration, MigrationScript, ObjectKind, ObjectName, RenameHint, SchemaChanges, VersionRef,
+};
 use oxabl_schema_image::Image;
+
+pub use crate::risk::{RISKS, RiskRule};
+
+use crate::hints::rename_hints;
+use crate::table::{FieldWay, TablePlan, table_plans};
 
 /// One side of a migration.
 #[derive(Debug, Clone, Copy)]
@@ -20,8 +44,15 @@ pub struct BundleFile {
 
 /// The changes from one image to another.
 #[must_use]
-pub fn changes(_from: &Image, _to: &Image, _renames: &[RenameHint]) -> SchemaChanges {
-    SchemaChanges::default()
+pub fn changes(from: &Image, to: &Image, renames: &[RenameHint]) -> SchemaChanges {
+    changes::changes(from, to, renames)
+}
+
+/// Renames that the changes suggest: a removed and an added object whose
+/// definitions are nearly the same. No plan uses one until a person accepts it.
+#[must_use]
+pub fn likely_renames(from: &Image, to: &Image) -> Vec<RenameHint> {
+    changes::likely_renames(from, to)
 }
 
 /// Plans the migration. `scripts` replace the generated scripts of the same name.
@@ -32,21 +63,101 @@ pub fn plan(
     renames: &[RenameHint],
     scripts: &[MigrationScript],
 ) -> Migration {
+    let hints = rename_hints(renames);
+    let compared = from.image.compare(to.image, &hints);
+    let plans = table_plans(&compared);
+    let stages = stage::stages(from.image, to.image, &compared, &plans, &hints).ok();
+    let extra = int64_lines(&plans);
+    let outcome = sections::outcome(from.image, to.image, &hints, stages.as_ref(), &extra);
+    let mut risks = risk::risks(&compared.diff, &plans, outcome.staged);
+    if !outcome.staged && !outcome.sections.is_empty() {
+        let title = "The changes do not load as steps, so they all run offline.";
+        risks.insert(
+            0,
+            risk::risk(risk::Code::AllOffline, first_object(&compared), title),
+        );
+    }
+    let generated = script::scripts(&compared, &plans, outcome.staged);
+    let codepage = to.image.codepage().or(from.image.codepage());
+    let up: String = outcome.sections.iter().map(|s| s.df.as_str()).collect();
+    let down = sections::delta(to.image, from.image, &hints.reversed(), outcome.physical).ok();
+    let mut sections = outcome.sections;
+    for section in &mut sections {
+        section.df = with_trailer(&section.df, codepage);
+    }
     Migration {
         from: from.name.clone(),
         to: to.name.clone(),
         renames: renames.to_vec(),
-        up: String::new(),
-        down: None,
-        sections: Vec::new(),
-        scripts: scripts.to_vec(),
-        risks: Vec::new(),
-        blockers: Vec::new(),
+        up: with_trailer(&up, codepage),
+        down: down.map(|text| with_trailer(&text, codepage)),
+        sections,
+        scripts: merge(generated, scripts),
+        risks,
+        blockers: outcome.blockers,
     }
 }
 
 /// The files of a migration that a person can review and run without the app.
 #[must_use]
-pub fn bundle(_migration: &Migration) -> Vec<BundleFile> {
-    Vec::new()
+pub fn bundle(migration: &Migration) -> Vec<BundleFile> {
+    bundle::bundle(migration)
+}
+
+/// The `UPDATE FIELD` lines that widen `integer` fields to `int64` in place.
+fn int64_lines(plans: &[TablePlan<'_>]) -> String {
+    let mut text = String::new();
+    for plan in plans {
+        for pair in plan.fields.iter().filter(|p| p.way == FieldWay::Int64) {
+            text.push_str(&format!(
+                "UPDATE FIELD \"{}\" OF \"{}\" AS int64\n\n",
+                pair.from.display_name, plan.from.display_name
+            ));
+        }
+    }
+    text
+}
+
+fn first_object(compared: &oxabl_schema_image::Compared) -> ObjectName {
+    let (kind, name) = match (
+        compared.diff.tables.first(),
+        compared.diff.sequences.first(),
+    ) {
+        (Some(table), _) => (ObjectKind::Table, table.name.clone()),
+        (None, Some(sequence)) => (ObjectKind::Sequence, sequence.name.clone()),
+        (None, None) => (ObjectKind::Table, String::new()),
+    };
+    ObjectName {
+        kind,
+        table: None,
+        name,
+    }
+}
+
+fn with_trailer(text: &str, codepage: Option<&str>) -> String {
+    match codepage {
+        Some(codepage) if !text.is_empty() => {
+            let count = trailer_count(text);
+            format!("{text}{}", trailer(codepage, count, LineEnd::Lf))
+        }
+        _ => text.to_string(),
+    }
+}
+
+fn merge(generated: Vec<MigrationScript>, given: &[MigrationScript]) -> Vec<MigrationScript> {
+    let mut out: Vec<MigrationScript> = generated
+        .into_iter()
+        .map(|script| {
+            (given.iter())
+                .find(|g| g.name == script.name)
+                .cloned()
+                .unwrap_or(script)
+        })
+        .collect();
+    for script in given {
+        if !out.iter().any(|s| s.name == script.name) {
+            out.push(script.clone());
+        }
+    }
+    out
 }

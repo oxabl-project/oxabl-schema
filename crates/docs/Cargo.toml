@@ -12,6 +12,7 @@ publish.workspace = true
 [dev-dependencies]
 oxabl_schema_api.workspace = true
 oxabl_schema_advise.workspace = true
+oxabl_schema_migrate.workspace = true
 tempfile.workspace = true
 
 [lints]

@@ -1,0 +1,151 @@
+use oxabl_schema_api::{
+    Migration, MigrationScript, RiskLevel, ScriptPhase, SectionKind, VersionRef,
+};
+
+use crate::BundleFile;
+
+pub(crate) fn section_file(kind: SectionKind) -> &'static str {
+    match kind {
+        SectionKind::PreDeploy => "1-pre-deploy.df",
+        SectionKind::Trigger => "2-trigger.df",
+        SectionKind::PostDeploy => "3-post-deploy.df",
+        SectionKind::Offline => "4-offline.df",
+    }
+}
+
+fn script_files(scripts: &[MigrationScript], phase: ScriptPhase) -> Vec<BundleFile> {
+    let folder = match phase {
+        ScriptPhase::Before => "before",
+        ScriptPhase::After => "after",
+    };
+    (scripts.iter())
+        .filter(|script| script.phase == phase)
+        .enumerate()
+        .map(|(at, script)| BundleFile {
+            path: format!("{folder}/{:02}-{}.p", at + 1, script.name),
+            text: script.abl.clone(),
+        })
+        .collect()
+}
+
+pub(crate) fn bundle(migration: &Migration) -> Vec<BundleFile> {
+    let before = script_files(&migration.scripts, ScriptPhase::Before);
+    let after = script_files(&migration.scripts, ScriptPhase::After);
+    let mut files = Vec::with_capacity(6 + before.len() + after.len());
+    files.push(BundleFile {
+        path: "README.md".to_string(),
+        text: readme(migration, &before, &after),
+    });
+    files.push(BundleFile {
+        path: "migration.json".to_string(),
+        text: serde_json::to_string_pretty(migration).unwrap_or_default(),
+    });
+    files.push(BundleFile {
+        path: "up.df".to_string(),
+        text: migration.up.clone(),
+    });
+    if let Some(down) = &migration.down {
+        files.push(BundleFile {
+            path: "down.df".to_string(),
+            text: down.clone(),
+        });
+    }
+    for section in &migration.sections {
+        files.push(BundleFile {
+            path: section_file(section.kind).to_string(),
+            text: section.df.clone(),
+        });
+    }
+    files.extend(before);
+    files.extend(after);
+    files
+}
+
+fn version_text(version: &VersionRef) -> String {
+    match version {
+        VersionRef::Draft => "the working copy".to_string(),
+        VersionRef::Head => "the newest version".to_string(),
+        VersionRef::Empty => "an empty database".to_string(),
+        VersionRef::Version(id) => format!("version {}", id.0),
+        VersionRef::Tag(tag) => format!("tag {tag}"),
+        VersionRef::Database => "the database".to_string(),
+        VersionRef::File(path) => format!("the file {path}"),
+    }
+}
+
+fn readme(migration: &Migration, before: &[BundleFile], after: &[BundleFile]) -> String {
+    let mut steps = vec!["Back up the database.".to_string()];
+    let has = |kind| migration.sections.iter().any(|s| s.kind == kind);
+    let load = |kind| format!("Load `{}` with the Data Dictionary.", section_file(kind));
+    if has(SectionKind::PreDeploy) {
+        steps.push(format!(
+            "{} The clients can keep running.",
+            load(SectionKind::PreDeploy)
+        ));
+    }
+    for file in before {
+        steps.push(format!("Run `{}`.", file.path));
+    }
+    if has(SectionKind::Trigger) {
+        steps.push(format!(
+            "Put the new trigger procedures in place, then {}",
+            lower(&load(SectionKind::Trigger))
+        ));
+    }
+    steps.push("Deploy the new programs.".to_string());
+    if has(SectionKind::PostDeploy) {
+        steps.push(load(SectionKind::PostDeploy));
+    }
+    for risk in migration.risks.iter().filter(|r| r.code == "MG005") {
+        steps.push(risk.title.clone());
+    }
+    if has(SectionKind::Offline) {
+        steps.push(format!("Stop the clients. {}", load(SectionKind::Offline)));
+    }
+    for file in after {
+        steps.push(format!("Run `{}`.", file.path));
+    }
+    if migration.risks.iter().any(|r| r.recompile) {
+        steps.push("Recompile the programs.".to_string());
+    }
+    let mut text = format!(
+        "# Migration\n\nFrom {} to {}.\n\n## Steps\n\n",
+        version_text(&migration.from),
+        version_text(&migration.to)
+    );
+    for (at, step) in steps.iter().enumerate() {
+        text.push_str(&format!("{}. {step}\n", at + 1));
+    }
+    text.push_str("\n`up.df` holds every section in order. `down.df` goes back; it does not bring data back.\n");
+    readme_lists(migration, &mut text);
+    text
+}
+
+fn readme_lists(migration: &Migration, text: &mut String) {
+    let risky: Vec<_> = (migration.risks.iter())
+        .filter(|risk| risk.level != RiskLevel::Safe)
+        .collect();
+    if !risky.is_empty() {
+        text.push_str("\n## Risks\n\n");
+        for risk in risky {
+            let object = match &risk.object.table {
+                Some(table) => format!("{table}.{}", risk.object.name),
+                None => risk.object.name.clone(),
+            };
+            text.push_str(&format!("- {} {object}: {}\n", risk.code, risk.title));
+        }
+    }
+    if !migration.blockers.is_empty() {
+        text.push_str("\n## Not possible with a .df\n\n");
+        for blocker in &migration.blockers {
+            text.push_str(&format!("- {blocker}\n"));
+        }
+    }
+}
+
+fn lower(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    })
+}

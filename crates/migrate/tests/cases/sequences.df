@@ -1,0 +1,80 @@
+ADD SEQUENCE "NextItem"
+  INITIAL 1
+  INCREMENT 2
+  CYCLE-ON-LIMIT no
+
+ADD TABLE "Item"
+  AREA "Data"
+  DUMP-NAME "item"
+
+ADD FIELD "ItemNum" OF "Item" AS integer
+  FORMAT ">>>>9"
+  INITIAL "0"
+  LABEL "Item"
+  POSITION 2
+  ORDER 10
+
+ADD FIELD "Name" OF "Item" AS character
+  FORMAT "x(30)"
+  INITIAL ""
+  LABEL "Name"
+  POSITION 3
+  ORDER 20
+
+ADD FIELD "Price" OF "Item" AS decimal
+  FORMAT "->>,>>9.99"
+  INITIAL "0"
+  POSITION 4
+  DECIMALS 2
+  ORDER 30
+
+ADD FIELD "Code" OF "Item" AS character
+  FORMAT "x(8)"
+  INITIAL ""
+  POSITION 5
+  ORDER 40
+
+ADD FIELD "Tags" OF "Item" AS character
+  FORMAT "x(10)"
+  INITIAL ""
+  POSITION 6
+  EXTENT 3
+  ORDER 50
+
+ADD INDEX "ItemNum" ON "Item"
+  AREA "Index"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "ItemNum" ASCENDING
+
+ADD INDEX "Name" ON "Item"
+  AREA "Index"
+  INDEX-FIELD "Name" ASCENDING
+
+ADD TABLE "Note"
+  AREA "Data"
+  DUMP-NAME "note"
+
+ADD FIELD "NoteNum" OF "Note" AS integer
+  FORMAT ">>>>9"
+  INITIAL "0"
+  POSITION 2
+  ORDER 10
+
+ADD FIELD "Text" OF "Note" AS character
+  FORMAT "x(60)"
+  INITIAL ""
+  POSITION 3
+  ORDER 20
+
+ADD INDEX "NoteNum" ON "Note"
+  AREA "Index"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "NoteNum" ASCENDING
+
+ADD SEQUENCE "NextNote"
+  INITIAL 1
+  INCREMENT 1
+  CYCLE-ON-LIMIT no
+

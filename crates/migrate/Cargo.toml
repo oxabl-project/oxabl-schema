@@ -11,6 +11,10 @@ publish.workspace = true
 oxabl_schema.workspace = true
 oxabl_schema_api.workspace = true
 oxabl_schema_image.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+oxabl_parser.workspace = true
 
 [lints]
 workspace = true
