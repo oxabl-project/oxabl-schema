@@ -1,0 +1,2 @@
+ADD TABLE"InventoryTrans"
+ADD FIELD "Bm"OF"InventoryTrans"AS r ADD 

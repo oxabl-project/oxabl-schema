@@ -1,20 +1,7 @@
-//! Text to `Image::from_df`; an image that loads writes a `.df` text that loads to the same image.
+//! Text to `Image::from_df`; the rules are in `fuzz/src/checks.rs`.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use oxabl_schema_image::Image;
+use oxabl_schema_fuzz::checks;
 
-fuzz_target!(|data: &[u8]| {
-    let Ok(text) = std::str::from_utf8(data) else {
-        return;
-    };
-    let Ok(loaded) = Image::from_df(text) else {
-        return;
-    };
-    let written = loaded.image.to_df();
-    let Ok(again) = Image::from_df(&written) else {
-        panic!("the written text does not load:\n{written}");
-    };
-    assert_eq!(again.image.digest(), loaded.image.digest());
-    assert_eq!(again.image.to_df(), written);
-});
+fuzz_target!(|data: &[u8]| checks::df(data));

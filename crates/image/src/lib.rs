@@ -3,6 +3,7 @@
 //! An [`Image`] holds one object for each table and each sequence. Two images
 //! share the objects that are equal.
 
+mod canonical;
 mod compare;
 mod edit;
 mod object;
@@ -79,22 +80,33 @@ impl Image {
             return Err(ImageError::TooLarge);
         }
         let read = SchemaLoader::load_file_after(text, DELTA_FILE, self.schema());
-        let problems = read
+        let mut problems: Vec<String> = read
             .diagnostics
             .iter()
             .map(|diagnostic| format!("{}: {}", diagnostic.code.0, diagnostic.message))
             .collect();
         let codepage = codepage_of(text).or_else(|| self.codepage.clone());
-        let image = Image::from_schema(&read.folded, codepage)?;
+        let (image, left_out) = Image::settled(&read.folded, codepage)?;
+        problems.extend(left_out);
         Ok(Loaded { image, problems })
     }
 
+    /// An image of a schema. An object whose text would not load back to itself is left out.
+    ///
     /// # Errors
     ///
     /// [`ImageError::TooManyObjects`] when the schema passes the limit.
     pub fn from_schema(schema: &Schema, codepage: Option<String>) -> Result<Image, ImageError> {
+        Image::settled(schema, codepage).map(|(image, _)| image)
+    }
+
+    /// The image of a schema, and a problem for each object that it leaves out.
+    fn settled(
+        schema: &Schema,
+        codepage: Option<String>,
+    ) -> Result<(Image, Vec<String>), ImageError> {
         let sequences = schema.sequences().map(|sequence| {
-            Object::new(
+            (
                 ObjectKey::sequence(&sequence.display_name),
                 print_sequence(sequence),
             )
@@ -102,17 +114,27 @@ impl Image {
         let tables = schema
             .tables()
             .filter(|(id, _)| !id.is_builtin())
-            .map(|(_, table)| {
-                Object::new(ObjectKey::table(&table.display_name), print_table(table))
-            });
+            .map(|(_, table)| (ObjectKey::table(&table.display_name), print_table(table)));
         let mut objects = BTreeMap::new();
-        for object in sequences.chain(tables) {
+        let mut problems = Vec::new();
+        for (key, text) in sequences.chain(tables) {
+            if key.name().is_empty() {
+                problems.push("An object without a name was left out.".to_owned());
+                continue;
+            }
+            let Some(text) = canonical::settle(&key, text) else {
+                problems.push(format!(
+                    "{} was left out: its text does not read back the same.",
+                    key.name()
+                ));
+                continue;
+            };
             if objects.len() == OBJECTS_MAX {
                 return Err(ImageError::TooManyObjects);
             }
-            objects.insert(object.key().clone(), Arc::new(object));
+            objects.insert(key.clone(), Arc::new(Object::new(key, text)));
         }
-        Ok(Image { objects, codepage })
+        Ok((Image { objects, codepage }, problems))
     }
 
     /// Builds an image from objects that a store kept.
@@ -220,18 +242,44 @@ fn schema_of<'t>(texts: impl Iterator<Item = &'t str>) -> Schema {
     SchemaLoader::load_file_after(&text, FILE, Schema::empty()).folded
 }
 
+/// The code page of the trailer that ends `text`: `.`, `PSC`, settings such as `cpstream=UTF-8`,
+/// `.` and a count of digits.
 fn codepage_of(text: &str) -> Option<String> {
     const TRAILER_LINES_MAX: usize = 32;
+    const COUNT_DIGITS_MAX: usize = 10;
+    let mut lines = text
+        .lines()
+        .rev()
+        .map(str::trim_end)
+        .skip_while(|line| line.is_empty())
+        .take(TRAILER_LINES_MAX);
+    let count = lines.next()?;
+    let digits = !count.is_empty() && count.len() <= COUNT_DIGITS_MAX;
+    if !digits || !count.bytes().all(|byte| byte.is_ascii_digit()) || lines.next()? != "." {
+        return None;
+    }
     let mut name = None;
-    for line in text.lines().rev().map(str::trim).take(TRAILER_LINES_MAX) {
+    for line in lines.by_ref() {
         if line == "PSC" {
-            return name;
+            return (lines.next()? == ".").then_some(name).flatten();
         }
-        if let Some(value) = line.strip_prefix("cpstream=") {
-            name = (!value.is_empty()).then(|| value.to_string());
-        } else if line.starts_with('"') || line.contains(' ') {
+        let (key, value) = line.split_once('=')?;
+        if !key.bytes().all(|byte| byte.is_ascii_alphanumeric()) || line.contains('"') {
             return None;
+        }
+        if key == "cpstream" {
+            name = codepage_name(value).then(|| value.to_string());
         }
     }
     None
+}
+
+/// A code page name that a trailer carries as it is, such as `UTF-8` or `ISO8859-15`.
+fn codepage_name(name: &str) -> bool {
+    const NAME_BYTES_MAX: usize = 64;
+    !name.is_empty()
+        && name.len() <= NAME_BYTES_MAX
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
 }

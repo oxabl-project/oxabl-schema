@@ -70,3 +70,22 @@ fn the_code_page_survives_a_text_of_any_length() {
         assert_eq!(load(&image.to_df()).codepage(), Some("UTF-8"));
     }
 }
+
+#[test]
+fn a_field_that_an_index_uses_stays() {
+    let image = load(SPORTS);
+    let remove = DfEdit::RemoveDirective {
+        object: ObjectRef::field("Customer", "SalesRep"),
+    };
+    let Err(problem) = image.edit(&[remove]) else {
+        panic!("the index SalesRep uses the field");
+    };
+    assert_eq!(
+        problem.to_string(),
+        "Customer has no field SalesRep, but its index SalesRep uses it. Change or remove the index first."
+    );
+    let unused = DfEdit::RemoveDirective {
+        object: ObjectRef::field("Customer", "Fax"),
+    };
+    assert!(image.edit(&[unused]).is_ok());
+}

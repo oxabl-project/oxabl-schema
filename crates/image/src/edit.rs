@@ -12,6 +12,12 @@ pub enum EditProblem {
     Load(String),
     /// An object with this name is already there.
     NameTaken(String),
+    /// A field is gone while an index of its table still uses it.
+    FieldInIndex {
+        table: String,
+        field: String,
+        index: String,
+    },
     Image(ImageError),
 }
 
@@ -21,6 +27,14 @@ impl fmt::Display for EditProblem {
             EditProblem::Edit(error) => write_edit_error(formatter, error),
             EditProblem::Load(message) => formatter.write_str(message),
             EditProblem::NameTaken(name) => write!(formatter, "{name} is already there."),
+            EditProblem::FieldInIndex {
+                table,
+                field,
+                index,
+            } => write!(
+                formatter,
+                "{table} has no field {field}, but its index {index} uses it. Change or remove the index first."
+            ),
             EditProblem::Image(error) => error.fmt(formatter),
         }
     }
@@ -48,6 +62,9 @@ impl Image {
         if let Some(problem) = part.problems.into_iter().next() {
             return Err(EditProblem::Load(problem));
         }
+        if let Some(problem) = index_without_field(&part.image) {
+            return Err(problem);
+        }
         self.replace(&touched, &part.image)
     }
 
@@ -66,6 +83,27 @@ impl Image {
         let codepage = self.codepage.clone();
         Image::from_objects(objects.into_values(), codepage).map_err(EditProblem::Image)
     }
+}
+
+/// The first index of an edited table that names a field the table does not have.
+fn index_without_field(part: &Image) -> Option<EditProblem> {
+    for object in part.objects().filter(|object| object.key().is_table()) {
+        let table = part.table(object.key().name())?;
+        for index in &table.indexes {
+            let missing = index
+                .fields
+                .iter()
+                .find(|used| !table.fields.iter().any(|field| field.name == used.name));
+            if let Some(used) = missing {
+                return Some(EditProblem::FieldInIndex {
+                    table: table.display_name.clone(),
+                    field: used.display_name.clone(),
+                    index: index.display_name.clone(),
+                });
+            }
+        }
+    }
+    None
 }
 
 fn owner_of(edit: &DfEdit) -> Option<ObjectKey> {
