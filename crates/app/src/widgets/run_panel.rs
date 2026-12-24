@@ -1,0 +1,323 @@
+//! The steps of a simulation or an apply while it runs and after, and where
+//! each database stands.
+
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::IconName;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, ElementId, Role, SharedString, div};
+use oxabl_schema_api::{AppliedMigration, SimulationStep};
+
+use crate::session::Running;
+use crate::theme::Look;
+use crate::widgets::caption;
+use crate::widgets::format::ago;
+
+/// The most databases that the list shows.
+const DATABASES_SHOWN: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunKind {
+    Simulate,
+    Apply,
+}
+
+impl RunKind {
+    fn title(self) -> &'static str {
+        match self {
+            RunKind::Simulate => "Test run",
+            RunKind::Apply => "Apply",
+        }
+    }
+}
+
+/// What to do about a step that failed, in plain words.
+#[must_use]
+pub fn advice(kind: RunKind, step: &SimulationStep) -> &'static str {
+    let cancelled = step.message.as_deref() == Some("Cancelled.");
+    let script = step.name.starts_with("Run ");
+    let load = step.name.starts_with("Load part");
+    match (kind, cancelled, script, load) {
+        (RunKind::Apply, true, _, _) => "You stopped it. Apply again to go on from this step.",
+        (RunKind::Simulate, true, _, _) => "You stopped it. Simulate again when you are ready.",
+        (RunKind::Simulate, _, true, _) => {
+            "The script failed. Fix it in the step list, save, and simulate again."
+        }
+        (RunKind::Apply, _, true, _) => {
+            "The script failed. Fix it in the step list, save, and apply again: it goes on from this step."
+        }
+        (_, _, _, true) => {
+            "The database refused this part of the schema. Change the schema, commit, and plan again."
+        }
+        _ => match step.name.as_str() {
+            "Make a test database" => {
+                "The app could not make a test database. Check the connection in Settings."
+            }
+            "Compare with the new version" => {
+                "The database did not end equal to the version. Read the difference and plan again."
+            }
+            _ => "Read the message, fix what it names, and try again.",
+        },
+    }
+}
+
+/// The steps that ended, the one that runs, and its time so far.
+pub fn running(kind: RunKind, running: &Running, cx: &App) -> AnyElement {
+    let look = *Look::global(cx);
+    let current = running.current.as_ref().map(|(name, started)| {
+        let seconds = started.elapsed().as_secs();
+        div()
+            .id("run-current")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(SharedString::from(format!("Running {name}, {seconds} s")))
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .text_sm()
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .child(
+                gpui_kit::component::Icon::new(IconName::LoaderCircle)
+                    .size(look.grid(4))
+                    .text_color(look.c(|p| p.accent)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(SharedString::from(name.clone())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(SharedString::from(format!("{seconds} s"))),
+            )
+    });
+    let waiting = current.is_none().then(|| {
+        div()
+            .text_sm()
+            .text_color(look.c(|p| p.text_muted))
+            .child("Starting…")
+    });
+    panel(kind)
+        .children((running.ended.iter().enumerate()).map(|(at, step)| step_row(at, step, cx)))
+        .children(current)
+        .children(waiting)
+        .into_any_element()
+}
+
+/// The steps of a run that ended, with advice for the one that failed.
+pub fn ended(kind: RunKind, steps: &[SimulationStep], passed: bool, cx: &App) -> AnyElement {
+    let look = *Look::global(cx);
+    let failed = steps.iter().find(|step| !step.passed);
+    let summary = match (passed, kind) {
+        (true, RunKind::Simulate) => "Every step passed.",
+        (true, RunKind::Apply) => "Applied. The database is at this version.",
+        (false, _) => "A step failed.",
+    };
+    panel(kind)
+        .child(
+            div()
+                .id("run-summary")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(summary)
+                .text_sm()
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .child(summary),
+        )
+        .children(
+            steps
+                .iter()
+                .enumerate()
+                .map(|(at, step)| step_row(at, step, cx)),
+        )
+        .children(failed.map(|step| {
+            let text = advice(kind, step);
+            div()
+                .id("run-advice")
+                .test_support()
+                .role(Role::Note)
+                .aria_label(text)
+                .mt(look.grid(1))
+                .p(look.grid(2))
+                .rounded(look.grid(1))
+                .bg(look.c(|p| p.hover))
+                .text_sm()
+                .child(text)
+        }))
+        .into_any_element()
+}
+
+/// A run that could not start, such as without a connection.
+pub fn refused(kind: RunKind, message: &str, cx: &App) -> AnyElement {
+    let look = *Look::global(cx);
+    panel(kind)
+        .child(
+            div()
+                .id("run-refused")
+                .test_support()
+                .role(Role::Alert)
+                .aria_label(SharedString::from(message.to_string()))
+                .text_sm()
+                .text_color(look.c(|p| p.removed))
+                .child(SharedString::from(message.to_string())),
+        )
+        .into_any_element()
+}
+
+fn panel(kind: RunKind) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id("migration-run")
+        .role(Role::Group)
+        .aria_label(kind.title())
+        .flex()
+        .flex_col()
+        .gap(gpui_kit::px(4.))
+}
+
+fn step_row(at: usize, step: &SimulationStep, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let (mark, color, word) = if step.passed {
+        (IconName::CircleCheck, look.c(|p| p.added), "passed")
+    } else {
+        (IconName::CircleX, look.c(|p| p.removed), "failed")
+    };
+    let version = step
+        .version
+        .map(|v| format!("v{} ", v.0))
+        .unwrap_or_default();
+    let label = match &step.message {
+        Some(message) => format!("{version}{} {word}: {message}", step.name),
+        None => format!("{version}{} {word}", step.name),
+    };
+    div()
+        .id(ElementId::NamedInteger("run-step".into(), at as u64))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(SharedString::from(label))
+        .flex()
+        .flex_col()
+        .text_sm()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(look.grid(2))
+                .child(
+                    gpui_kit::component::Icon::new(mark)
+                        .size(look.grid(4))
+                        .text_color(color),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(look.c(|p| p.text_muted))
+                        .child(SharedString::from(version)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(SharedString::from(step.name.clone())),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(look.c(|p| p.text_muted))
+                        .child(SharedString::from(format!("{} ms", step.elapsed_ms))),
+                ),
+        )
+        .children(step.message.clone().map(|message| {
+            div()
+                .pl(look.grid(6))
+                .text_xs()
+                .text_color(look.c(|p| p.text_muted))
+                .child(SharedString::from(message))
+        }))
+}
+
+/// Where each database stands, from the record of applied migrations.
+pub fn databases(records: &[AppliedMigration], now_ms: i64, cx: &App) -> Option<AnyElement> {
+    let look = *Look::global(cx);
+    let mut latest: Vec<&AppliedMigration> = Vec::new();
+    for record in records {
+        match latest
+            .iter_mut()
+            .find(|r| r.connection == record.connection)
+        {
+            Some(slot) if slot.updated_ms < record.updated_ms => *slot = record,
+            Some(_) => {}
+            None => latest.push(record),
+        }
+    }
+    if latest.is_empty() {
+        return None;
+    }
+    latest.sort_by(|a, b| a.connection.cmp(&b.connection));
+    let rows = (latest.iter().take(DATABASES_SHOWN).enumerate())
+        .map(|(at, record)| database_row(at, record, now_ms, cx));
+    Some(
+        div()
+            .id("migration-databases")
+            .test_support()
+            .role(Role::List)
+            .aria_label("Databases")
+            .flex()
+            .flex_col()
+            .gap(look.grid(1))
+            .child(caption("Databases", cx))
+            .children(rows)
+            .into_any_element(),
+    )
+}
+
+/// One database in words, such as `dev is at version 3, 5 min ago`.
+#[must_use]
+pub fn standing(record: &AppliedMigration, now_ms: i64) -> String {
+    let when = ago(record.updated_ms, now_ms);
+    if record.done {
+        return format!(
+            "{} is at version {}, {when}.",
+            record.connection, record.to.0
+        );
+    }
+    let failed = record.steps.iter().rev().find(|s| !s.passed);
+    match failed {
+        Some(step) => format!(
+            "{} stopped in version {} at {}, {when}. Apply again to go on.",
+            record.connection, record.to.0, step.name
+        ),
+        None => format!(
+            "{} is on its way to version {}, {when}.",
+            record.connection, record.to.0
+        ),
+    }
+}
+
+fn database_row(at: usize, record: &AppliedMigration, now_ms: i64, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let text = standing(record, now_ms);
+    let (mark, color) = if record.done {
+        (IconName::CircleCheck, look.c(|p| p.added))
+    } else {
+        (IconName::TriangleAlert, look.c(|p| p.changed))
+    };
+    div()
+        .id(ElementId::NamedInteger("database".into(), at as u64))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(SharedString::from(text.clone()))
+        .flex()
+        .items_center()
+        .gap(look.grid(2))
+        .text_sm()
+        .child(
+            gpui_kit::component::Icon::new(mark)
+                .size(look.grid(4))
+                .text_color(color),
+        )
+        .child(div().flex_1().min_w_0().child(SharedString::from(text)))
+}

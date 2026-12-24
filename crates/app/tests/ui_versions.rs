@@ -65,6 +65,7 @@ impl Ui {
     ) {
         let started = std::time::Instant::now();
         loop {
+            cx.executor().advance_clock(Duration::from_millis(50));
             cx.run_until_parked();
             let done = cx
                 .update_window(self.handle, |_, window, cx| {
@@ -207,8 +208,12 @@ fn changes_accepts_a_rename_discards_a_change_and_commits(cx: &mut TestAppContex
     let names: Vec<&str> = (changes.objects.iter())
         .map(|o| o.object.name.as_str())
         .collect();
-    assert!(!names.contains(&"Customer"), "{names:?}");
     assert!(names.contains(&"Province"), "{names:?}");
+    let customer = changes.objects.iter().find(|o| o.object.name == "Customer");
+    let members: Vec<&str> = customer
+        .map(|c| c.members.iter().map(|m| m.object.name.as_str()).collect())
+        .unwrap_or_default();
+    assert_eq!(members, ["Fax"], "{changes:?}");
 }
 
 fn accept_a_rename(ui: &Ui, cx: &mut TestAppContext) {
@@ -222,6 +227,9 @@ fn accept_a_rename(ui: &Ui, cx: &mut TestAppContext) {
             Edit::Unset {
                 object: field("Customer", "Name"),
                 keyword: "LABEL".into(),
+            },
+            Edit::Remove {
+                object: field("Customer", "Fax"),
             },
         ],
     );
@@ -254,7 +262,7 @@ fn browse_a_change(ui: &Ui, cx: &mut TestAppContext) {
     });
     ui.act(cx, |window, cx| window.press("f8", cx));
     ui.wait(cx, "the next change", |window, _| {
-        Ui::label_of(window, "change-title") == "field Name"
+        Ui::label_of(window, "change-title") == "field Fax"
     });
     ui.act(cx, |window, cx| window.press("shift-f8", cx));
     ui.wait(cx, "the previous change", |window, _| {
@@ -264,9 +272,17 @@ fn browse_a_change(ui: &Ui, cx: &mut TestAppContext) {
 }
 
 fn discard_and_commit(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| {
+        let row = change_row(window, "Name, changed");
+        window.click(row.unwrap_or_else(|| panic!("Name is in the tree")), cx);
+    });
+    ui.wait(cx, "the field", |window, _| {
+        Ui::label_of(window, "change-title") == "field Name"
+    });
     ui.act(cx, |window, cx| window.click("change-discard", cx));
     ui.wait(cx, "the discard", |window, _| {
-        change_row(window, "Customer, changed").is_none()
+        change_row(window, "Name, changed").is_none()
+            && change_row(window, "Fax, removed").is_some()
             && change_row(window, "State → Province, renamed").is_some()
     });
 
@@ -433,10 +449,7 @@ fn edit_and_save(ui: &Ui, cx: &mut TestAppContext, script: &str) {
 fn run_and_ask(ui: &Ui, cx: &mut TestAppContext) {
     ui.act(cx, |window, cx| window.click("migration-simulate", cx));
     ui.wait(cx, "the test run", |window, _| {
-        window.try_find("migration-run").is_some()
-            && window
-                .try_find_by_label("Running… this can take a few minutes.")
-                .is_none()
+        Ui::label_of(window, "run-refused") == "Connect to a database first."
     });
 
     ui.act(cx, |window, cx| window.click("migration-ask", cx));

@@ -5,6 +5,7 @@ pub mod commit;
 pub mod df_highlight;
 pub mod format;
 pub mod palette;
+pub mod run_panel;
 pub mod text_diff;
 pub mod version_pick;
 

@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::mpsc::TryRecvError;
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Icons;
@@ -19,14 +20,17 @@ use gpui_kit::{
     Role, SharedString, Subscription, Window, div, px,
 };
 use oxabl_schema_api::{
-    Access, Command, ConnectionState, Failure, Migration, MigrationScript, RenameHint, Reply, Risk,
-    RiskLevel, ScriptPhase, SectionKind, Simulation, SimulationStep, VersionId, VersionInfo,
-    VersionRef,
+    Access, AppliedMigration, Command, ConnectionState, Failure, FailureKind, Migration,
+    MigrationScript, RenameHint, Reply, Risk, RiskLevel, ScriptPhase, SectionKind, Simulation,
+    VersionId, VersionInfo, VersionRef,
 };
+use oxabl_schema_link::Cancel;
 
 use crate::actions::{CellDown, CellEdit, CellFirst, CellLast, CellToggle, CellUp, GRID};
-use crate::session::Session;
+use crate::session::{Running, Session};
 use crate::theme::Look;
+use crate::widgets::format::now_ms;
+use crate::widgets::run_panel::{self, RunKind};
 use crate::widgets::version_pick::{self, OnPick};
 use crate::widgets::{caption, df_highlight, quiet};
 
@@ -56,10 +60,22 @@ pub enum Step {
 
 enum Run {
     Idle,
-    Running,
-    Done(Simulation),
-    Failed(String),
+    Running {
+        kind: RunKind,
+        cancel: Cancel,
+    },
+    Done {
+        kind: RunKind,
+        simulation: Simulation,
+    },
+    Failed {
+        kind: RunKind,
+        message: String,
+    },
 }
+
+/// How often a run looks for its answer and shows the time of its step again.
+const TICK: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub struct MigrationScreen {
     session: Entity<Session>,
@@ -79,6 +95,7 @@ pub struct MigrationScreen {
     versions: Rc<Vec<VersionInfo>>,
     revision: Option<u64>,
     request: u64,
+    records: Vec<AppliedMigration>,
     focus: gpui_kit::FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -118,6 +135,7 @@ impl MigrationScreen {
             versions: Rc::new(Vec::new()),
             revision: None,
             request: 0,
+            records: Vec::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -244,7 +262,24 @@ impl MigrationScreen {
                     .ok();
             });
         });
+        self.load_records(cx);
         cx.notify();
+    }
+
+    /// Reads where each database stands.
+    fn load_records(&mut self, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.try_send(Command::Applied, cx, move |_, reply, cx| {
+                if let Ok(Reply::Applied(records)) = reply {
+                    this.update(cx, |screen, cx| {
+                        screen.records = records;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+        });
     }
 
     fn planned(&mut self, request: u64, reply: Result<Reply, Failure>, cx: &mut Context<Self>) {
@@ -407,51 +442,71 @@ impl MigrationScreen {
 
     /// Runs the migration in a database that the app makes and removes.
     pub fn simulate(&mut self, cx: &mut Context<Self>) {
-        let Some(version) = self.version() else {
-            return;
-        };
-        self.run = Run::Running;
-        let this = cx.entity().downgrade();
-        self.session.update(cx, |session, cx| {
-            session.try_send(
-                Command::SimulateMigration { version },
-                cx,
-                move |_, reply, cx| {
-                    this.update(cx, |screen, cx| {
-                        screen.run = match reply {
-                            Ok(Reply::Simulation(simulation)) => Run::Done(simulation),
-                            Ok(_) => Run::Idle,
-                            Err(failure) => Run::Failed(failure.message),
-                        };
-                        cx.notify();
-                    })
-                    .ok();
-                },
-            );
-        });
-        cx.notify();
+        if let Some(version) = self.version() {
+            let command = Command::SimulateMigration { version };
+            self.start_run(RunKind::Simulate, command, cx);
+        }
     }
 
     fn apply(&mut self, confirm: String, cx: &mut Context<Self>) {
-        let Some(version) = self.version() else {
+        if let Some(version) = self.version() {
+            let command = Command::ApplyMigration { version, confirm };
+            self.start_run(RunKind::Apply, command, cx);
+        }
+    }
+
+    /// Stops the run between two steps or inside the one that runs.
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        if let Run::Running { cancel, .. } = &self.run {
+            cancel.cancel();
+        }
+        cx.notify();
+    }
+
+    fn start_run(&mut self, kind: RunKind, command: Command, cx: &mut Context<Self>) {
+        if matches!(self.run, Run::Running { .. }) {
             return;
-        };
-        self.run = Run::Running;
-        let this = cx.entity().downgrade();
-        let command = Command::ApplyMigration { version, confirm };
-        self.session.update(cx, |session, cx| {
-            session.try_send(command, cx, move |session, reply, cx| {
-                session.refresh(cx);
-                this.update(cx, |screen, cx| {
-                    screen.run = match reply {
-                        Ok(Reply::Simulation(simulation)) => Run::Done(simulation),
-                        Ok(_) => Run::Idle,
-                        Err(failure) => Run::Failed(failure.message),
-                    };
-                    cx.notify();
-                })
+        }
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let cancel = self.session.update(cx, |session, _| {
+            session.running = Running::default();
+            session.client().send_with(command, move |answer| {
+                sender.send(answer).ok();
+            })
+        });
+        let session = self.session.clone();
+        cx.spawn(async move |this, cx| {
+            let reply = loop {
+                match receiver.try_recv() {
+                    Ok(answer) => break answer,
+                    Err(TryRecvError::Empty) => cx.background_executor().timer(TICK).await,
+                    Err(TryRecvError::Disconnected) => {
+                        break Err(Failure::new(FailureKind::Cancelled, "The app is closing."));
+                    }
+                }
+                this.update(cx, |_, cx| cx.notify()).ok();
+            };
+            session.update(cx, |session, cx| session.refresh(cx));
+            this.update(cx, |screen, cx| screen.ran(kind, reply, cx))
                 .ok();
-            });
+        })
+        .detach();
+        self.run = Run::Running { kind, cancel };
+        cx.notify();
+    }
+
+    fn ran(&mut self, kind: RunKind, reply: Result<Reply, Failure>, cx: &mut Context<Self>) {
+        self.run = match reply {
+            Ok(Reply::Simulation(simulation)) => Run::Done { kind, simulation },
+            Ok(_) => Run::Idle,
+            Err(failure) => Run::Failed {
+                kind,
+                message: failure.message,
+            },
+        };
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            this.update(cx, |screen, cx| screen.load_records(cx)).ok();
         });
         cx.notify();
     }
@@ -767,8 +822,10 @@ impl MigrationScreen {
     fn actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
         let ready = self.migration.is_some() && !self.loading;
-        let runs =
-            ready && self.is_saved_migration() && !self.dirty && !matches!(self.run, Run::Running);
+        let runs = ready
+            && self.is_saved_migration()
+            && !self.dirty
+            && !matches!(self.run, Run::Running { .. });
         let develop = self.develop_connection(cx).is_some();
         let blocked = self
             .migration
@@ -1068,46 +1125,52 @@ impl MigrationScreen {
                     .children(rows),
             )
             .children(self.run_view(cx))
+            .children(run_panel::databases(&self.records, now_ms(), cx))
             .into_any_element()
     }
 
-    fn run_view(&self, cx: &App) -> Option<AnyElement> {
+    fn run_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look = *Look::global(cx);
-        let body: AnyElement = match &self.run {
+        let body = match &self.run {
             Run::Idle => return None,
-            Run::Running => quiet("Running… this can take a few minutes.", cx).into_any_element(),
-            Run::Failed(message) => div()
-                .text_sm()
-                .text_color(look.c(|p| p.removed))
-                .child(SharedString::from(message.clone()))
-                .into_any_element(),
-            Run::Done(simulation) => div()
-                .flex()
-                .flex_col()
-                .gap(look.grid(1))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .child(if simulation.passed {
-                            "Every step passed."
-                        } else {
-                            "A step failed."
-                        }),
-                )
-                .children(simulation.steps.iter().map(|step| run_step(step, cx)))
-                .into_any_element(),
+            Run::Running { kind, .. } => {
+                let running = self.session.read(cx).running.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(look.grid(2))
+                    .child(run_panel::running(*kind, &running, cx))
+                    .child(
+                        Button::new("run-stop")
+                            .small()
+                            .outline()
+                            .label("Stop")
+                            .tooltip("Stop after the step that runs gives up")
+                            .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+                    )
+                    .into_any_element()
+            }
+            Run::Done { kind, simulation } => {
+                run_panel::ended(*kind, &simulation.steps, simulation.passed, cx)
+            }
+            Run::Failed { kind, message } => run_panel::refused(*kind, message, cx),
+        };
+        let title = match &self.run {
+            Run::Running { kind, .. } | Run::Done { kind, .. } | Run::Failed { kind, .. } => *kind,
+            Run::Idle => RunKind::Simulate,
         };
         Some(
             div()
-                .id("migration-run")
-                .test_support()
-                .role(Role::Status)
-                .aria_label("Test run")
                 .flex()
                 .flex_col()
                 .gap(look.grid(1))
-                .child(caption("Test run", cx))
+                .child(caption(
+                    match title {
+                        RunKind::Simulate => "Test run",
+                        RunKind::Apply => "Apply",
+                    },
+                    cx,
+                ))
                 .child(body)
                 .into_any_element(),
         )
@@ -1170,53 +1233,6 @@ impl MigrationScreen {
             )
             .into_any_element()
     }
-}
-
-fn run_step(step: &SimulationStep, cx: &App) -> impl IntoElement {
-    let look = *Look::global(cx);
-    let (mark, color, word) = if step.passed {
-        (IconName::CircleCheck, look.c(|p| p.added), "passed")
-    } else {
-        (IconName::CircleX, look.c(|p| p.removed), "failed")
-    };
-    let label = match &step.message {
-        Some(message) => format!("{} {word}: {message}", step.name),
-        None => format!("{} {word}", step.name),
-    };
-    div()
-        .id(SharedString::from(format!("run-{}", step.name)))
-        .role(Role::ListItem)
-        .aria_label(SharedString::from(label))
-        .flex()
-        .items_center()
-        .gap(look.grid(2))
-        .text_sm()
-        .child(
-            gpui_kit::component::Icon::new(mark)
-                .size(look.grid(4))
-                .text_color(color),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(SharedString::from(step.name.clone())),
-        )
-        .children(step.message.clone().map(|m| {
-            div()
-                .text_xs()
-                .text_color(look.c(|p| p.text_muted))
-                .truncate()
-                .child(SharedString::from(m))
-        }))
-        .child(
-            div()
-                .flex_none()
-                .text_xs()
-                .text_color(look.c(|p| p.text_muted))
-                .child(SharedString::from(format!("{} ms", step.elapsed_ms))),
-        )
 }
 
 impl Render for MigrationScreen {

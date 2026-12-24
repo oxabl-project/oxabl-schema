@@ -14,8 +14,8 @@ use gpui_kit::{
     SharedString, Subscription, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use oxabl_schema_api::{
-    ChangeKind, Command, Edit, ObjectChange, ObjectKind, ObjectName, RenameHint, Reply,
-    SchemaChanges, VersionInfo, VersionRef,
+    ChangeKind, Command, ObjectChange, ObjectKind, RenameHint, Reply, SchemaChanges, VersionInfo,
+    VersionRef,
 };
 
 use crate::actions::{CellDown, CellFirst, CellLast, CellUp, GRID};
@@ -317,20 +317,22 @@ impl ChangesScreen {
             .collect()
     }
 
-    /// Makes the working copy hold the old text of the object in view.
+    /// Gives the object in view back its state in the newest version.
     pub fn discard_current(&mut self, cx: &mut Context<Self>) {
-        if self.to != VersionRef::Draft {
+        if self.to != VersionRef::Draft || self.from != VersionRef::Head {
             return;
         }
         let Some((top, member)) = self.current() else {
             return;
         };
-        let edits = discard(top, member);
-        if edits.is_empty() {
-            return;
-        }
-        self.session
-            .update(cx, |session, cx| session.edit(edits, cx));
+        let object = member.unwrap_or(top).object.clone();
+        let command = Command::DiscardChange {
+            object,
+            renames: self.renames.clone(),
+        };
+        self.session.update(cx, |session, cx| {
+            session.send(command, cx, |session, _, cx| session.refresh(cx));
+        });
     }
 
     fn plan(&mut self, cx: &mut Context<Self>) {
@@ -402,43 +404,6 @@ fn kind_word(kind: ObjectKind) -> &'static str {
         ObjectKind::Table => "table",
         ObjectKind::Field => "field",
         ObjectKind::Index => "index",
-    }
-}
-
-/// The edits that give the working copy the old text of an object back.
-fn discard(top: &ObjectChange, member: Option<&ObjectChange>) -> Vec<Edit> {
-    if let Some(member) = member
-        && member.kind == Some(ChangeKind::Added)
-    {
-        return vec![Edit::Remove {
-            object: member.object.clone(),
-        }];
-    }
-    let object = top.object.clone();
-    match (top.kind, &top.old_df, &top.old_name) {
-        (Some(ChangeKind::Added), _, _) => vec![Edit::Remove { object }],
-        (Some(ChangeKind::Removed), Some(df), _) => vec![Edit::Add { df: df.clone() }],
-        (Some(ChangeKind::Renamed), Some(df), Some(old)) => {
-            let back = ObjectName {
-                name: old.clone(),
-                ..object.clone()
-            };
-            vec![
-                Edit::Rename {
-                    object,
-                    new_name: old.clone(),
-                },
-                Edit::Replace {
-                    object: back,
-                    df: df.clone(),
-                },
-            ]
-        }
-        (_, Some(df), _) => vec![Edit::Replace {
-            object,
-            df: df.clone(),
-        }],
-        _ => Vec::new(),
     }
 }
 
@@ -780,7 +745,7 @@ impl ChangesScreen {
         };
         let shown = member.unwrap_or(top);
         let title = format!("{} {}", kind_word(shown.object.kind), shown_name(shown));
-        let can_discard = self.to == VersionRef::Draft;
+        let can_discard = self.to == VersionRef::Draft && self.from == VersionRef::Head;
         let tab = usize::from(self.view == View::Text);
         div()
             .size_full()
