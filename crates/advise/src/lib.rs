@@ -40,32 +40,85 @@ pub struct Evidence<'e> {
     pub history: &'e [Telemetry],
 }
 
+/// An image read once, for every question that the advice asks of it.
+///
+/// Reading is most of the cost of a large schema. A caller that asks more
+/// than once of the same image keeps its `Reading`, for example by the digest
+/// of the image.
+pub struct Reading {
+    model: model::Model,
+    table_findings: Vec<Finding>,
+}
+
+impl Reading {
+    /// Reads the image and checks each table, on several threads.
+    #[must_use]
+    pub fn new(image: &Image) -> Reading {
+        let (model, table_findings) = model::Model::checked(image, &check_table);
+        Reading {
+            model,
+            table_findings,
+        }
+    }
+
+    /// Every finding, the most serious first.
+    #[must_use]
+    pub fn findings(&self, facts: Option<&DatabaseFacts>, history: &[Telemetry]) -> Vec<Finding> {
+        let tables = self.model.tables();
+        let sequences = self.model.sequences();
+        let mut out = self.table_findings.clone();
+        area::check_all(&tables, &mut out);
+        field::check_all(&tables, &mut out);
+        name::check_all(&tables, &mut out);
+        sequence::check_all(&tables, &sequences, &mut out);
+        let measured = usage::Evidence {
+            tables: &tables,
+            sequences: &sequences,
+            facts,
+            history,
+        };
+        usage::check(&measured, &mut out);
+        out.sort_by_cached_key(|finding| {
+            let object = finding
+                .object
+                .as_ref()
+                .map(|o| (o.table.clone(), o.name.clone()));
+            (Reverse(finding.level), finding.code.clone(), object)
+        });
+        out.truncate(FINDINGS_MAX);
+        out
+    }
+
+    /// When a measured series meets its limit.
+    ///
+    /// A series needs [`FORECAST_SAMPLES_MIN`] measurements over at least
+    /// [`FORECAST_SPAN_MIN_MS`]. Only a series that grows is forecast.
+    #[must_use]
+    pub fn forecasts(&self, facts: Option<&DatabaseFacts>, history: &[Telemetry]) -> Vec<Forecast> {
+        let tables = self.model.tables();
+        let sequences = self.model.sequences();
+        let measured = usage::Evidence {
+            tables: &tables,
+            sequences: &sequences,
+            facts,
+            history,
+        };
+        forecast::forecasts(&measured)
+    }
+
+    /// Likely joins between tables, the most certain first.
+    ///
+    /// At most [`RELATIONS_MAX`].
+    #[must_use]
+    pub fn relations(&self) -> Vec<Relation> {
+        relation::relations(&self.model.tables())
+    }
+}
+
 /// Every finding, the most serious first.
 #[must_use]
 pub fn findings(evidence: Evidence<'_>) -> Vec<Finding> {
-    let (model, mut out) = model::Model::checked(evidence.image, &check_table);
-    let tables = model.tables();
-    let sequences = model.sequences();
-    area::check_all(&tables, &mut out);
-    field::check_all(&tables, &mut out);
-    name::check_all(&tables, &mut out);
-    sequence::check_all(&tables, &sequences, &mut out);
-    let measured = usage::Evidence {
-        tables: &tables,
-        sequences: &sequences,
-        facts: evidence.facts,
-        history: evidence.history,
-    };
-    usage::check(&measured, &mut out);
-    out.sort_by_cached_key(|finding| {
-        let object = finding
-            .object
-            .as_ref()
-            .map(|o| (o.table.clone(), o.name.clone()));
-        (Reverse(finding.level), finding.code.clone(), object)
-    });
-    out.truncate(FINDINGS_MAX);
-    out
+    Reading::new(evidence.image).findings(evidence.facts, evidence.history)
 }
 
 fn check_table(table: &oxabl_schema::Table, out: &mut Vec<Finding>) {
@@ -76,29 +129,14 @@ fn check_table(table: &oxabl_schema::Table, out: &mut Vec<Finding>) {
     security::check(table, out);
 }
 
-/// When a measured series meets its limit.
-///
-/// A series needs [`FORECAST_SAMPLES_MIN`] measurements over at least
-/// [`FORECAST_SPAN_MIN_MS`]. Only a series that grows is forecast.
+/// When a measured series meets its limit. See [`Reading::forecasts`].
 #[must_use]
 pub fn forecasts(evidence: Evidence<'_>) -> Vec<Forecast> {
-    let model = model::Model::of(evidence.image);
-    let tables = model.tables();
-    let sequences = model.sequences();
-    let measured = usage::Evidence {
-        tables: &tables,
-        sequences: &sequences,
-        facts: evidence.facts,
-        history: evidence.history,
-    };
-    forecast::forecasts(&measured)
+    Reading::new(evidence.image).forecasts(evidence.facts, evidence.history)
 }
 
-/// Likely joins between tables, the most certain first.
-///
-/// At most [`RELATIONS_MAX`].
+/// Likely joins between tables, the most certain first. See [`Reading::relations`].
 #[must_use]
 pub fn relations(image: &Image) -> Vec<Relation> {
-    let model = model::Model::of(image);
-    relation::relations(&model.tables())
+    Reading::new(image).relations()
 }

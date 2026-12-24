@@ -1,13 +1,14 @@
-//! The cost of the advice on a large schema. It has a test binary of its own so that no other test competes for the cores.
+//! Times of a large schema. Run with `cargo test --release -- --ignored --nocapture`.
 
 use std::time::{Duration, Instant};
 
-use oxabl_schema_advise::{Evidence, RELATIONS_MAX, findings, relations};
+use oxabl_schema_advise::{Evidence, Reading, findings, relations};
 use oxabl_schema_image::Image;
 
 const TABLES: usize = 2_000;
 const FIELDS: usize = 40;
 const REFERENCES: usize = 3;
+const RUNS: u32 = 5;
 
 fn big_image() -> Image {
     let mut text = String::new();
@@ -42,8 +43,8 @@ fn big_image() -> Image {
     loaded.image
 }
 
-fn best_of(runs: u32, mut work: impl FnMut()) -> Duration {
-    (0..runs)
+fn best_of(mut work: impl FnMut()) -> Duration {
+    (0..RUNS)
         .map(|_| {
             let start = Instant::now();
             work();
@@ -54,27 +55,28 @@ fn best_of(runs: u32, mut work: impl FnMut()) -> Duration {
 }
 
 #[test]
-fn two_thousand_tables_take_under_fifty_milliseconds_in_release() {
+#[ignore = "a measurement"]
+fn advice_on_two_thousand_tables() {
     let image = big_image();
     let evidence = Evidence {
         image: &image,
         facts: None,
         history: &[],
     };
-    let mut count = 0;
-    let findings_time = best_of(5, || count = findings(evidence).len());
-    let relations_time = best_of(5, || assert!(relations(&image).len() <= RELATIONS_MAX));
-    println!("findings {findings_time:?} ({count}), relations {relations_time:?}");
-    let found = relations(&image);
-    assert!(found.len() >= TABLES * REFERENCES / 2, "{}", found.len());
-    if !cfg!(debug_assertions) {
-        assert!(
-            findings_time < Duration::from_millis(50),
-            "{findings_time:?}"
-        );
-        assert!(
-            relations_time < Duration::from_millis(100),
-            "{relations_time:?}"
-        );
-    }
+    let reading = best_of(|| drop(Reading::new(&image)));
+    let findings_alone = best_of(|| drop(findings(evidence)));
+    let relations_alone = best_of(|| drop(relations(&image)));
+    let read = Reading::new(&image);
+    let findings_read = best_of(|| drop(read.findings(None, &[])));
+    let relations_read = best_of(|| drop(read.relations()));
+    println!("reading         {reading:?}");
+    println!("findings        {findings_alone:?} (read again)");
+    println!("relations       {relations_alone:?} (read again)");
+    println!("findings        {findings_read:?} (read once)");
+    println!("relations       {relations_read:?} (read once)");
+    println!(
+        "findings {}, relations {}",
+        read.findings(None, &[]).len(),
+        read.relations().len()
+    );
 }

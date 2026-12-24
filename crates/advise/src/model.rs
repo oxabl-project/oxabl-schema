@@ -18,10 +18,6 @@ pub(crate) struct Model {
 pub(crate) type Check = dyn Fn(&Table, &mut Vec<Finding>) + Sync;
 
 impl Model {
-    pub(crate) fn of(image: &Image) -> Model {
-        Model::checked(image, &|_, _| {}).0
-    }
-
     /// The model, and what `check` found in each table, read and checked in parts on several threads.
     pub(crate) fn checked(image: &Image, check: &Check) -> (Model, Vec<Finding>) {
         let texts: Vec<&str> = image.objects().map(|object| object.text()).collect();
