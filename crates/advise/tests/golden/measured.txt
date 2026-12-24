@@ -1,0 +1,44 @@
+# busy database
+US005 Warning Many.ByF2: Index blocks split often
+    2000 splits for 10000 new entries. Rebuild the index or review its area.
+US006 Warning : Buffer hit ratio is low
+    It is 90.0%. Raise the buffer pool or look for table scans.
+US007 Warning : Area is nearly full
+    Data is 95% full. Add extents before it fills.
+US007 Warning : Area is nearly full
+    Sparse is 100% full. Add extents before it fills.
+US007 Warning : Area is nearly full
+    Packed is 100% full. Add extents before it fills.
+US011 Warning NextCustNum: Sequence is near its limit
+    NextCustNum is at 93%. Raise the limit or make the key INT64.
+US012 Warning : Transactions run long
+    1 run over 5 minutes, the longest 20 minutes. They hold locks and the before-image file.
+US013 Warning : Record lock waits are high
+    500 waits for 10000 locks. Shorten transactions or lock fewer records.
+US015 Warning : Tables are outside the statistics range
+    Set -tablerangesize to 50 for 28 tables. The server counts reads of the tables it covers only.
+US016 Warning : Indexes are outside the statistics range
+    Set -indexrangesize to 50 for 44 indexes. The server counts reads of the indexes it covers only.
+US001 Hint Dormant.Old: Index has no reads
+    None in 10 days. Check for month-end jobs before you drop it.
+US002 Hint Dup: Table takes most reads
+    It takes 80% of record reads. Check its queries and consider caching its rows.
+US003 Hint Dup: Table is read far more than written
+    About 500000 reads for each create. Consider caching its rows.
+US004 Hint Many: Reads may scan the table
+    200000 reads, and 97% use the primary index. Check the queries for a missing index.
+US008 Hint : Records per block is too high
+    Sparse holds 50 of 256. Blocks hold far fewer records than the area allows.
+US009 Hint : Records per block is too low
+    Packed holds 32 of 32. Blocks fill with record slots before they fill with data.
+US010 Hint : Area is Type I
+    Legacy has clusters of one block. Type II areas keep the blocks of one table together.
+US014 Hint Dup: Sessions wait on locks
+    1 wait now. Find the session that holds the record.
+# calm database forecasts
+Area Data fills up : limit Some(1000) at Some(77760000000); 0=100 86400000=101 172800000=102 259200000=103 345600000=104 432000000=105 518400000=106 604800000=107 691200000=108 777600000=109
+customer gets new records customer: limit None at None; 0=0 86400000=1000 172800000=2000 259200000=3000 345600000=4000 432000000=5000 518400000=6000 604800000=7000 691200000=8000 777600000=9000
+# growing database forecasts
+Sequence NextCustNum runs out NextCustNum: limit Some(2147483647) at Some(2592000000); 0=0 86400000=100000000 172800000=200000000 259200000=300000000 345600000=400000000 432000000=500000000 518400000=600000000 604800000=700000000 691200000=800000000 777600000=900000000 864000000=1000000000 950400000=1100000000 1036800000=1200000000 1123200000=1300000000 1209600000=1400000000 1296000000=1500000000 1382400000=1600000000 1468800000=1700000000 1555200000=1800000000 1641600000=1900000000 1728000000=2000000000 1814400000=2100000000 1900800000=2200000000 1987200000=2300000000 2073600000=2400000000 2160000000=2500000000 2246400000=2600000000 2332800000=2700000000 2419200000=2800000000 2505600000=2900000000 2592000000=3000000000
+Area Data fills up : limit Some(100000) at Some(8596800000); 0=500 86400000=1500 172800000=2500 259200000=3500 345600000=4500 432000000=5500 518400000=6500 604800000=7500 691200000=8500 777600000=9500 864000000=10500 950400000=11500 1036800000=12500 1123200000=13500 1209600000=14500 1296000000=15500 1382400000=16500 1468800000=17500 1555200000=18500 1641600000=19500 1728000000=20500 1814400000=21500 1900800000=22500 1987200000=23500 2073600000=24500 2160000000=25500 2246400000=26500 2332800000=27500 2419200000=28500 2505600000=29500 2592000000=30500
+customer gets new records customer: limit None at None; 0=0 86400000=1000 172800000=2000 259200000=3000 345600000=4000 432000000=5000 518400000=6000 604800000=7000 691200000=8000 777600000=9000 864000000=10000 950400000=11000 1036800000=12000 1123200000=13000 1209600000=14000 1296000000=15000 1382400000=16000 1468800000=17000 1555200000=18000 1641600000=19000 1728000000=20000 1814400000=21000 1900800000=22000 1987200000=23000 2073600000=24000 2160000000=25000 2246400000=26000 2332800000=27000 2419200000=28000 2505600000=29000 2592000000=30000

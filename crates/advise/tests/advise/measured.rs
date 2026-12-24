@@ -61,7 +61,7 @@ fn size(table: &str, area: &str, records: u64) -> TableSize {
 }
 
 /// A quiet database at `day`, restarted `restarted_days` ago.
-fn calm(day: u64, restarted_days: u64) -> Telemetry {
+pub fn calm(day: u64, restarted_days: u64) -> Telemetry {
     let up = restarted_days * DAY_S;
     let growth = day * 1_000;
     Telemetry {
@@ -82,7 +82,7 @@ fn calm(day: u64, restarted_days: u64) -> Telemetry {
     }
 }
 
-fn busy_end() -> Telemetry {
+pub fn busy_end() -> Telemetry {
     let mut end = calm(10, 10);
     end.activity = Activity {
         logical_reads: 2_000_000,
@@ -127,7 +127,7 @@ fn busy_end() -> Telemetry {
     end
 }
 
-fn busy_start() -> Telemetry {
+pub fn busy_start() -> Telemetry {
     let mut start = calm(0, 10);
     start.tables = vec![
         table_activity("Dup", 0, 0),
@@ -234,7 +234,7 @@ fn short_windows_say_nothing_about_rates_or_unused_indexes() {
     assert!(!codes(&hour).contains("US001"));
 }
 
-fn growing(days: u64, per_day: u64, limit: u64) -> Vec<Telemetry> {
+pub fn growing(days: u64, per_day: u64, limit: u64) -> Vec<Telemetry> {
     (0..=days)
         .map(|day| {
             let mut sample = calm(day, day + 1);
@@ -252,7 +252,7 @@ fn growing(days: u64, per_day: u64, limit: u64) -> Vec<Telemetry> {
         .collect()
 }
 
-fn forecast_of(history: &[Telemetry]) -> Vec<oxabl_schema_api::Forecast> {
+pub fn forecast_of(history: &[Telemetry]) -> Vec<oxabl_schema_api::Forecast> {
     forecasts(Evidence {
         image: &dirty(),
         facts: None,

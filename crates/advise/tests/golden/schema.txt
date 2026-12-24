@@ -1,0 +1,192 @@
+# dirty schema
+FD001 Problem Wider1001: Table has too many fields
+    It has 1001. Split it, as a table holds at most 1,000 fields.
+FD003 Problem Mand.Level: Mandatory field starts unknown
+    New records fail until a value is set. Give the field an initial value.
+FD011 Problem Dup: Dump name is used twice
+    same is used by Dup, Shared. Give each table its own.
+IX008 Problem Offline.Pk: Primary index is inactive
+    Queries lose their default path. Activate it or pick another primary index.
+IX009 Problem Wide.Pk: Index has too many fields
+    It has 17 fields. Split it, as an index holds at most 16 fields.
+NM001 Problem Locked: OpenEdge refuses this name
+    Rename it, as the Data Dictionary does not load an ABL reserved word as a name.
+    fix: Rename { object: ObjectName { kind: Table, table: None, name: "Locked" }, new_name: "Locked1" }
+NM001 Problem Shared: OpenEdge refuses this name
+    Rename it, as the Data Dictionary does not load an ABL reserved word as a name.
+    fix: Rename { object: ObjectName { kind: Table, table: None, name: "Shared" }, new_name: "Shared1" }
+NM001 Problem Cut.Label: OpenEdge refuses this name
+    Rename it, as the Data Dictionary does not load an ABL reserved word as a name.
+    fix: Rename { object: ObjectName { kind: Field, table: Some("Cut"), name: "Label" }, new_name: "Label1" }
+NM001 Problem Dormant.Old: OpenEdge refuses this name
+    Rename it, as the Data Dictionary does not load an ABL reserved word as a name.
+    fix: Rename { object: ObjectName { kind: Index, table: Some("Dormant"), name: "Old" }, new_name: "Old1" }
+NM001 Problem Keywords.Where: OpenEdge refuses this name
+    Rename it, as the Data Dictionary does not load an ABL reserved word as a name.
+    fix: Rename { object: ObjectName { kind: Field, table: Some("Keywords"), name: "Where" }, new_name: "Where1" }
+AR001 Warning Ledger: Object is in the Schema Area
+    The table is there. Move it to an area of its own.
+FD006 Warning Cut: Maximum width is below the format
+    May cut values: Label. Raise the maximum width to fit the format.
+    fix: Set { object: ObjectName { kind: Field, table: Some("Cut"), name: "Label" }, attribute: AttributeEdit { keyword: "MAX-WIDTH", value: Some("80") } }
+FD006 Warning Long: Maximum width is below the format
+    May cut values: Big. Raise the maximum width to fit the format.
+    fix: Set { object: ObjectName { kind: Field, table: Some("Long"), name: "Big" }, attribute: AttributeEdit { keyword: "MAX-WIDTH", value: Some("4000") } }
+IX001 Warning Dup.ByA: Index repeats another index
+    Pk covers it. Drop it to save space and speed up writes.
+    fix: Remove { object: ObjectName { kind: Index, table: Some("Dup"), name: "ByA" } }
+IX002 Warning Many: Table has many indexes
+    It has 13. Drop the indexes that no query needs.
+IX004 Warning NoKey: Table has no unique index
+    Add a unique key so each record can be found.
+IX004 Warning Offline: Table has no unique index
+    Add a unique key so each record can be found.
+IX006 Warning Bare: Table has no index of its own
+    Reads scan the whole table. Add an index on the key fields.
+IX010 Warning Long.ByBig: Index entry may be too long
+    An entry may reach 1802 bytes. Shorten the fields or their widths, as entries near 2,000 bytes fail.
+NM003 Warning ThisTableNameIsMuchTooLongForTheDictionary: Name is longer than 32 characters
+    Over 32: ThisTableNameIsMuchTooLongForTheDictionary. Shorten it, as the dictionary and SQL refuse it.
+SQ001 Warning Customer: Integer key may run out
+    Fed by a sequence: CustNum (NextCustNum). Make the field INT64, as its sequence has no 32-bit limit.
+    fix: Replace { object: ObjectName { kind: Table, table: None, name: "Customer" }, df: "ADD TABLE \"Customer\"\n  AREA \"Data\"\n\nADD FIELD \"CustNum\" OF \"Customer\" AS int64 \n  FORMAT \"->,>>>,>>9\"\n  INITIAL \"0\"\n  MAX-WIDTH 4\n\nADD INDEX \"Pk\" ON \"Customer\" \n  AREA \"Idx\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"CustNum\" ASCENDING \n\n" }
+AR002 Hint : Table and indexes share an area
+    1 of 28 tables, such as Shared. Keep the indexes in an area of their own.
+AR003 Hint : Large object shares the table area
+    1 of 28 tables, such as Docs. Give large objects an area of their own.
+FD002 Hint Wider501: Table has too many fields for SQL
+    It has 501. SQL reads at most 500 fields of a table.
+FD004 Hint Trig: Trigger has no checksum
+    1 trigger without one. Compile the trigger program again.
+FD005 Hint Narrow: Text field has no useful width
+    Default width: Code. Set a format that fits the data.
+FD007 Hint : Fields have no label
+    1572 of 1572 fields have none. Labels name fields in screens and reports.
+FD008 Hint : Fields have no description
+    1572 of 1572 fields have none. Descriptions help the next person who reads the schema.
+FD009 Hint : Tables have no description
+    28 of 28 tables have none. Descriptions help the next person who reads the schema.
+FD010 Hint : Tables have no dump name
+    26 of 28 tables have none. Dump names keep data files predictable.
+FD012 Hint Typed: Dates or numbers may be kept as text
+    Names suggest dates or numbers: OrderDate. Check the types, as typed fields sort and compare correctly.
+FD013 Hint Memo: Text may need a word index
+    May be searched: Notes. Word searches on these fields read every record.
+    fix: Add { df: "ADD INDEX \"NotesWord\" ON \"Memo\" \n  AREA \"Idx\"\n  WORD\n  INDEX-FIELD \"Notes\" ASCENDING \n\n" }
+IX003 Hint Flags.ByActive: Index starts with a yes/no field
+    Two values split the rows poorly. Start with a more selective field.
+IX005 Hint PrimNU.ByA: Primary index is not unique
+    A unique primary index makes lookups exact.
+IX007 Hint Dormant.Old: Index is inactive
+    It is not kept up to date. Rebuild it or drop it.
+NM002 Hint : Names have hyphens
+    1 of 1644 names have one. SQL reads hyphens as underscores, so two names can collide.
+NM004 Hint : Field name starts another field name
+    4 of 28 tables, such as Clash, Wide and Wider1001. Abbreviated names in code may pick the wrong field.
+SC001 Hint Users.Password: Field may hold a secret
+    Password looks like a password. Check that it is hashed or encrypted.
+SC002 Hint Locked: Table is frozen
+    The dictionary blocks changes to it. Unfreeze it before a migration.
+# sports schema
+IX001 Warning Warehouse.warehousename: Index repeats another index
+    warehousename2 covers it. Drop it to save space and speed up writes.
+    fix: Remove { object: ObjectName { kind: Index, table: Some("Warehouse"), name: "warehousename" } }
+IX004 Warning Feedback: Table has no unique index
+    Add a unique key so each record can be found.
+IX006 Warning InventoryTrans: Table has no index of its own
+    Reads scan the whole table. Add an index on the key fields.
+SQ001 Warning Benefits: Integer key may run out
+    Fed by a sequence: EmpNum (NextEmpNum). Make the field INT64, as its sequence has no 32-bit limit.
+    fix: Replace { object: ObjectName { kind: Table, table: None, name: "Benefits" }, df: "ADD TABLE \"Benefits\"\n  AREA \"Employee\"\n  DESCRIPTION \"The benefits table contains employee benefits.\"\n  DUMP-NAME \"benefits\"\n\nADD FIELD \"EmpNum\" OF \"Benefits\" AS int64 \n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"Emp No\"\n  POSITION 2\n  MAX-WIDTH 4\n  VALEXP \"CAN-FIND(employee OF benefits)\"\n  VALMSG \"Employee must exist.\"\n  HELP \"Please enter the Emp Number\"\n  ORDER 10\n\nADD FIELD \"HealthCare\" OF \"Benefits\" AS character \n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  LABEL \"Health Care\"\n  POSITION 3\n  MAX-WIDTH 16\n  HELP \"Please enter the Health Care field.\"\n  LENGTH 0\n  ORDER 20\n\nADD FIELD \"LifeInsurance\" OF \"Benefits\" AS integer \n  FORMAT \"$>>,>>>,>>>\"\n  INITIAL \"0\"\n  LABEL \"Life Insurance\"\n  POSITION 4\n  MAX-WIDTH 4\n  HELP \"Please enter the Life Insurance field.\"\n  ORDER 30\n\nADD FIELD \"Pension401K\" OF \"Benefits\" AS integer \n  FORMAT \">>,>>9\"\n  INITIAL \"0\"\n  LABEL \"Pension401K\"\n  POSITION 5\n  MAX-WIDTH 4\n  HELP \"Please enter the 401K field.\"\n  ORDER 40\n\nADD FIELD \"StockPurchase\" OF \"Benefits\" AS integer \n  FORMAT \">>,>>9\"\n  INITIAL \"0\"\n  LABEL \"Stock Purchase\"\n  POSITION 6\n  MAX-WIDTH 4\n  HELP \"Please enter the Stock Purchase field.\"\n  ORDER 50\n\nADD FIELD \"MedicalSpending\" OF \"Benefits\" AS integer \n  FORMAT \">>,>>9\"\n  INITIAL \"0\"\n  LABEL \"Medical Spending\"\n  POSITION 7\n  MAX-WIDTH 4\n  HELP \"Please enter the Medical Spending field.\"\n  ORDER 60\n\nADD FIELD \"DependentCare\" OF \"Benefits\" AS integer \n  FORMAT \">>,>>9\"\n  INITIAL \"0\"\n  LABEL \"Dependent Care\"\n  POSITION 8\n  MAX-WIDTH 4\n  HELP \"Please enter the dependent care field.\"\n  ORDER 70\n  FIELD-TRIGGER \"Assign\" NO-OVERRIDE PROCEDURE \"benefits-dependant-care-assign.p\" CRC \"?\" \n\nADD INDEX \"EmpNo\" ON \"Benefits\" \n  AREA \"Employee\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"EmpNum\" ASCENDING \n\n" }
+SQ001 Warning Bin: Integer key may run out
+    Fed by a sequence: BinNum (NextBinNum). Make the field INT64, as its sequence has no 32-bit limit.
+    fix: Replace { object: ObjectName { kind: Table, table: None, name: "Bin" }, df: "ADD TABLE \"Bin\"\n  AREA \"Inventory\"\n  DESCRIPTION \"The bin table is used to represent the bins in each warehouse that contain items.\"\n  DUMP-NAME \"bin\"\n  TABLE-TRIGGER \"CREATE\" NO-OVERRIDE PROCEDURE \"sports2000trgs/crbin.p\" CRC \"60448\" \n\nADD FIELD \"WarehouseNum\" OF \"Bin\" AS integer \n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"Warehouse Num\"\n  POSITION 2\n  MAX-WIDTH 4\n  VALEXP \"CAN-FIND(warehouse OF bin)\"\n  VALMSG \"Warehouse must exist.\"\n  HELP \"Please Enter the Warehouse Number.\"\n  ORDER 10\n\nADD FIELD \"Itemnum\" OF \"Bin\" AS integer \n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"Item Num\"\n  POSITION 3\n  MAX-WIDTH 4\n  VALEXP \"CAN-FIND(item OF bin)\"\n  VALMSG \"Item must be on file\"\n  HELP \"Please enter an item number.\"\n  ORDER 20\n\nADD FIELD \"Qty\" OF \"Bin\" AS integer \n  FORMAT \"->>>>9\"\n  INITIAL \"0\"\n  LABEL \"Qty\"\n  POSITION 4\n  MAX-WIDTH 4\n  HELP \"Please enter a quantity.\"\n  ORDER 30\n\nADD FIELD \"BinNum\" OF \"Bin\" AS int64 \n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"Bin Num\"\n  POSITION 5\n  MAX-WIDTH 4\n  HELP \"Please enter a bin number\"\n  ORDER 40\n\nADD FIELD \"BinName\" OF \"Bin\" AS character \n  FORMAT \"x(30)\"\n  INITIAL \"\"\n  LABEL \"?\"\n  POSITION 6\n  MAX-WIDTH 60\n  HELP \"Please enter a bin name\"\n  ORDER 50\n\nADD INDEX \"BinNum\" ON \"Bin\" \n  AREA \"Inventory\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"BinNum\" ASCENDING \n\nADD INDEX \"ItemNum\" ON \"Bin\" \n  AREA \"Inventory\"\n  INDEX-FIELD \"Itemnum\" ASCENDING \n\nADD INDEX \"WarehouseNumItemNum\" ON \"Bin\" \n  AREA \"Inventory\"\n  INDEX-FIELD \"WarehouseNum\" ASCENDING \n  INDEX-FIELD \"Itemnum\" ASCENDING \n\n" }
+SQ001 Warning Customer: Integer key may run out
+    Fed by a sequence: CustNum (NextCustNum). Make the field INT64, as its sequence has no 32-bit limit.
+    fix: Replace { object: ObjectName { kind: Table, table: None, name: "Customer" }, df: "ADD TABLE \"Customer\"\n  AREA \"Cust_Data\"\n  DESCRIPTION \"The customer table contains customer  information including  balance and address.\"\n  DUMP-NAME \"customer\"\n  TABLE-TRIGGER \"CREATE\" NO-OVERRIDE PROCEDURE \"sports2000trgs/crcust.p\" CRC \"?\" \n  TABLE-TRIGGER \"DELETE\" NO-OVERRIDE PROCEDURE \"sports2000trgs/delcust.p\" CRC \"?\" \n\nADD FIELD \"CustNum\" OF \"Customer\" AS int64 \n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  LABEL \"Cust Num\"\n  POSITION 2\n  MAX-WIDTH 4\n  VALEXP \"custnum > 0\"\n  VALMSG \"Customer number must be greater than zero\"\n  HELP \"Please enter a customer number.\"\n  ORDER 10\n\nADD FIELD \"Name\" OF \"Customer\" AS character \n  FORMAT \"x(30)\"\n  INITIAL \"\"\n  LABEL \"Name\"\n  POSITION 3\n  MAX-WIDTH 60\n  HELP \"Please enter a name.\"\n  ORDER 30\n\nADD FIELD \"Address\" OF \"Customer\" AS character \n  FORMAT \"x(35)\"\n  INITIAL \"\"\n  LABEL \"Address\"\n  POSITION 4\n  MAX-WIDTH 70\n  HELP \"Please enter an address.\"\n  ORDER 40\n\nADD FIELD \"Address2\" OF \"Customer\" AS character \n  FORMAT \"x(35)\"\n  INITIAL \"\"\n  LABEL \"Address2\"\n  POSITION 5\n  MAX-WIDTH 70\n  HELP \"Please enter an address.\"\n  ORDER 50\n\nADD FIELD \"City\" OF \"Customer\" AS character \n  FORMAT \"x(25)\"\n  INITIAL \"\"\n  LABEL \"City\"\n  POSITION 6\n  MAX-WIDTH 50\n  HELP \"Please enter a city.\"\n  ORDER 60\n\nADD FIELD \"State\" OF \"Customer\" AS character \n  DESCRIPTION \"Label/Valexp/Valmsg/Help are set based on value of NON-US field!\"\n  FORMAT \"x(20)\"\n  INITIAL \"\"\n  LABEL \"State\"\n  POSITION 7\n  MAX-WIDTH 40\n  HELP \"Please enter standard state abbreviation.\"\n  ORDER 70\n\nADD FIELD \"Country\" OF \"Customer\" AS character \n  FORMAT \"x(20)\"\n  INITIAL \"USA\"\n  LABEL \"Country\"\n  POSITION 8\n  MAX-WIDTH 40\n  HELP \"Please enter a country.\"\n  ORDER 15\n\nADD FIELD \"Phone\" OF \"Customer\" AS character \n  DESCRIPTION \"Format/Label/Help based on status of NON-US field.\"\n  FORMAT \"x(20)\"\n  INITIAL \"\"\n  LABEL \"Phone\"\n  POSITION 9\n  MAX-WIDTH 40\n  HELP \"Please enter a phone number\"\n  ORDER 115\n\nADD FIELD \"Contact\" OF \"Customer\" AS character \n  FORMAT \"x(30)\"\n  INITIAL \"\"\n  LABEL \"Contact\"\n  POSITION 10\n  MAX-WIDTH 60\n  HELP \"Please enter a contact.\"\n  ORDER 110\n\nADD FIELD \"SalesRep\" OF \"Customer\" AS character \n  FORMAT \"x(4)\"\n  INITIAL \"\"\n  LABEL \"Sales Rep\"\n  POSITION 11\n  MAX-WIDTH 8\n  VALEXP \"CAN-FIND(Salesrep OF Customer)\"\n  VALMSG \"The Sales Rep's name you've entered must exist in the Salesrep table.\"\n  HELP \"Please Enter a Sales Rep.\"\n  ORDER 125\n\nADD FIELD \"Comments\" OF \"Customer\" AS character \n  FORMAT \"x(80)\"\n  INITIAL \"\"\n  LABEL \"Comments\"\n  POSITION 12\n  MAX-WIDTH 160\n  HELP \"Please enter comments.\"\n  ORDER 180\n\nADD FIELD \"CreditLimit\" OF \"Customer\" AS decimal \n  DESCRIPTION \"Maximum credit\"\n  FORMAT \"->,>>>,>>9\"\n  INITIAL \"1500\"\n  LABEL \"Credit Limit\"\n  POSITION 13\n  MAX-WIDTH 17\n  VALEXP \"CreditLimit >= 0 AND CreditLimit <= 9999999\"\n  VALMSG \"Credit Limit must be >= 0 and <= 9,999,999\"\n  HELP \"Please enter a Credit Limit.\"\n  DECIMALS 2\n  ORDER 130\n\nADD FIELD \"Balance\" OF \"Customer\" AS decimal \n  FORMAT \"->,>>>,>>9.99\"\n  INITIAL \"0\"\n  LABEL \"Balance\"\n  POSITION 14\n  MAX-WIDTH 17\n  HELP \"Please enter a balance.\"\n  DECIMALS 2\n  ORDER 140\n\nADD FIELD \"Terms\" OF \"Customer\" AS character \n  FORMAT \"x(20)\"\n  INITIAL \"Net30\"\n  LABEL \"Terms\"\n  POSITION 15\n  MAX-WIDTH 40\n  HELP \"Please enter terms\"\n  ORDER 150\n\nADD FIELD \"Discount\" OF \"Customer\" AS integer \n  FORMAT \">>9%\"\n  INITIAL \"0\"\n  LABEL \"Discount\"\n  POSITION 16\n  MAX-WIDTH 4\n  VALEXP \"Discount >= 0\"\n  VALMSG \"Discount must be greater or equal to 0\"\n  HELP \"Please enter a percentage from 0 to 100.\"\n  ORDER 170\n\nADD FIELD \"PostalCode\" OF \"Customer\" AS character \n  DESCRIPTION \"Format/Label/Help Message based on status of NON-US field.\"\n  FORMAT \"x(10)\"\n  INITIAL \"\"\n  LABEL \"Postal Code\"\n  POSITION 17\n  MAX-WIDTH 20\n  HELP \"Please enter the appropriate Postal Code.\"\n  ORDER 80\n\nADD FIELD \"Fax\" OF \"Customer\" AS character \n  DESCRIPTION \"Format/Label/Help based on status of NON-US field.\"\n  FORMAT \"x(20)\"\n  INITIAL \"\"\n  LABEL \"Fax\"\n  POSITION 18\n  MAX-WIDTH 40\n  HELP \"Please enter a fax number.\"\n  ORDER 190\n\nADD FIELD \"EmailAddress\" OF \"Customer\" AS character \n  FORMAT \"x(50)\"\n  INITIAL \"\"\n  LABEL \"Email\"\n  POSITION 19\n  MAX-WIDTH 100\n  HELP \"Please enter an full Internet Email Address.\"\n  LENGTH 0\n  ORDER 200\n\nADD INDEX \"CustNum\" ON \"Customer\" \n  AREA \"Cust_Index\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"CustNum\" ASCENDING \n\nADD INDEX \"Comments\" ON \"Customer\" \n  AREA \"Cust_Index\"\n  WORD\n  INDEX-FIELD \"Comments\" ASCENDING \n\nADD INDEX \"CountryPost\" ON \"Customer\" \n  AREA \"Cust_Index\"\n  INDEX-FIELD \"Country\" ASCENDING \n  INDEX-FIELD \"PostalCode\" ASCENDING \n\nADD INDEX \"Name\" ON \"Customer\" \n  AREA \"Cust_Index\"\n  INDEX-FIELD \"Name\" ASCENDING \n\nADD INDEX \"SalesRep\" ON \"Customer\" \n  AREA \"Cust_Index\"\n  INDEX-FIELD \"SalesRep\" ASCENDING \n\n" }
+SQ001 Warning Employee: Integer key may run out
+    Fed by a sequence: EmpNum (NextEmpNum). Make the field INT64, as its sequence has no 32-bit limit.
+    fix: Replace { object: ObjectName { kind: Table, table: None, name: "Employee" }, df: "ADD TABLE \"Employee\"\n  AREA \"Employee\"\n  DESCRIPTION \"The employee table stores employee information including name and address\"\n  DUMP-NAME \"employee\"\n  TABLE-TRIGGER \"CREATE\" NO-OVERRIDE PROCEDURE \"sports2000trgs/cremp.p\" CRC \"56825\" \n\nADD FIELD \"LastName\" OF \"Employee\" AS character \n  FORMAT \"x(25)\"\n  INITIAL \"\"\n  LABEL \"Last Name\"\n  POSITION 2\n  MAX-WIDTH 50\n  HELP \"Please enter the last name.\"\n  LENGTH 0\n  ORDER 10\n\nADD FIELD \"FirstName\" OF \"Employee\" AS character \n  FORMAT \"x(15)\"\n  INITIAL \"\"\n  LABEL \"First Name\"\n  POSITION 3\n  MAX-WIDTH 30\n  HELP \"Please enter the First Name.\"\n  LENGTH 0\n  ORDER 20\n\nADD FIELD \"Address\" OF \"Employee\" AS character \n  FORMAT \"x(35)\"\n  INITIAL \"\"\n  LABEL \"Address\"\n  POSITION 4\n  MAX-WIDTH 70\n  HELP \"Please enter the address\"\n  LENGTH 0\n  ORDER 30\n\nADD FIELD \"Address2\" OF \"Employee\" AS character \n  FORMAT \"x(35)\"\n  INITIAL \"\"\n  LABEL \"Address2\"\n  POSITION 5\n  MAX-WIDTH 70\n  HELP \"Please enter the address.\"\n  LENGTH 0\n  ORDER 40\n\nADD FIELD \"City\" OF \"Employee\" AS character \n  FORMAT \"x(25)\"\n  INITIAL \"\"\n  LABEL \"City\"\n  POSITION 6\n  MAX-WIDTH 50\n  HELP \"Please enter the city.\"\n  LENGTH 0\n  ORDER 50\n\nADD FIELD \"State\" OF \"Employee\" AS character \n  FORMAT \"x(20)\"\n  INITIAL \"\"\n  LABEL \"State\"\n  POSITION 7\n  MAX-WIDTH 40\n  HELP \"Please enter a State.\"\n  LENGTH 0\n  ORDER 60\n\nADD FIELD \"PostalCode\" OF \"Employee\" AS character \n  FORMAT \"x(10)\"\n  INITIAL \"\"\n  LABEL \"Postal Code\"\n  POSITION 8\n  MAX-WIDTH 20\n  HELP \"Please enter the Postal Code.\"\n  LENGTH 0\n  ORDER 70\n\nADD FIELD \"DeptCode\" OF \"Employee\" AS character \n  FORMAT \"x(3)\"\n  INITIAL \"\"\n  LABEL \"Dept Code\"\n  POSITION 9\n  MAX-WIDTH 6\n  VALEXP \"CAN-FIND(department of employee)\"\n  VALMSG \"Department must exist.\"\n  HELP \"Please enter the Dept Code\"\n  LENGTH 0\n  ORDER 80\n\nADD FIELD \"Position\" OF \"Employee\" AS character \n  FORMAT \"x(20)\"\n  INITIAL \"\"\n  LABEL \"Position\"\n  POSITION 10\n  MAX-WIDTH 40\n  HELP \"Please enter the position.\"\n  LENGTH 0\n  ORDER 90\n\nADD FIELD \"HomePhone\" OF \"Employee\" AS character \n  FORMAT \"x(20)\"\n  INITIAL \"\"\n  LABEL \"Home Phone\"\n  POSITION 11\n  MAX-WIDTH 40\n  HELP \"Please enter the home phone.\"\n  LENGTH 0\n  ORDER 75\n\nADD FIELD \"WorkPhone\" OF \"Employee\" AS character \n  FORMAT \"x(20)\"\n  INITIAL \"\"\n  LABEL \"Work Phone\"\n  POSITION 12\n  MAX-WIDTH 40\n  HELP \"Please enter work phone number\"\n  LENGTH 0\n  ORDER 76\n\nADD FIELD \"VacationDaysLeft\" OF \"Employee\" AS integer \n  FORMAT \">>9\"\n  INITIAL \"0\"\n  LABEL \"Vacation Days Left\"\n  POSITION 13\n  MAX-WIDTH 4\n  HELP \"Please enter Vacation Days Left.\"\n  ORDER 100\n\nADD FIELD \"SickDaysLeft\" OF \"Employee\" AS integer \n  FORMAT \">>9\"\n  INITIAL \"0\"\n  LABEL \"Sick Days Left\"\n  POSITION 14\n  MAX-WIDTH 4\n  HELP \"Please enter Sick Days Left.\"\n  ORDER 110\n\nADD FIELD \"EmpNum\" OF \"Employee\" AS int64 \n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"Emp No\"\n  POSITION 15\n  MAX-WIDTH 4\n  HELP \"Please enter the Emp Num\"\n  ORDER 5\n\nADD FIELD \"StartDate\" OF \"Employee\" AS date \n  FORMAT \"99/99/9999\"\n  INITIAL ?\n  LABEL \"Start Date\"\n  POSITION 16\n  MAX-WIDTH 4\n  HELP \"Please enter a Start Date\"\n  ORDER 98\n\nADD FIELD \"Birthdate\" OF \"Employee\" AS date \n  FORMAT \"99/99/9999\"\n  INITIAL ?\n  LABEL \"Birthdate\"\n  POSITION 17\n  MAX-WIDTH 4\n  HELP \"Please enter the birth date.\"\n  ORDER 97\n\nADD FIELD \"BirthdatetimeTZ\" OF \"Employee\" AS datetime-tz \n  FORMAT \"99/99/9999 HH:MM:SS.SSS+HH:MM \"\n  INITIAL \"now\"\n  LABEL \"Birthdate\"\n  POSITION 18\n  MAX-WIDTH 4\n  HELP \"Please enter the birth date.\"\n  ORDER 99\n\nADD INDEX \"EmpNo\" ON \"Employee\" \n  AREA \"Employee\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"EmpNum\" ASCENDING \n\nADD INDEX \"DeptCode\" ON \"Employee\" \n  AREA \"Employee\"\n  INDEX-FIELD \"DeptCode\" ASCENDING \n\nADD INDEX \"Name\" ON \"Employee\" \n  AREA \"Employee\"\n  UNIQUE\n  INDEX-FIELD \"LastName\" ASCENDING \n  INDEX-FIELD \"FirstName\" ASCENDING \n\n" }
+SQ001 Warning Item: Integer key may run out
+    Fed by a sequence: Itemnum (NextItemNum). Make the field INT64, as its sequence has no 32-bit limit.
+    fix: Replace { object: ObjectName { kind: Table, table: None, name: "Item" }, df: "ADD TABLE \"Item\"\n  AREA \"Inventory\"\n  DESCRIPTION \"The item table provides a quick reference for items in stock and quantity on-hand.\"\n  VALEXP \"NOT (CAN-FIND(FIRST orderline OF item))\"\n  VALMSG \"Cannot delete Item, order-line records exist with this item\"\n  DUMP-NAME \"item\"\n  TABLE-TRIGGER \"CREATE\" NO-OVERRIDE PROCEDURE \"sports2000trgs/critem.p\" CRC \"?\" \n  TABLE-TRIGGER \"DELETE\" NO-OVERRIDE PROCEDURE \"sports2000trgs/delitem.p\" CRC \"32704\" \n  TABLE-TRIGGER \"WRITE\" NO-OVERRIDE PROCEDURE \"sports2000trgs/writem.p\" CRC \"?\" \n\nADD FIELD \"Itemnum\" OF \"Item\" AS int64 \n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"Item Num\"\n  POSITION 2\n  MAX-WIDTH 4\n  VALEXP \"itemnum >= 0\"\n  VALMSG \"Item number must be greater or equal to 0\"\n  HELP \"Please enter the item  number .\"\n  ORDER 10\n\nADD FIELD \"ItemName\" OF \"Item\" AS character \n  FORMAT \"x(25)\"\n  INITIAL \"\"\n  LABEL \"Item Name\"\n  POSITION 3\n  MAX-WIDTH 50\n  HELP \"Please enter an item name.\"\n  ORDER 20\n\nADD FIELD \"CatPage\" OF \"Item\" AS integer \n  FORMAT \">>9\"\n  INITIAL \"0\"\n  LABEL \"Cat Page\"\n  POSITION 4\n  MAX-WIDTH 4\n  HELP \"Please enter a catalog page\"\n  ORDER 100\n\nADD FIELD \"Price\" OF \"Item\" AS decimal \n  FORMAT \"->,>>>,>>9.99\"\n  INITIAL \"0\"\n  LABEL \"Price\"\n  POSITION 5\n  MAX-WIDTH 17\n  HELP \"Please enter a Price.\"\n  DECIMALS 2\n  ORDER 22\n\nADD FIELD \"CatDescription\" OF \"Item\" AS character \n  FORMAT \"X(200)\"\n  INITIAL \"\"\n  LABEL \"Cat-Description\"\n  POSITION 6\n  MAX-WIDTH 400\n  VIEW-AS \"VIEW-AS EDITOR SIZE 41 by 5 SCROLLBAR-VERTICAL \"\n  HELP \"Please enter a description.\"\n  ORDER 110\n\nADD FIELD \"Onhand\" OF \"Item\" AS integer \n  FORMAT \"->>>>9\"\n  INITIAL \"0\"\n  LABEL \"On Hand\"\n  POSITION 7\n  MAX-WIDTH 4\n  HELP \"Please enter On Hand Qty\"\n  ORDER 50\n\nADD FIELD \"Allocated\" OF \"Item\" AS integer \n  FORMAT \"->>>>9\"\n  INITIAL \"0\"\n  LABEL \"Allocated\"\n  POSITION 8\n  MAX-WIDTH 4\n  HELP \"Please enter allocated\"\n  ORDER 60\n\nADD FIELD \"ReOrder\" OF \"Item\" AS integer \n  FORMAT \"->>>>9\"\n  INITIAL \"0\"\n  LABEL \"Re Order\"\n  POSITION 9\n  MAX-WIDTH 4\n  HELP \"Please enter reorder qty\"\n  ORDER 80\n\nADD FIELD \"OnOrder\" OF \"Item\" AS integer \n  FORMAT \"->>>>9\"\n  INITIAL \"0\"\n  LABEL \"On Order\"\n  POSITION 10\n  MAX-WIDTH 4\n  HELP \"Please enter On Order Qty\"\n  ORDER 90\n\nADD FIELD \"Category1\" OF \"Item\" AS character \n  FORMAT \"x(30)\"\n  INITIAL \"\"\n  LABEL \"Category1\"\n  POSITION 11\n  MAX-WIDTH 60\n  HELP \"Please enter a category\"\n  LENGTH 0\n  ORDER 120\n\nADD FIELD \"Category2\" OF \"Item\" AS character \n  FORMAT \"x(30)\"\n  INITIAL \"\"\n  LABEL \"Category2\"\n  POSITION 12\n  MAX-WIDTH 60\n  HELP \"Please enter a category\"\n  LENGTH 0\n  ORDER 130\n\nADD FIELD \"Special\" OF \"Item\" AS character \n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  LABEL \"Special\"\n  POSITION 13\n  MAX-WIDTH 16\n  HELP \"Please enter special information\"\n  LENGTH 0\n  ORDER 140\n\nADD FIELD \"Weight\" OF \"Item\" AS decimal \n  FORMAT \"->>,>>9.99\"\n  INITIAL \"0\"\n  LABEL \"Weight\"\n  POSITION 14\n  MAX-WIDTH 17\n  HELP \"Please enter weight.\"\n  DECIMALS 2\n  ORDER 150\n\nADD FIELD \"Minqty\" OF \"Item\" AS integer \n  FORMAT \"->>>>9\"\n  INITIAL \"0\"\n  LABEL \"Min Qty\"\n  POSITION 15\n  MAX-WIDTH 4\n  HELP \"Please enter a min qty\"\n  ORDER 160\n\nADD INDEX \"ItemNum\" ON \"Item\" \n  AREA \"Inventory\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"Itemnum\" ASCENDING \n\nADD INDEX \"CatDescription\" ON \"Item\" \n  AREA \"Inventory\"\n  WORD\n  INDEX-FIELD \"CatDescription\" ASCENDING \n\nADD INDEX \"Category2ItemName\" ON \"Item\" \n  AREA \"Inventory\"\n  INDEX-FIELD \"Category2\" ASCENDING \n  INDEX-FIELD \"ItemName\" ASCENDING \n\nADD INDEX \"CategoryItemName\" ON \"Item\" \n  AREA \"Inventory\"\n  INDEX-FIELD \"Category1\" ASCENDING \n  INDEX-FIELD \"ItemName\" ASCENDING \n\nADD INDEX \"ItemName\" ON \"Item\" \n  AREA \"Inventory\"\n  WORD\n  INDEX-FIELD \"ItemName\" ASCENDING \n\n" }
+SQ001 Warning LocalDefault: Integer key may run out
+    Fed by a sequence: LocalDefNum (NextLocalDefNum). Make the field INT64, as its sequence has no 32-bit limit.
+    fix: Replace { object: ObjectName { kind: Table, table: None, name: "LocalDefault" }, df: "ADD TABLE \"LocalDefault\"\n  AREA \"Misc\"\n  DESCRIPTION \"The local default table contains default information for the application.\"\n  VALEXP \"NOT (CAN-FIND(FIRST Customer WHERE Customer.Country = \n   LocalDefault.Country))\"\n  VALMSG \"This record cannot be deleted if used in at least one Customer record.\"\n  DUMP-NAME \"localdef\"\n  TABLE-TRIGGER \"CREATE\" NO-OVERRIDE PROCEDURE \"sports2000trgs/crlocdef.p\" CRC \"46017\" \n\nADD FIELD \"Country\" OF \"LocalDefault\" AS character \n  FORMAT \"x(20)\"\n  INITIAL \"\"\n  LABEL \"Country\"\n  POSITION 2\n  MAX-WIDTH 40\n  HELP \"Please enter the Country.\"\n  ORDER 10\n\nADD FIELD \"Region1Label\" OF \"LocalDefault\" AS character \n  FORMAT \"x(15)\"\n  INITIAL \"\"\n  LABEL \"Region1 Label\"\n  POSITION 3\n  MAX-WIDTH 30\n  HELP \"Please enter region one label\"\n  ORDER 20\n\nADD FIELD \"Region2Label\" OF \"LocalDefault\" AS character \n  FORMAT \"x(15)\"\n  INITIAL \"\"\n  LABEL \"Region2 Label\"\n  POSITION 4\n  MAX-WIDTH 30\n  HELP \"Please enter region two label.\"\n  ORDER 30\n\nADD FIELD \"PostalLabel\" OF \"LocalDefault\" AS character \n  FORMAT \"x(15)\"\n  INITIAL \"\"\n  LABEL \"Postal Label\"\n  POSITION 5\n  MAX-WIDTH 30\n  HELP \"Please enter the Postal Label\"\n  ORDER 40\n\nADD FIELD \"PostalFormat\" OF \"LocalDefault\" AS character \n  FORMAT \"x(15)\"\n  INITIAL \"\"\n  LABEL \"Postal Format\"\n  POSITION 6\n  MAX-WIDTH 30\n  HELP \"Please enter the Postal Format\"\n  ORDER 50\n\nADD FIELD \"TelFormat\" OF \"LocalDefault\" AS character \n  FORMAT \"x(15)\"\n  INITIAL \"\"\n  LABEL \"Tel Format\"\n  POSITION 7\n  MAX-WIDTH 30\n  HELP \"Please enter telephone format.\"\n  ORDER 60\n\nADD FIELD \"DateFormat\" OF \"LocalDefault\" AS character \n  FORMAT \"x(8)\"\n  INITIAL \"MDY\"\n  LABEL \"Date Format\"\n  POSITION 8\n  MAX-WIDTH 16\n  HELP \"Please enter the date format.\"\n  ORDER 80\n\nADD FIELD \"CurrencySymbol\" OF \"LocalDefault\" AS character \n  FORMAT \"x(6)\"\n  INITIAL \"\"\n  LABEL \"Currency Symbol\"\n  POSITION 9\n  MAX-WIDTH 12\n  HELP \"Please enter the currency symbol\"\n  ORDER 70\n\nADD FIELD \"LocalDefNum\" OF \"LocalDefault\" AS int64 \n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"Local Default Num\"\n  POSITION 10\n  MAX-WIDTH 4\n  HELP \"Please enter the Local Default Number.\"\n  ORDER 90\n\nADD INDEX \"localdefnum\" ON \"LocalDefault\" \n  AREA \"Misc\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"LocalDefNum\" ASCENDING \n\n" }
+SQ001 Warning PurchaseOrder: Integer key may run out
+    Fed by a sequence: PONum (NextPONum). Make the field INT64, as its sequence has no 32-bit limit.
+    fix: Replace { object: ObjectName { kind: Table, table: None, name: "PurchaseOrder" }, df: "ADD TABLE \"PurchaseOrder\"\n  AREA \"Inventory\"\n  DESCRIPTION \"The purchaseorder table contains information pertaining to the purchase order including: PO number and status.\"\n  DUMP-NAME \"purchase\"\n  TABLE-TRIGGER \"CREATE\" NO-OVERRIDE PROCEDURE \"sports2000trgs/crpo.p\" CRC \"58479\" \n\nADD FIELD \"PONum\" OF \"PurchaseOrder\" AS int64 \n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"PO Num\"\n  POSITION 2\n  MAX-WIDTH 4\n  VALEXP \"ponum > 0\"\n  VALMSG \"PO number must be greater than zero\"\n  HELP \"Please Enter a PO Number.\"\n  ORDER 10\n\nADD FIELD \"DateEntered\" OF \"PurchaseOrder\" AS date \n  FORMAT \"99/99/9999\"\n  INITIAL ?\n  LABEL \"Date Entered\"\n  POSITION 3\n  MAX-WIDTH 4\n  HELP \"Please enter today's date.\"\n  ORDER 20\n\nADD FIELD \"SupplierIDNum\" OF \"PurchaseOrder\" AS integer \n  DESCRIPTION \"Supplier ID number\"\n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"Supplier ID\"\n  POSITION 4\n  MAX-WIDTH 4\n  COLUMN-LABEL \"Supplier ID\"\n  VALEXP \"CAN-FIND(supplier OF purchaseorder)\"\n  VALMSG \"Supplier must exist.\"\n  HELP \"Please enter a  Supplier ID\"\n  ORDER 30\n\nADD FIELD \"ReceiveDate\" OF \"PurchaseOrder\" AS date \n  FORMAT \"99/99/9999\"\n  INITIAL ?\n  LABEL \"Date Received\"\n  POSITION 5\n  MAX-WIDTH 4\n  HELP \"Please enter the Receive Date\"\n  ORDER 40\n\nADD FIELD \"POStatus\" OF \"PurchaseOrder\" AS character \n  FORMAT \"x(20)\"\n  INITIAL \"Ordered\"\n  LABEL \"PO Status\"\n  POSITION 6\n  MAX-WIDTH 40\n  VIEW-AS \"VIEW-AS COMBO-BOX\n  LIST-ITEMS \"\"Ordered\"\", \"\"Shipped\"\", \"\"Partially Received\"\", \"\"Received\"\"\n   \n  \n  \"\n  HELP \"Please enter the PO status.\"\n  ORDER 50\n\nADD INDEX \"PONum\" ON \"PurchaseOrder\" \n  AREA \"Inventory\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"PONum\" ASCENDING \n\n" }
+AR002 Hint : Table and indexes share an area
+    23 of 25 tables, such as Benefits, BillTo and Bin. Keep the indexes in an area of their own.
+FD004 Hint Benefits: Trigger has no checksum
+    1 trigger without one. Compile the trigger program again.
+FD004 Hint Customer: Trigger has no checksum
+    2 triggers without one. Compile the trigger program again.
+FD004 Hint Invoice: Trigger has no checksum
+    2 triggers without one. Compile the trigger program again.
+FD004 Hint Item: Trigger has no checksum
+    2 triggers without one. Compile the trigger program again.
+FD004 Hint Order: Trigger has no checksum
+    1 trigger without one. Compile the trigger program again.
+FD004 Hint OrderLine: Trigger has no checksum
+    3 triggers without one. Compile the trigger program again.
+FD004 Hint RefCall: Trigger has no checksum
+    1 trigger without one. Compile the trigger program again.
+FD008 Hint : Fields have no description
+    178 of 211 fields have none. Descriptions help the next person who reads the schema.
+FD012 Hint LocalDefault: Dates or numbers may be kept as text
+    Names suggest dates or numbers: DateFormat. Check the types, as typed fields sort and compare correctly.
+FD013 Hint ShipTo: Text may need a word index
+    May be searched: Comments. Word searches on these fields read every record.
+    fix: Add { df: "ADD INDEX \"CommentsWord\" ON \"ShipTo\" \n  AREA \"Order\"\n  WORD\n  INDEX-FIELD \"Comments\" ASCENDING \n\n" }
+FD013 Hint Supplier: Text may need a word index
+    May be searched: Comments. Word searches on these fields read every record.
+    fix: Add { df: "ADD INDEX \"CommentsWord\" ON \"Supplier\" \n  AREA \"Inventory\"\n  WORD\n  INDEX-FIELD \"Comments\" ASCENDING \n\n" }
+NM004 Hint : Field name starts another field name
+    7 of 25 tables, such as BillTo, Customer and Employee. Abbreviated names in code may pick the wrong field.
+SC001 Hint Order.Creditcard: Field may hold a secret
+    Creditcard looks like a card number. Check that it is hashed or encrypted.
+# sports relations
+Customer -> BillTo by CustNum: 650
+Customer -> Invoice by CustNum: 650
+Customer -> Order by CustNum: 650
+Customer -> RefCall by CustNum: 650
+Customer -> ShipTo by CustNum: 650
+Department -> Employee by DeptCode: 650
+Employee -> Family by EmpNum: 650
+Employee -> TimeSheet by EmpNum: 650
+Item -> Bin by Itemnum: 650
+Item -> OrderLine by Itemnum: 650
+Item -> SupplierItemXref by Itemnum: 650
+Order -> OrderLine by Ordernum: 650
+Salesrep -> Customer by SalesRep: 650
+Salesrep -> Order by SalesRep: 650
+Supplier -> SupplierItemXref by SupplierIDNum: 650
+Warehouse -> Bin by WarehouseNum: 650
+Benefits -> Family by EmpNum: 550
+Benefits -> TimeSheet by EmpNum: 550
+Benefits -> Vacation by EmpNum: 550
+BillTo -> Order by CustNum, BillToID: 550
+Employee -> Benefits by EmpNum: 550
+Employee -> Vacation by EmpNum: 550
+Order -> Invoice by Ordernum: 550
+PurchaseOrder -> POLine by PONum: 550
+ShipTo -> Order by CustNum, ShipToID: 550
+Bin -> InventoryTrans by BinNum: 500
+Item -> InventoryTrans by Itemnum: 500
+Item -> POLine by Itemnum: 500
+Order -> InventoryTrans by Ordernum: 500
+Salesrep -> RefCall by SalesRep: 500
+State -> BillTo by State: 500
+State -> Customer by State: 500
+State -> Employee by State: 500
+State -> ShipTo by State: 500
+State -> Supplier by State: 500
+State -> Warehouse by State: 500
+Supplier -> PurchaseOrder by SupplierIDNum: 500
+Warehouse -> InventoryTrans by WarehouseNum: 500
+Warehouse -> Order by WarehouseNum: 500
+Benefits -> Employee by EmpNum: 450
+Order -> Invoice by CustNum, Ordernum: 450
+Vacation -> Employee by EmpNum, StartDate: 450
+PurchaseOrder -> InventoryTrans by PONum: 400
