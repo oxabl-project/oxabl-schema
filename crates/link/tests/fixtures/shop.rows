@@ -1,0 +1,19 @@
+# Synthetic rows for the tests of oxabl_schema_link.
+Item	ItemNum=1	Name=Anvil	Note=plain	Price=1.50
+Item	ItemNum=2	Name=Bucket	Note=plain	Price=2.50
+Item	ItemNum=3	Name=Chisel	Note=long%09text%20with%20a%20tab	Price=3.50
+Item	ItemNum=4	Name=Drill	Note=red%20paint	Price=4.50
+Item	ItemNum=5	Name=Easel	Note=plain	Price=5.50
+Item	ItemNum=6	Name=File	Note=plain	Price=6.50
+Item	ItemNum=7	Name=Gauge	Note=plain	Price=7.50
+Item	ItemNum=8	Name=Hammer	Note=red%20paint	Price=8.50
+Item	ItemNum=9	Name=Iron	Note=plain	Price=9.50
+Item	ItemNum=10	Name=Jack	Note=plain	Price=10.50
+Item	ItemNum=11	Name=Knife	Note=plain	Price=11.50
+Item	ItemNum=12	Name=Ladder	Note=red%20paint	Price=12.50
+Item	ItemNum=13	Name=Mallet	Note	Price=0
+Visit	Day=2024-03-01	Who=Ana	Score[2]=7	Photo=abcd
+Visit	Day=2024-01-15	Who=Bo	Score[2]=7	Photo=abcd
+Visit	Day=2024-01-15	Who=Cy	Score[2]=7	Photo=abcd
+Visit	Day=2024-02-10	Who=red%20Dee	Score[2]=7	Photo=abcd
+Visit	Day	Who=Eve

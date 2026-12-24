@@ -1,4 +1,16 @@
 //! The connection to an OpenEdge database through the ABL runtime.
+//!
+//! [`AblDialer`] starts the runtime of a [`Connection`] with an ABL program
+//! of this crate, and speaks with it over its standard input and output.
+
+mod child;
+mod command;
+mod frame;
+mod link;
+mod program;
+mod reply;
+mod session;
+mod suggest;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -6,6 +18,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use oxabl_schema_api::{
     Connection, DatabaseFacts, RowPage, RowQuery, ScriptRun, SearchQuery, SearchResult, Telemetry,
 };
+
+pub use command::without_database;
+pub use link::{AblDialer, AblLink, HITS_MAX, ROWS_MAX, SEARCH_RECORDS_MAX, SEARCH_TIME};
+pub use program::{file_name as program_file_name, text as program_text};
+pub use suggest::{Suggestion, suggest};
 
 /// Stops a request from another thread.
 #[derive(Debug, Clone, Default)]
@@ -33,6 +50,20 @@ pub enum LinkError {
     ReadOnly,
     Cancelled,
 }
+
+impl std::fmt::Display for LinkError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LinkError::Start(text) | LinkError::Lost(text) | LinkError::Refused(text) => {
+                formatter.write_str(text)
+            }
+            LinkError::ReadOnly => formatter.write_str("The connection is read-only."),
+            LinkError::Cancelled => formatter.write_str("Cancelled."),
+        }
+    }
+}
+
+impl std::error::Error for LinkError {}
 
 /// One connected database.
 pub trait Link: Send {

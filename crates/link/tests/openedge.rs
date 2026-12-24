@@ -1,0 +1,251 @@
+//! The link against a real OpenEdge runtime. It runs only when asked, with
+//! `cargo test -p oxabl_schema_link --test openedge -- --ignored`, and needs:
+//!
+//! - `OXS_OPENEDGE_EXEC`: a JSON array of words that run a command where
+//!   OpenEdge is, with `DLC` set, such as a `docker exec -i` of a container;
+//! - `OXS_OPENEDGE_SCRATCH`: a folder there that the test may fill and empty;
+//! - `OXS_OPENEDGE_DLC`: the OpenEdge install there.
+
+mod common;
+
+use std::process::Command;
+
+use common::Must;
+use oxabl_schema_api::{Access, Connection, PageDirection, RowQuery, SearchQuery};
+use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, LinkError};
+
+struct Place {
+    exec: Vec<String>,
+    scratch: String,
+    dlc: String,
+}
+
+fn place() -> Place {
+    let read = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let exec: Vec<String> = serde_json::from_str(&read("OXS_OPENEDGE_EXEC"))
+        .must("OXS_OPENEDGE_EXEC is a JSON array of words");
+    assert!(!exec.is_empty());
+    Place {
+        exec,
+        scratch: read("OXS_OPENEDGE_SCRATCH"),
+        dlc: read("OXS_OPENEDGE_DLC"),
+    }
+}
+
+impl Place {
+    fn shell(&self, script: &str) -> String {
+        let mut words = self.exec.clone();
+        words.extend(["sh".into(), "-c".into(), script.into()]);
+        let output = Command::new(&words[0])
+            .args(&words[1..])
+            .output()
+            .must("the command starts");
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(
+            output.status.success(),
+            "{script}: {text}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        text
+    }
+
+    fn runtime(&self, database: &str) -> Vec<String> {
+        let mut words = self.exec.clone();
+        let script = format!(
+            "cd {dir} && F={{program}}; head -c {{program_bytes}} > \"$F\" && {dlc}/bin/_progres -b {database} -p \"$F\"; rm -f \"$F\"",
+            dir = self.scratch,
+            dlc = self.dlc,
+        );
+        words.extend(["sh".into(), "-c".into(), script]);
+        words
+    }
+
+    fn connection(&self, database: &str, access: Access) -> Connection {
+        Connection {
+            name: "openedge".into(),
+            command: self.runtime(database),
+            directory: None,
+            runtime_directory: Some(self.scratch.clone()),
+            access,
+            scratch_command: self.runtime(""),
+        }
+    }
+}
+
+const SCHEMA: &str = include_str!("fixtures/shop.df");
+
+const DATA: &str = r#"
+DEFINE VARIABLE i AS INTEGER NO-UNDO.
+DO i = 1 TO 120 TRANSACTION:
+    CREATE Item.
+    ASSIGN Item.ItemNum = i
+           Item.Name = "Item " + STRING(i, "999")
+           Item.Note = (IF i MODULO 10 = 0 THEN "red paint" ELSE "plain")
+           Item.Price = i / 4.
+END.
+DO i = 1 TO 30 TRANSACTION:
+    CREATE Visit.
+    ASSIGN Visit.Day = (IF i = 30 THEN ? ELSE DATE(1, 1, 2024) + i)
+           Visit.Who = (IF i = 7 THEN "red Dee" ELSE "visitor " + STRING(i))
+           Visit.Score[2] = i.
+END.
+"#;
+
+fn rows(
+    link: &mut dyn Link,
+    cursor: Option<String>,
+    back: bool,
+) -> (Vec<String>, Option<String>, Option<String>) {
+    let query = RowQuery {
+        table: "Item".into(),
+        fields: vec!["Name".into(), "Price".into()],
+        index: Some("Name".into()),
+        cursor,
+        direction: if back {
+            PageDirection::Previous
+        } else {
+            PageDirection::Next
+        },
+        limit: 50,
+    };
+    let page = link.rows(&query, &Cancel::default()).must("a page");
+    assert_eq!(page.fields, ["Name", "Price"]);
+    let names = page
+        .rows
+        .iter()
+        .map(|row| row.values[0].clone().must("the step works"))
+        .collect();
+    (names, page.next, page.previous)
+}
+
+fn pages_and_search(link: &mut dyn Link) {
+    let first = rows(link, None, false);
+    assert_eq!(first.0.first().map(String::as_str), Some("Item 001"));
+    let second = rows(link, first.1.clone(), false);
+    assert_eq!(second.0.first().map(String::as_str), Some("Item 051"));
+    let third = rows(link, second.1.clone(), false);
+    assert_eq!(third.0.len(), 20);
+    assert!(third.1.is_none());
+    let back = rows(link, third.2.clone(), true);
+    assert_eq!(back.0, second.0);
+    let search = SearchQuery {
+        text: "red".into(),
+        tables: Vec::new(),
+        limit: 100,
+    };
+    let found = link
+        .search(&search, &Cancel::default())
+        .must("the step works");
+    assert_eq!(found.indexed, ["Item"]);
+    assert_eq!(found.scanned, ["Visit"]);
+    assert_eq!(found.hits.len(), 13, "{:?}", found.hits);
+    let visits = RowQuery {
+        table: "Visit".into(),
+        limit: 1,
+        ..RowQuery::default()
+    };
+    let visit = link.rows(&visits, &Cancel::default()).must("a page");
+    assert_eq!(visit.rows[0].values[0].as_deref(), Some("2024-01-02"));
+    assert_eq!(visit.rows[0].values[5], None);
+}
+
+fn migration_facts(link: &mut dyn Link) {
+    let added = "ADD FIELD \"Size\" OF \"Item\" AS character\n  FORMAT \"x(4)\"\n  INITIAL \"M\"\n  POSITION 6\n  ORDER 50\n\n.\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
+    link.load(added, &Cancel::default()).must("the load works");
+    let sizes = RowQuery {
+        table: "Item".into(),
+        fields: vec!["Size".into()],
+        limit: 1,
+        ..RowQuery::default()
+    };
+    let page = link.rows(&sizes, &Cancel::default()).must("a page");
+    println!("an added field on an old row: {:?}", page.rows[0].values[0]);
+    let wider =
+        "UPDATE FIELD \"ItemNum\" OF \"Item\" AS int64\n\n.\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
+    println!(
+        "integer to int64 on an indexed field: {:?}",
+        link.load(wider, &Cancel::default())
+    );
+    let dump = link.dump(&Cancel::default()).must("the dump works");
+    let at = dump.find("ADD FIELD \"ItemNum\"").must("the text is there");
+    println!("after it: {}", dump[at..].lines().next().must("a line"));
+    let inactive = "ADD INDEX \"PriceName\" ON \"Item\"\n  AREA \"Schema Area\"\n  INACTIVE\n  INDEX-FIELD \"Price\" ASCENDING\n  INDEX-FIELD \"Name\" ASCENDING\n\n.\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
+    link.load(inactive, &Cancel::default())
+        .must("the load works");
+    let order = RowQuery {
+        table: "Item".into(),
+        index: Some("PriceName".into()),
+        limit: 1,
+        ..RowQuery::default()
+    };
+    let inactive = link.rows(&order, &Cancel::default());
+    assert!(
+        matches!(inactive, Err(LinkError::Refused(_))),
+        "{inactive:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_scratch_database_takes_a_schema_and_rows() {
+    let place = place();
+    place.shell(&format!("mkdir -p {0}", place.scratch));
+    let mut link = AblDialer::new()
+        .dial_scratch(&place.connection("", Access::ReadOnly), &Cancel::default())
+        .unwrap();
+    println!("facts: {:?}", link.facts());
+    assert!(link.facts().openedge_version.starts_with("12."));
+    link.load(SCHEMA, &Cancel::default()).unwrap();
+    let run = link.run(DATA, &Cancel::default()).unwrap();
+    assert!(run.passed, "{}", run.output);
+    let broken = link.run("FIND FIRST Nope.", &Cancel::default()).unwrap();
+    assert!(!broken.passed);
+    println!("a broken script: {}", broken.output.trim());
+    pages_and_search(link.as_mut());
+    migration_facts(link.as_mut());
+    let measured = link.measure(&Cancel::default()).unwrap();
+    assert!(measured.areas.iter().any(|area| area.name == "Schema Area"));
+    assert_eq!(measured.sequences, [("NextItem".to_string(), 100)]);
+    drop(link);
+    let left = place.shell(&format!("ls {0}", place.scratch));
+    assert!(!left.contains("oxs-scratch-"), "{left}");
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_served_database_shows_its_sessions_and_counters() {
+    let place = place();
+    let db = format!("{}/served/shop", place.scratch);
+    place.shell(&format!(
+        "rm -rf {s}/served && mkdir -p {s}/served && cd {s}/served && {d}/bin/prodb shop empty >/dev/null && {d}/bin/proserve shop >/dev/null",
+        s = place.scratch,
+        d = place.dlc
+    ));
+    let develop = place.connection(&format!("-db {db}"), Access::Develop);
+    let mut link = AblDialer::new().dial(&develop, &Cancel::default()).unwrap();
+    link.load(SCHEMA, &Cancel::default()).unwrap();
+    assert!(link.run(DATA, &Cancel::default()).unwrap().passed);
+    let reader = place.connection(&format!("-db {db}"), Access::ReadOnly);
+    let mut other = AblDialer::new().dial(&reader, &Cancel::default()).unwrap();
+    assert_eq!(other.load("", &Cancel::default()), Err(LinkError::ReadOnly));
+    let before = other.measure(&Cancel::default()).unwrap();
+    pages_and_search(other.as_mut());
+    let after = other.measure(&Cancel::default()).unwrap();
+    println!("sessions: {:?}", after.sessions);
+    println!("activity: {:?}", after.activity);
+    assert!(after.sessions.len() >= 2);
+    assert!(after.activity.record_reads > before.activity.record_reads);
+    let item = after
+        .tables
+        .iter()
+        .find(|table| table.table == "Item")
+        .unwrap();
+    assert!(item.reads.unwrap_or(0) > 0, "{item:?}");
+    drop(other);
+    drop(link);
+    place.shell(&format!(
+        "cd {s}/served && timeout 60 {d}/bin/proshut shop -by >/dev/null; cd {s} && rm -rf served",
+        s = place.scratch,
+        d = place.dlc
+    ));
+}

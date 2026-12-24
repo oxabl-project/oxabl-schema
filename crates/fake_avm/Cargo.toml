@@ -1,0 +1,15 @@
+[package]
+name = "oxabl_schema_fake_avm"
+description = "A stand-in for the ABL runtime that speaks the protocol of oxabl_schema_link over a small database in memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+oxabl_common.workspace = true
+oxabl_schema.workspace = true
+
+[lints]
+workspace = true

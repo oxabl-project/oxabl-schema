@@ -1,0 +1,319 @@
+//! The runtime process, the thread that reads its output, and the end of both.
+
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::frame::{Frame, LINE_BYTES_MAX, PREFIX};
+use crate::{Cancel, LinkError};
+
+/// Lines of other output kept for an error text.
+const NOISE_LINES_MAX: usize = 12;
+const NOISE_LINE_BYTES_MAX: usize = 400;
+/// Lines read and not yet taken.
+const EVENTS_MAX: usize = 4_096;
+/// Requests written and not yet taken by the runtime.
+const WRITES_MAX: usize = 16;
+/// How long a request waits between two looks at its cancel flag.
+const POLL: Duration = Duration::from_millis(25);
+/// How long the runtime has to quit before it is ended.
+const QUIT_WAIT: Duration = Duration::from_secs(5);
+
+enum Event {
+    Line(Vec<u8>),
+    TooLong,
+    End,
+}
+
+type Noise = Arc<Mutex<VecDeque<String>>>;
+
+/// The words to start and the secrets that no text may show.
+pub struct Spawn<'a> {
+    pub argv: &'a [String],
+    pub environment: &'a [(String, String)],
+    pub directory: &'a Path,
+    pub secrets: &'a [String],
+}
+
+pub struct Child {
+    process: std::process::Child,
+    group: group::Group,
+    stdin: Option<SyncSender<Vec<u8>>>,
+    events: Receiver<Event>,
+    noise: Noise,
+    secrets: Vec<String>,
+    ended: bool,
+}
+
+impl Child {
+    pub fn spawn(spawn: &Spawn<'_>) -> Result<Child, LinkError> {
+        let (program, arguments) = spawn
+            .argv
+            .split_first()
+            .ok_or_else(|| LinkError::Start("The connection has no command.".into()))?;
+        let mut command = Command::new(program);
+        command
+            .args(arguments)
+            .current_dir(spawn.directory)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (name, value) in spawn.environment {
+            command.env(name, value);
+        }
+        group::prepare(&mut command);
+        let mut process = command.spawn().map_err(|error| {
+            LinkError::Start(format!("The runtime did not start: {}.", error.kind()))
+        })?;
+        let group = group::adopt(&process);
+        let noise: Noise = Arc::new(Mutex::new(VecDeque::new()));
+        let (sender, events) = sync_channel(EVENTS_MAX);
+        let stdout = process.stdout.take();
+        let stderr = process.stderr.take();
+        let stdin = process.stdin.take();
+        if let Some(stdout) = stdout {
+            let noise = Arc::clone(&noise);
+            std::thread::spawn(move || read_lines(stdout, &sender, &noise));
+        }
+        if let Some(stderr) = stderr {
+            let noise = Arc::clone(&noise);
+            std::thread::spawn(move || read_noise(stderr, &noise));
+        }
+        let stdin = stdin.map(|stdin| {
+            let (sender, lines) = sync_channel(WRITES_MAX);
+            std::thread::spawn(move || write_lines(stdin, &lines));
+            sender
+        });
+        Ok(Child {
+            process,
+            group,
+            stdin,
+            events,
+            noise,
+            secrets: spawn.secrets.to_vec(),
+            ended: false,
+        })
+    }
+
+    pub fn send(&mut self, line: &[u8]) -> Result<(), LinkError> {
+        let stdin = self
+            .stdin
+            .as_ref()
+            .ok_or_else(|| LinkError::Lost("The runtime is closed.".into()))?;
+        match stdin.try_send(line.to_vec()) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Err(self.lost("The runtime does not read")),
+            Err(TrySendError::Disconnected(_)) => Err(self.lost("The runtime stopped reading")),
+        }
+    }
+
+    /// The next frame, before `deadline`.
+    pub fn next(&mut self, deadline: Instant, cancel: &Cancel) -> Result<Frame, LinkError> {
+        loop {
+            if cancel.is_cancelled() {
+                self.end();
+                return Err(LinkError::Cancelled);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                self.end();
+                return Err(LinkError::Lost(
+                    "The runtime did not answer in time.".into(),
+                ));
+            }
+            match self.events.recv_timeout(POLL.min(deadline - now)) {
+                Ok(Event::Line(line)) => {
+                    return Frame::parse(&line)
+                        .ok_or_else(|| self.lost("The runtime sent a broken line"));
+                }
+                Ok(Event::TooLong) => {
+                    return Err(self.lost("The runtime sent a line that is too long"));
+                }
+                Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => {
+                    return Err(self.lost("The runtime ended"));
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    /// Ends the runtime and says why, with what it printed.
+    pub fn lost(&mut self, why: &str) -> LinkError {
+        self.end();
+        LinkError::Lost(self.explain(why))
+    }
+
+    pub fn explain(&self, why: &str) -> String {
+        let noise = self.noise.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut text = format!("{why}.");
+        for line in noise.iter() {
+            text.push('\n');
+            text.push_str(line);
+        }
+        redact(&text, &self.secrets)
+    }
+
+    /// Asks the runtime to quit, waits a little, then ends it.
+    pub fn quit(&mut self, line: &[u8]) {
+        if self.ended {
+            return;
+        }
+        if self.send(line).is_ok() {
+            self.stdin = None;
+            let deadline = Instant::now() + QUIT_WAIT;
+            while Instant::now() < deadline {
+                if matches!(self.process.try_wait(), Ok(Some(_)) | Err(_)) {
+                    break;
+                }
+                std::thread::sleep(POLL);
+            }
+        }
+        self.end();
+    }
+
+    pub fn end(&mut self) {
+        if self.ended {
+            return;
+        }
+        self.ended = true;
+        self.stdin = None;
+        group::end(&self.group, &mut self.process);
+        self.process.wait().ok();
+    }
+}
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+pub fn redact(text: &str, secrets: &[String]) -> String {
+    let mut text = text.to_string();
+    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+        text = text.replace(secret.as_str(), "***");
+    }
+    text
+}
+
+fn keep(noise: &Noise, line: &[u8]) {
+    let text = String::from_utf8_lossy(&line[..line.len().min(NOISE_LINE_BYTES_MAX)]);
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    let mut noise = noise.lock().unwrap_or_else(PoisonError::into_inner);
+    if noise.len() == NOISE_LINES_MAX {
+        noise.pop_front();
+    }
+    noise.push_back(text.to_string());
+}
+
+fn read_lines(stdout: impl Read, events: &SyncSender<Event>, noise: &Noise) {
+    let mut reader = BufReader::new(stdout);
+    let mut line = Vec::new();
+    let mut overflow = false;
+    loop {
+        let chunk = match reader.fill_buf() {
+            Ok([]) | Err(_) => break,
+            Ok(chunk) => chunk,
+        };
+        let (take, ended) = match chunk.iter().position(|byte| *byte == b'\n') {
+            Some(at) => (at, true),
+            None => (chunk.len(), false),
+        };
+        let room = (LINE_BYTES_MAX + 1).saturating_sub(line.len());
+        line.extend_from_slice(&chunk[..take.min(room)]);
+        overflow |= take > room;
+        reader.consume(take + usize::from(ended));
+        if ended {
+            let full = std::mem::take(&mut line);
+            if !full.starts_with(PREFIX) {
+                keep(noise, &full);
+            } else if overflow || full.len() > LINE_BYTES_MAX {
+                if events.send(Event::TooLong).is_err() {
+                    return;
+                }
+            } else if events.send(Event::Line(full)).is_err() {
+                return;
+            }
+            overflow = false;
+        }
+    }
+    if !line.is_empty() && !line.starts_with(PREFIX) {
+        keep(noise, &line);
+    }
+    events.send(Event::End).ok();
+}
+
+fn write_lines(mut stdin: ChildStdin, lines: &Receiver<Vec<u8>>) {
+    for line in lines {
+        if stdin.write_all(&line).and_then(|()| stdin.flush()).is_err() {
+            return;
+        }
+    }
+}
+
+fn read_noise(stderr: impl Read, noise: &Noise) {
+    let reader = BufReader::new(stderr.take(64 * 1024 * 1024));
+    for line in reader.split(b'\n') {
+        let Ok(line) = line else { return };
+        keep(noise, &line);
+    }
+}
+
+#[cfg(unix)]
+mod group {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command};
+
+    use rustix::process::{Pid, Signal, kill_process_group};
+
+    /// The runtime leads a process group, and the end reaches every process of it.
+    pub struct Group(u32);
+
+    pub fn prepare(command: &mut Command) {
+        command.process_group(0);
+    }
+
+    pub fn adopt(child: &Child) -> Group {
+        Group(child.id())
+    }
+
+    pub fn end(group: &Group, child: &mut Child) {
+        if let Some(pid) = i32::try_from(group.0).ok().and_then(Pid::from_raw) {
+            kill_process_group(pid, Signal::KILL).ok();
+        }
+        child.kill().ok();
+    }
+}
+
+#[cfg(windows)]
+mod group {
+    use std::process::{Child, Command};
+
+    use oxabl_sys::job::JobObject;
+
+    /// A job that ends every process of the runtime when it closes, also when the app dies.
+    pub struct Group(Option<JobObject>);
+
+    pub fn prepare(_command: &mut Command) {}
+
+    pub fn adopt(child: &Child) -> Group {
+        let job = JobObject::new_kill_on_close()
+            .ok()
+            .filter(|job| job.assign_process(child).is_ok());
+        Group(job)
+    }
+
+    pub fn end(group: &Group, child: &mut Child) {
+        if let Some(job) = &group.0 {
+            job.terminate(1).ok();
+        }
+        child.kill().ok();
+    }
+}

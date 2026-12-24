@@ -11,7 +11,10 @@ pub enum Access {
 
 /// How to start the ABL runtime with the database connected.
 ///
-/// The words of `command` may hold `{program}` and `{directory}`.
+/// The words of `command` may hold `{program}`, `{directory}`,
+/// `{env:NAME}`, which is the value of the variable `NAME` of the app, and
+/// `{program_bytes}`: then the app writes that many bytes of the program on
+/// standard input first, for a command that saves them to `{program}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connection {
     pub name: String,
@@ -22,6 +25,10 @@ pub struct Connection {
     pub runtime_directory: Option<String>,
     #[serde(default)]
     pub access: Access,
+    /// How to start the runtime with no database, for a scratch database.
+    /// Empty: `command` without its database options.
+    #[serde(default)]
+    pub scratch_command: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

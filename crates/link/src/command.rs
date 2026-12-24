@@ -1,0 +1,190 @@
+//! The words that start the runtime, from a [`Connection`].
+
+use std::path::{Path, PathBuf};
+
+use oxabl_schema_api::Connection;
+
+use crate::LinkError;
+use crate::program;
+
+/// The longest command, in words.
+const WORDS_MAX: usize = 256;
+/// Options of a database connection that take a value.
+const DATABASE_OPTIONS: [&str; 10] = [
+    "-db", "-ld", "-H", "-S", "-N", "-U", "-P", "-pf", "-dt", "-ct",
+];
+const DATABASE_FLAGS: [&str; 2] = ["-1", "-RO"];
+
+/// What starts one runtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub argv: Vec<String>,
+    pub environment: Vec<(String, String)>,
+    /// The working directory of the runtime.
+    pub directory: PathBuf,
+    /// The folder of the scratch databases, as the runtime names it.
+    pub scratch_root: String,
+    /// The program text to write first on stdin, when the command reads it.
+    pub program_input: Option<String>,
+    pub secrets: Vec<String>,
+}
+
+fn host_directory(connection: &Connection) -> PathBuf {
+    connection
+        .directory
+        .as_ref()
+        .map_or_else(|| std::env::temp_dir().join("oxabl-schema"), PathBuf::from)
+}
+
+fn join(directory: &str, name: &str) -> String {
+    let directory = directory.trim_end_matches(['/', '\\']);
+    format!("{directory}/{name}")
+}
+
+/// `command` without the options that connect a database.
+#[must_use]
+pub fn without_database(command: &[String]) -> Vec<String> {
+    let mut words = Vec::with_capacity(command.len());
+    let mut skip = false;
+    for word in command {
+        if skip {
+            skip = false;
+        } else if DATABASE_OPTIONS.contains(&word.as_str()) {
+            skip = true;
+        } else if !DATABASE_FLAGS.contains(&word.as_str()) {
+            words.push(word.clone());
+        }
+    }
+    words
+}
+
+fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+struct Values<'a> {
+    program: &'a str,
+    program_bytes: &'a str,
+    directory: &'a str,
+}
+
+/// Replaces the placeholders of one word; the values of variables become secrets.
+fn expand(
+    word: &str,
+    values: &Values<'_>,
+    variable: &dyn Fn(&str) -> Option<String>,
+    secrets: &mut Vec<String>,
+) -> Result<String, LinkError> {
+    let mut out = String::with_capacity(word.len());
+    let mut rest = word;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let Some(end) = tail.find('}') else {
+            out.push_str(tail);
+            return Ok(out);
+        };
+        let name = &tail[1..end];
+        match name {
+            "program" => out.push_str(values.program),
+            "program_bytes" => out.push_str(values.program_bytes),
+            "directory" => out.push_str(values.directory),
+            _ => match name.strip_prefix("env:") {
+                Some(variable_name) if is_name(variable_name) => {
+                    let value = variable(variable_name).ok_or_else(|| {
+                        LinkError::Start(format!("The variable {variable_name} is not set."))
+                    })?;
+                    secrets.push(value.clone());
+                    out.push_str(&value);
+                }
+                _ => out.push_str(&tail[..=end]),
+            },
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// `DLC` for a command whose first word is `<dlc>/bin/_progres`.
+fn dlc_of(argv: &[String]) -> Option<(String, String)> {
+    let first = Path::new(argv.first()?);
+    let name = first.file_stem()?.to_str()?;
+    if !name.eq_ignore_ascii_case("_progres") && !name.eq_ignore_ascii_case("prowin") {
+        return None;
+    }
+    let bin = first.parent()?;
+    if !bin.file_name()?.to_str()?.eq_ignore_ascii_case("bin") {
+        return None;
+    }
+    Some(("DLC".into(), bin.parent()?.to_str()?.to_string()))
+}
+
+/// Makes the words to start the runtime and writes the program where the
+/// runtime reads it.
+pub fn launch(
+    connection: &Connection,
+    scratch: bool,
+    token: &str,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> Result<Launch, LinkError> {
+    let words = if !scratch {
+        connection.command.clone()
+    } else if connection.scratch_command.is_empty() {
+        without_database(&connection.command)
+    } else {
+        connection.scratch_command.clone()
+    };
+    if words.is_empty() || words.len() > WORDS_MAX {
+        return Err(LinkError::Start("The connection has no command.".into()));
+    }
+    let directory = host_directory(connection);
+    let runtime_directory = connection
+        .runtime_directory
+        .clone()
+        .or_else(|| connection.directory.clone())
+        .unwrap_or_else(|| directory.display().to_string());
+    std::fs::create_dir_all(&directory).ok();
+    let from_input = words.iter().any(|word| word.contains("{program_bytes}"));
+    let text = program::text();
+    let program = if from_input {
+        let name = program::file_name().replace(".p", &format!("-{token}.p"));
+        join(&runtime_directory, &name)
+    } else if connection.directory.is_none() && connection.runtime_directory.is_some() {
+        join(&runtime_directory, &program::file_name())
+    } else {
+        program::install(&directory)?;
+        join(&runtime_directory, &program::file_name())
+    };
+    let values = Values {
+        program: &program,
+        program_bytes: &text.len().to_string(),
+        directory: &runtime_directory,
+    };
+    let mut secrets = Vec::new();
+    let mut argv = Vec::with_capacity(words.len());
+    for word in &words {
+        argv.push(expand(word, &values, variable, &mut secrets)?);
+    }
+    for pair in argv.windows(2) {
+        if pair[0] == "-P" {
+            secrets.push(pair[1].clone());
+        }
+    }
+    Ok(Launch {
+        environment: dlc_of(&argv).into_iter().collect(),
+        argv,
+        directory,
+        scratch_root: connection
+            .runtime_directory
+            .clone()
+            .or_else(|| connection.directory.clone())
+            .unwrap_or_default(),
+        program_input: from_input.then_some(text),
+        secrets,
+    })
+}

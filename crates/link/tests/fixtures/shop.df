@@ -1,0 +1,91 @@
+ADD SEQUENCE "NextItem"
+  INITIAL 100
+  INCREMENT 1
+  CYCLE-ON-LIMIT no
+
+ADD TABLE "Item"
+  AREA "Schema Area"
+  DUMP-NAME "item"
+
+ADD FIELD "ItemNum" OF "Item" AS integer
+  FORMAT ">>>>9"
+  INITIAL "0"
+  POSITION 2
+  ORDER 10
+
+ADD FIELD "Name" OF "Item" AS character
+  FORMAT "x(30)"
+  INITIAL ""
+  POSITION 3
+  ORDER 20
+
+ADD FIELD "Note" OF "Item" AS character
+  FORMAT "x(60)"
+  INITIAL ""
+  POSITION 4
+  ORDER 30
+
+ADD FIELD "Price" OF "Item" AS decimal
+  FORMAT "->>,>>9.99"
+  INITIAL "0"
+  POSITION 5
+  DECIMALS 2
+  ORDER 40
+
+ADD INDEX "ItemNum" ON "Item"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "ItemNum" ASCENDING
+
+ADD INDEX "Name" ON "Item"
+  AREA "Schema Area"
+  INDEX-FIELD "Name" ASCENDING
+
+ADD INDEX "Note" ON "Item"
+  AREA "Schema Area"
+  WORD
+  INDEX-FIELD "Note" ASCENDING
+
+ADD TABLE "Visit"
+  AREA "Schema Area"
+  DUMP-NAME "visit"
+
+ADD FIELD "Day" OF "Visit" AS date
+  FORMAT "99/99/9999"
+  INITIAL ?
+  POSITION 2
+  ORDER 10
+
+ADD FIELD "Who" OF "Visit" AS character
+  FORMAT "x(20)"
+  INITIAL ""
+  POSITION 3
+  ORDER 20
+
+ADD FIELD "Score" OF "Visit" AS integer
+  FORMAT ">>9"
+  INITIAL "0"
+  POSITION 4
+  EXTENT 3
+  ORDER 30
+
+ADD FIELD "Photo" OF "Visit" AS blob
+  FORMAT "x(8)"
+  INITIAL ?
+  POSITION 5
+  LOB-AREA "Schema Area"
+  LOB-BYTES 1048576
+  LOB-SIZE 1M
+  ORDER 40
+
+ADD INDEX "Day" ON "Visit"
+  AREA "Schema Area"
+  PRIMARY
+  INDEX-FIELD "Day" ASCENDING
+
+.
+PSC
+cpstream=UTF-8
+.
+0000000000

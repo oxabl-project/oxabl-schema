@@ -10,5 +10,15 @@ publish.workspace = true
 [dependencies]
 oxabl_schema_api.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+oxabl_sys = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" }
+
+[dev-dependencies]
+oxabl_schema_fake_avm = { path = "../fake_avm" }
+serde_json.workspace = true
+
 [lints]
 workspace = true
