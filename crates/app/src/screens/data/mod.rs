@@ -1,0 +1,419 @@
+//! The rows of the connected database: a table at a time, or a search over many.
+
+mod grid;
+mod pages;
+mod search;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::{Disableable as _, IconName, IndexPath, Sizable as _};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Context, Entity, FocusHandle, Focusable, Role, SharedString, Subscription,
+    UniformListScrollHandle, Window, div,
+};
+use oxabl_schema_api::{
+    Command, ConnectionState, PageDirection, Reply, SchemaSummary, TableView, VersionRef,
+};
+use oxabl_schema_link::Cancel;
+
+use self::pages::Pages;
+use self::search::Search;
+use crate::session::Session;
+use crate::theme::Look;
+use crate::widgets::{caption, quiet};
+
+type Choices = Entity<SelectState<Vec<SharedString>>>;
+
+/// The label of the choice that orders rows by the primary index.
+const PRIMARY: &str = "Primary index";
+
+pub struct DataScreen {
+    session: Entity<Session>,
+    tables: Choices,
+    table_names: Vec<SharedString>,
+    summary: Option<Rc<SchemaSummary>>,
+    order: Choices,
+    order_names: Vec<SharedString>,
+    /// Whether `order` needs `order_names` again.
+    order_dirty: bool,
+    table: Option<String>,
+    view: Option<Rc<TableView>>,
+    index: Option<String>,
+    hidden: Vec<String>,
+    columns_open: bool,
+    pages: Pages,
+    loading: Option<(PageDirection, Cancel)>,
+    /// Counts the queries, so that a late page of an earlier one is dropped.
+    query: u64,
+    error: Option<String>,
+    elapsed_ms: u64,
+    row: usize,
+    column: usize,
+    show_row: bool,
+    top: Rc<Cell<usize>>,
+    scroll: UniformListScrollHandle,
+    focus: FocusHandle,
+    search: Search,
+    search_input: Entity<InputState>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for DataScreen {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl DataScreen {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let tables = cx.new(|cx| {
+            SelectState::new(Vec::<SharedString>::new(), None, window, cx).searchable(true)
+        });
+        let order = cx.new(|cx| {
+            SelectState::new(
+                vec![SharedString::from(PRIMARY)],
+                Some(IndexPath::new(0)),
+                window,
+                cx,
+            )
+        });
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search the data"));
+        let subscriptions = subscribe(&session, (&tables, &order), &search_input, window, cx);
+        let mut screen = DataScreen {
+            session,
+            tables,
+            table_names: Vec::new(),
+            summary: None,
+            order,
+            order_names: vec![SharedString::from(PRIMARY)],
+            order_dirty: false,
+            table: None,
+            view: None,
+            index: None,
+            hidden: Vec::new(),
+            columns_open: false,
+            pages: Pages::default(),
+            loading: None,
+            query: 0,
+            error: None,
+            elapsed_ms: 0,
+            row: 0,
+            column: 0,
+            show_row: false,
+            top: Rc::new(Cell::new(0)),
+            scroll: UniformListScrollHandle::new(),
+            focus: cx.focus_handle(),
+            search: Search::default(),
+            search_input,
+            _subscriptions: subscriptions,
+        };
+        screen.sync(window, cx);
+        screen
+    }
+
+    fn connected(&self, cx: &App) -> bool {
+        matches!(
+            self.session.read(cx).connection,
+            ConnectionState::Connected { .. }
+        )
+    }
+
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let summary = self.session.read(cx).summary.clone();
+        let same = match (&summary, &self.summary) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.summary = summary;
+        let names: Vec<SharedString> = self
+            .summary
+            .iter()
+            .flat_map(|s| s.tables.iter())
+            .map(|t| SharedString::from(t.name.clone()))
+            .collect();
+        if names != self.table_names {
+            self.table_names = names.clone();
+            let at = self
+                .table
+                .as_ref()
+                .and_then(|t| names.iter().position(|n| n.as_ref() == t.as_str()));
+            self.tables.update(cx, |state, cx| {
+                state.set_items(names, window, cx);
+                state.set_selected_index(at.map(IndexPath::new), window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// Shows the rows of a table, in the order of its primary index.
+    pub fn choose_table(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.table.as_deref() == Some(name.as_str()) && self.pages.loaded() {
+            return;
+        }
+        self.table = Some(name.clone());
+        self.view = None;
+        self.index = None;
+        self.hidden.clear();
+        self.columns_open = false;
+        let this = cx.entity().downgrade();
+        let command = Command::Table {
+            version: VersionRef::Draft,
+            name: name.clone(),
+        };
+        self.session.update(cx, |session, cx| {
+            session.send_cancellable(command, cx, move |_, answer, cx| {
+                this.update(cx, |screen, cx| screen.table_read(&name, answer, cx))
+                    .ok();
+            });
+        });
+        self.reload(cx);
+    }
+
+    fn table_read(
+        &mut self,
+        name: &str,
+        answer: Result<Reply, oxabl_schema_api::Failure>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.table.as_deref() != Some(name) {
+            return;
+        }
+        if let Ok(Reply::Table(view)) = answer {
+            self.view = Some(Rc::from(view));
+            self.order_names = std::iter::once(SharedString::from(PRIMARY))
+                .chain(
+                    self.view
+                        .iter()
+                        .flat_map(|v| v.indexes.iter())
+                        .filter(|i| !i.word)
+                        .map(|i| SharedString::from(i.name.clone())),
+                )
+                .collect();
+            self.order_dirty = true;
+        }
+        cx.notify();
+    }
+
+    fn sync_order(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.order_dirty) {
+            return;
+        }
+        let names = self.order_names.clone();
+        self.order.update(cx, |state, cx| {
+            state.set_items(names, window, cx);
+            state.set_selected_index(Some(IndexPath::new(0)), window, cx);
+        });
+    }
+
+    fn choose_index(&mut self, index: Option<String>, cx: &mut Context<Self>) {
+        if self.index != index {
+            self.index = index;
+            self.reload(cx);
+        }
+    }
+
+    fn toggle_column(&mut self, field: &str, cx: &mut Context<Self>) {
+        if let Some(at) = self.hidden.iter().position(|h| h == field) {
+            self.hidden.remove(at);
+        } else {
+            let shown = self.view.as_ref().map_or(0, |v| v.fields.len()) - self.hidden.len();
+            if shown <= 1 {
+                return;
+            }
+            self.hidden.push(field.to_string());
+        }
+        self.reload(cx);
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = *Look::global(cx);
+        let has_table = self.view.is_some();
+        div()
+            .flex_none()
+            .p(look.grid(2))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(look.grid(2))
+            .border_b_1()
+            .border_color(look.c(|p| p.border))
+            .child(
+                div().w(look.grid(56)).child(
+                    Select::new(&self.tables)
+                        .id("data-table")
+                        .placeholder("Pick a table")
+                        .accessibility_label("Table")
+                        .small(),
+                ),
+            )
+            .child(
+                div().w(look.grid(44)).child(
+                    Select::new(&self.order)
+                        .id("data-order")
+                        .accessibility_label("Order by")
+                        .disabled(!has_table)
+                        .small(),
+                ),
+            )
+            .child(
+                Button::new("data-columns")
+                    .small()
+                    .outline()
+                    .label("Columns")
+                    .icon(IconName::ChevronDown)
+                    .accessibility_label("Columns")
+                    .aria_expanded(self.columns_open)
+                    .disabled(!has_table)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.columns_open = !this.columns_open;
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1())
+            .child(self.search_bar(cx))
+    }
+
+    fn columns_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let look = *Look::global(cx);
+        let view = self.view.clone()?;
+        if !self.columns_open {
+            return None;
+        }
+        let items = view.fields.iter().enumerate().map(|(at, field)| {
+            let name = field.name.clone();
+            let shown = !self.hidden.contains(&name);
+            Checkbox::new(("data-column", at as u64))
+                .label(SharedString::from(name.clone()))
+                .checked(shown)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_column(&name, cx)))
+        });
+        Some(
+            div()
+                .id("data-columns-menu")
+                .test_support()
+                .role(Role::Group)
+                .aria_label("Columns")
+                .absolute()
+                .top(look.grid(12))
+                .left(look.grid(104))
+                .w(look.grid(64))
+                .max_h(look.grid(100))
+                .overflow_y_scroll()
+                .p(look.grid(2))
+                .flex()
+                .flex_col()
+                .gap(look.grid(1))
+                .rounded(look.grid(2))
+                .border_1()
+                .border_color(look.c(|p| p.border_strong))
+                .bg(look.c(|p| p.raised))
+                .shadow_lg()
+                .child(caption("Show these columns", cx))
+                .children(items),
+        )
+    }
+
+    fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        if self.search.is_open() {
+            return self.results(cx).into_any_element();
+        }
+        if self.table.is_none() {
+            return quiet("Pick a table to see its rows, or search the data.", cx)
+                .into_any_element();
+        }
+        self.rows_view(window, cx).into_any_element()
+    }
+}
+
+fn subscribe(
+    session: &Entity<Session>,
+    (tables, order): (&Choices, &Choices),
+    search_input: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut Context<DataScreen>,
+) -> Vec<Subscription> {
+    vec![
+        cx.subscribe_in(
+            tables,
+            window,
+            |this, _, event: &SelectEvent<Vec<SharedString>>, _, cx| {
+                if let SelectEvent::Confirm(Some(name)) = event {
+                    this.choose_table(name.to_string(), cx);
+                }
+            },
+        ),
+        cx.subscribe_in(
+            order,
+            window,
+            |this, _, event: &SelectEvent<Vec<SharedString>>, _, cx| {
+                if let SelectEvent::Confirm(Some(name)) = event {
+                    let index = (name.as_ref() != PRIMARY).then(|| name.to_string());
+                    this.choose_index(index, cx);
+                }
+            },
+        ),
+        cx.subscribe_in(
+            search_input,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.start_search(cx);
+                }
+            },
+        ),
+        cx.observe_in(session, window, |this, _, window, cx| this.sync(window, cx)),
+    ]
+}
+
+impl Render for DataScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        self.sync_order(window, cx);
+        let root = div()
+            .id("data")
+            .test_support()
+            .role(Role::Main)
+            .aria_label("Data")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(look.c(|p| p.background));
+        if self.session.read(cx).project.is_none() {
+            return root.child(quiet("Open a project to see its data.", cx));
+        }
+        if !self.connected(cx) {
+            return root.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(look.grid(2))
+                    .child(div().text_lg().child("Not connected"))
+                    .child(quiet(
+                        "Connect to a database to see its rows and search them.",
+                        cx,
+                    )),
+            );
+        }
+        let menu = self.columns_menu(cx);
+        let toolbar = self.toolbar(cx);
+        let body = self.body(window, cx);
+        root.child(toolbar)
+            .child(div().flex_1().min_h_0().child(body))
+            .children(menu)
+    }
+}
