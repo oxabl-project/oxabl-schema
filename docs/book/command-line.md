@@ -1,6 +1,6 @@
 ---
 title: Command line
-summary: Start the app from a terminal with a project file or a .df file, and what the options do.
+summary: Start the app from a terminal, run the MCP server with no window, and check, compare or migrate schemas in a script.
 order: 15
 ---
 
@@ -16,6 +16,50 @@ oxabl-schema schema.df
 - With a `.oxs` file, the app opens that project.
 - With a `.df` file, the app makes a project next to the file, with the same name and the ending `.oxs`, and opens it.
 
-`oxabl-schema --help` prints these lines.
+`oxabl-schema --help` prints every command.
 
-Only the first file counts.
+## Run the MCP server with no window
+
+```sh
+oxabl-schema serve project.oxs
+oxabl-schema serve schema.df --port 7500 --allow edit,database,rows
+```
+
+The server works on the project as the window does, and prints its address. With a `.df` file, it makes or opens the project next to the file, as the window does. `--port` picks the port; the default is 7431, and `0` picks a free one. `--allow` turns on switches; see [AI assistants](assistants.md). Stop the server with Ctrl+C.
+
+`oxabl-schema mcp-stdio` connects an MCP client that speaks over standard input and output to a server that runs. Give `--url` when the server is not on the default port.
+
+## Commands for scripts
+
+Each command does one thing and prints the answer. Add `--json` to print JSON instead of text.
+
+| Command | What it does |
+| --- | --- |
+| `oxabl-schema summary FILE` | Counts the tables, fields, indexes and sequences, and lists the tables. |
+| `oxabl-schema check FILE` | Lists the findings. See [Health](health.md). |
+| `oxabl-schema diff A B` | Shows what changed from `A` to `B`. |
+| `oxabl-schema migrate A B --out DIR` | Writes the migration from `A` to `B` into the folder `DIR`. |
+| `oxabl-schema import PROJECT DF` | Puts a `.df` file in the working copy of a project, or makes the project. |
+| `oxabl-schema export PROJECT OUT.df` | Writes the working copy as a `.df` file. `--version V` writes another version. |
+| `oxabl-schema log PROJECT` | Lists the versions, newest first. |
+| `oxabl-schema commit PROJECT -m MESSAGE` | Keeps the working copy as a version. `--tag TAG` names it. |
+
+`FILE` is a project or a `.df` file. A command on a `.df` file changes nothing on disk.
+
+`A` and `B` are `.df` files. With `--project P`, they can also be versions of that project: `draft`, `head`, `empty`, a version number or a tag. For example, `oxabl-schema diff release-11 draft --project shop.oxs`.
+
+A command cannot open a project that the window has open. Close it in the window first.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command worked. |
+| 1 | `check` found a problem. Hints and warnings do not count. |
+| 2 | The command could not run. The reason is on standard error. |
+
+Use `check` in a build to stop a schema with a problem:
+
+```sh
+oxabl-schema check schema.df || exit 1
+```

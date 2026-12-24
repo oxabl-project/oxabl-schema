@@ -1,0 +1,689 @@
+//! The command line: the server with no window, the stdio bridge, and
+//! commands that do one thing and print the answer.
+//!
+//! Exit codes: 0 when it worked, 1 when `check` finds a problem, 2 when the
+//! command could not run.
+
+use std::ffi::OsString;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use oxabl_schema_api::{
+    ChangeKind, Command, Failure, Finding, FindingLevel, Migration, ObjectChange, ObjectKind,
+    ObjectName, Reply, SchemaChanges, SchemaSummary, VersionInfo, VersionRef,
+};
+use oxabl_schema_engine::{Client, MemoryShelf, Parts, RealWorld};
+use oxabl_schema_link::AblDialer;
+use oxabl_schema_mcp::bridge::{self, BridgeOptions};
+use oxabl_schema_mcp::{DEFAULT_PORT, Permissions, Server, ServerOptions, token};
+use oxabl_schema_store::{FileShelf, Limits};
+use serde::Serialize;
+
+/// What `main` does next.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Opens the window, with this file.
+    Window(Option<PathBuf>),
+    Exit(u8),
+}
+
+pub const EXIT_OK: u8 = 0;
+pub const EXIT_PROBLEM: u8 = 1;
+pub const EXIT_ERROR: u8 = 2;
+
+/// The most arguments that the command line reads.
+const ARGUMENTS_MAX: usize = 64;
+/// The project in memory that a command on a `.df` file uses.
+const MEMORY_PROJECT: &str = "schema.oxs";
+
+pub const USAGE: &str = "\
+Usage:
+  oxabl-schema [FILE]                 Open the window. FILE is a project (.oxs) or a .df file.
+  oxabl-schema serve [FILE] [--port N] [--allow edit,database,rows]
+                                      Run the MCP server with no window.
+  oxabl-schema mcp-stdio [--url URL]  Connect an MCP client that speaks stdio to the app.
+  oxabl-schema summary FILE           Count the tables, fields and indexes.
+  oxabl-schema diff A B               Show the changes from A to B.
+  oxabl-schema migrate A B --out DIR  Write the migration from A to B.
+  oxabl-schema check FILE             List the findings. Exit 1 on a problem.
+  oxabl-schema import PROJECT DF      Put a .df file in the working copy of a project.
+  oxabl-schema export PROJECT OUT.df [--version V]
+  oxabl-schema log PROJECT            List the versions.
+  oxabl-schema commit PROJECT -m MESSAGE [--tag TAG]
+
+A and B are .df files, or with --project P: draft, head, empty, a version number or a tag.
+--json prints JSON. Exit codes: 0 done, 1 check found a problem, 2 error.";
+
+struct Arguments {
+    positional: Vec<String>,
+    options: Vec<(String, String)>,
+    json: bool,
+}
+
+/// Reads the arguments after the program name and runs a command.
+#[must_use]
+pub fn run(arguments: &[OsString]) -> Outcome {
+    let Some(first) = arguments.first() else {
+        return Outcome::Window(None);
+    };
+    let command = first.to_string_lossy();
+    let rest = &arguments[1..];
+    let result = match command.as_ref() {
+        "-h" | "--help" | "help" => {
+            println!("{USAGE}");
+            Ok(EXIT_OK)
+        }
+        "-V" | "--version" => {
+            println!("oxabl-schema {}", env!("CARGO_PKG_VERSION"));
+            Ok(EXIT_OK)
+        }
+        "serve" => parse(rest).and_then(|args| serve(&args)),
+        "mcp-stdio" => parse(rest).and_then(|args| stdio(&args)),
+        "summary" | "diff" | "migrate" | "check" | "import" | "export" | "log" | "commit" => {
+            parse(rest).and_then(|args| one_shot(&command, &args))
+        }
+        other if other.starts_with('-') => Err(format!("{other} is not an option.")),
+        _ => return Outcome::Window(Some(PathBuf::from(first))),
+    };
+    match result {
+        Ok(code) => Outcome::Exit(code),
+        Err(message) => {
+            eprintln!("oxabl-schema: {message}");
+            Outcome::Exit(EXIT_ERROR)
+        }
+    }
+}
+
+fn one_shot(command: &str, args: &Arguments) -> Result<u8, String> {
+    match command {
+        "summary" => summary(args),
+        "diff" => diff(args),
+        "migrate" => migrate(args),
+        "check" => check(args),
+        "import" => import(args),
+        "export" => export(args),
+        "log" => log(args),
+        _ => commit(args),
+    }
+}
+
+fn parse(raw: &[OsString]) -> Result<Arguments, String> {
+    const VALUED: [&str; 9] = [
+        "--port",
+        "--allow",
+        "--url",
+        "--project",
+        "--out",
+        "--version",
+        "-m",
+        "--message",
+        "--tag",
+    ];
+    if raw.len() > ARGUMENTS_MAX {
+        return Err("There are too many arguments.".into());
+    }
+    let mut args = Arguments {
+        positional: Vec::new(),
+        options: Vec::new(),
+        json: false,
+    };
+    let mut words = raw.iter().map(|word| word.to_string_lossy().into_owned());
+    while let Some(word) = words.next() {
+        if word == "--json" {
+            args.json = true;
+        } else if VALUED.contains(&word.as_str()) {
+            let value = words
+                .next()
+                .ok_or_else(|| format!("{word} needs a value."))?;
+            let name = if word == "--message" {
+                "-m".into()
+            } else {
+                word
+            };
+            args.options.push((name, value));
+        } else if word.starts_with('-') && word.len() > 1 {
+            return Err(format!("{word} is not an option. See oxabl-schema --help."));
+        } else {
+            args.positional.push(word);
+        }
+    }
+    Ok(args)
+}
+
+impl Arguments {
+    fn option(&self, name: &str) -> Option<&str> {
+        self.options
+            .iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn files(&self, count: usize, usage: &str) -> Result<&[String], String> {
+        if self.positional.len() == count {
+            Ok(&self.positional)
+        } else {
+            Err(format!("Usage: oxabl-schema {usage}"))
+        }
+    }
+}
+
+fn real_client(memory: bool) -> Client {
+    let shelf: Box<dyn oxabl_schema_store::Shelf> = if memory {
+        Box::new(MemoryShelf::new())
+    } else {
+        Box::new(FileShelf {
+            limits: Limits::default(),
+        })
+    };
+    Client::start(Parts {
+        world: Box::new(RealWorld::new()),
+        shelf,
+        dialer: Box::new(AblDialer::new()),
+    })
+}
+
+fn call(client: &Client, command: Command) -> Result<Reply, String> {
+    client
+        .call(command)
+        .map_err(|failure: Failure| failure.message)
+}
+
+fn is_df(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("df"))
+}
+
+/// A client with `file` open: a project, or a `.df` file in a project in memory.
+fn open(file: &str) -> Result<Client, String> {
+    let df = is_df(file);
+    let client = real_client(df);
+    let command = if df {
+        Command::CreateProject {
+            path: MEMORY_PROJECT.into(),
+            df: Some(file.to_string()),
+        }
+    } else {
+        Command::OpenProject {
+            path: file.to_string(),
+        }
+    };
+    call(&client, command)?;
+    Ok(client)
+}
+
+fn print_json(value: &impl Serialize) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?;
+    println!("{text}");
+    Ok(())
+}
+
+fn serve(args: &Arguments) -> Result<u8, String> {
+    if args.positional.len() > 1 {
+        return Err("Usage: oxabl-schema serve [FILE] [--port N] [--allow LIST]".into());
+    }
+    let port = match args.option("--port") {
+        Some(port) => port
+            .parse::<u16>()
+            .map_err(|_| format!("{port} is not a port."))?,
+        None => DEFAULT_PORT,
+    };
+    let permissions = Permissions::parse(args.option("--allow").unwrap_or(""))?;
+    let client = real_client(false);
+    if let Some(file) = args.positional.first() {
+        open_for_serve(&client, file)?;
+    }
+    let token_path = token::default_path().ok_or("The configuration directory is not known.")?;
+    let secret = token::load_or_create(&token_path)
+        .map_err(|error| format!("{}: {error}", token_path.display()))?;
+    let options = ServerOptions {
+        port,
+        token: secret,
+        permissions,
+    };
+    let server = Server::start(client, options)
+        .map_err(|error| format!("The server did not start on port {port}: {error}"))?;
+    let mut out = std::io::stdout();
+    let notice = format!(
+        "MCP server: {}\nToken file: {}\nAllowed: {permissions}\n",
+        server.url(),
+        token_path.display()
+    );
+    out.write_all(notice.as_bytes())
+        .and_then(|()| out.flush())
+        .ok();
+    // The server runs until the process is stopped.
+    loop {
+        std::thread::park();
+    }
+}
+
+fn open_for_serve(client: &Client, file: &str) -> Result<(), String> {
+    let command = if is_df(file) {
+        let project = Path::new(file).with_extension("oxs");
+        if project.exists() {
+            call(
+                client,
+                Command::OpenProject {
+                    path: project.to_string_lossy().into_owned(),
+                },
+            )?;
+            Command::ImportDf {
+                path: file.to_string(),
+            }
+        } else {
+            Command::CreateProject {
+                path: project.to_string_lossy().into_owned(),
+                df: Some(file.to_string()),
+            }
+        }
+    } else {
+        Command::OpenProject {
+            path: file.to_string(),
+        }
+    };
+    call(client, command).map(|_| ())
+}
+
+fn stdio(args: &Arguments) -> Result<u8, String> {
+    if !args.positional.is_empty() {
+        return Err("Usage: oxabl-schema mcp-stdio [--url URL]".into());
+    }
+    let url = args.option("--url").map_or_else(
+        || format!("http://127.0.0.1:{DEFAULT_PORT}/mcp"),
+        str::to_string,
+    );
+    let token_path = token::default_path().ok_or("The configuration directory is not known.")?;
+    let secret = token::load_or_create(&token_path)
+        .map_err(|error| format!("{}: {error}", token_path.display()))?;
+    let options = BridgeOptions { url, token: secret };
+    let input = std::io::stdin().lock();
+    bridge::run(&options, input, Box::new(std::io::stdout())).map_err(|error| error.to_string())?;
+    Ok(EXIT_OK)
+}
+
+fn summary(args: &Arguments) -> Result<u8, String> {
+    let file = &args.files(1, "summary FILE")?[0];
+    let client = open(file)?;
+    let Reply::Summary(summary) = call(
+        &client,
+        Command::Summary {
+            version: VersionRef::Draft,
+        },
+    )?
+    else {
+        return Err("The app gave no summary.".into());
+    };
+    if args.json {
+        print_json(&summary)?;
+    } else {
+        print!("{}", summary_text(&summary));
+    }
+    Ok(EXIT_OK)
+}
+
+fn summary_text(summary: &SchemaSummary) -> String {
+    let mut text = format!(
+        "{} tables, {} fields, {} indexes, {} sequences\n",
+        summary.tables.len(),
+        summary.field_count,
+        summary.index_count,
+        summary.sequences.len()
+    );
+    let width = summary
+        .tables
+        .iter()
+        .map(|table| table.name.len())
+        .max()
+        .unwrap_or(0);
+    for table in &summary.tables {
+        let area = table.area.as_deref().unwrap_or("");
+        text.push_str(&format!(
+            "  {:width$}  {:>4} fields  {:>3} indexes  {area}\n",
+            table.name, table.field_count, table.index_count
+        ));
+    }
+    text
+}
+
+/// The client and the two versions of `diff` and `migrate`.
+fn pair(args: &Arguments, usage: &str) -> Result<(Client, VersionRef, VersionRef), String> {
+    let files = args.files(2, usage)?;
+    let project = args.option("--project");
+    let to_ref = |text: &str| {
+        if project.is_none() && !is_df(text) {
+            return Err(format!(
+                "{text} is not a .df file. Name a project with --project."
+            ));
+        }
+        Ok(oxabl_schema_mcp::version_ref(text))
+    };
+    let from = to_ref(&files[0])?;
+    let to = to_ref(&files[1])?;
+    let client = match project {
+        Some(project) => open(project)?,
+        None => real_client(true),
+    };
+    Ok((client, from, to))
+}
+
+fn diff(args: &Arguments) -> Result<u8, String> {
+    let (client, from, to) = pair(args, "diff A B [--project P]")?;
+    let reply = call(
+        &client,
+        Command::Compare {
+            from,
+            to,
+            renames: Vec::new(),
+        },
+    )?;
+    let Reply::Changes(changes) = reply else {
+        return Err("The app gave no changes.".into());
+    };
+    if args.json {
+        print_json(&changes)?;
+    } else {
+        print!("{}", changes_text(&changes));
+    }
+    Ok(EXIT_OK)
+}
+
+fn changes_text(changes: &SchemaChanges) -> String {
+    let mut text = String::new();
+    if changes.objects.is_empty() {
+        text.push_str("No changes.\n");
+    }
+    for object in &changes.objects {
+        change_lines(&mut text, object, 0);
+    }
+    for problem in &changes.problems {
+        text.push_str(&format!("! {problem}\n"));
+    }
+    text
+}
+
+fn change_lines(text: &mut String, change: &ObjectChange, depth: usize) {
+    let mark = match change.kind {
+        Some(ChangeKind::Added) => "+",
+        Some(ChangeKind::Removed) => "-",
+        Some(ChangeKind::Renamed) => ">",
+        Some(ChangeKind::Changed) | None => "~",
+    };
+    let indent = "  ".repeat(depth);
+    let renamed = change
+        .old_name
+        .as_ref()
+        .map(|old| format!(" (was {old})"))
+        .unwrap_or_default();
+    text.push_str(&format!(
+        "{indent}{mark} {} {}{renamed}\n",
+        kind_word(change.object.kind),
+        change.object.name
+    ));
+    for attribute in &change.attributes {
+        let old = attribute.old.as_deref().unwrap_or("-");
+        let new = attribute.new.as_deref().unwrap_or("-");
+        text.push_str(&format!(
+            "{indent}    {}: {old} -> {new}\n",
+            attribute.keyword
+        ));
+    }
+    if depth == 0 {
+        for member in &change.members {
+            change_lines(text, member, 1);
+        }
+    }
+}
+
+fn kind_word(kind: ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Sequence => "sequence",
+        ObjectKind::Table => "table",
+        ObjectKind::Field => "field",
+        ObjectKind::Index => "index",
+    }
+}
+
+fn migrate(args: &Arguments) -> Result<u8, String> {
+    let out = args
+        .option("--out")
+        .ok_or("Name the directory with --out DIR.")?
+        .to_string();
+    let (client, from, to) = pair(args, "migrate A B --out DIR [--project P]")?;
+    let reply = call(
+        &client,
+        Command::PlanMigration {
+            from,
+            to,
+            renames: Vec::new(),
+        },
+    )?;
+    let Reply::Migration(migration) = reply else {
+        return Err("The app gave no migration.".into());
+    };
+    let written = write_bundle(&migration, Path::new(&out))?;
+    if args.json {
+        print_json(&written)?;
+    } else {
+        for path in &written {
+            println!("{path}");
+        }
+        for blocker in &migration.blockers {
+            println!("! {blocker}");
+        }
+    }
+    Ok(EXIT_OK)
+}
+
+fn write_bundle(migration: &Migration, directory: &Path) -> Result<Vec<String>, String> {
+    let mut written = Vec::new();
+    for file in oxabl_schema_migrate::bundle(migration) {
+        let relative = Path::new(&file.path);
+        let plain = relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+        if !plain {
+            return Err(format!("{} is not a plain file name.", file.path));
+        }
+        let path = directory.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::write(&path, file.text.as_bytes())
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        written.push(path.to_string_lossy().into_owned());
+    }
+    Ok(written)
+}
+
+fn check(args: &Arguments) -> Result<u8, String> {
+    let file = &args.files(1, "check FILE")?[0];
+    let client = open(file)?;
+    let Reply::Findings(findings) = call(&client, Command::Findings)? else {
+        return Err("The app gave no findings.".into());
+    };
+    if args.json {
+        print_json(&findings)?;
+    } else {
+        print!("{}", findings_text(&findings));
+    }
+    let problem = findings
+        .iter()
+        .any(|finding| finding.level == FindingLevel::Problem);
+    Ok(if problem { EXIT_PROBLEM } else { EXIT_OK })
+}
+
+fn findings_text(findings: &[Finding]) -> String {
+    if findings.is_empty() {
+        return "No findings.\n".into();
+    }
+    let mut text = String::new();
+    for finding in findings {
+        let level = match finding.level {
+            FindingLevel::Hint => "hint",
+            FindingLevel::Warning => "warning",
+            FindingLevel::Problem => "problem",
+        };
+        let object = finding.object.as_ref().map(object_text).unwrap_or_default();
+        text.push_str(&format!(
+            "{level:<8} {} {object}: {}\n",
+            finding.code, finding.title
+        ));
+    }
+    text
+}
+
+fn object_text(object: &ObjectName) -> String {
+    match &object.table {
+        Some(table) => format!("{table}.{}", object.name),
+        None => object.name.clone(),
+    }
+}
+
+fn import(args: &Arguments) -> Result<u8, String> {
+    let files = args.files(2, "import PROJECT DF")?;
+    let (project, df) = (&files[0], &files[1]);
+    let client = real_client(false);
+    if Path::new(project).exists() {
+        call(
+            &client,
+            Command::OpenProject {
+                path: project.clone(),
+            },
+        )?;
+        call(&client, Command::ImportDf { path: df.clone() })?;
+    } else {
+        call(
+            &client,
+            Command::CreateProject {
+                path: project.clone(),
+                df: Some(df.clone()),
+            },
+        )?;
+    }
+    report_project(&client, args.json)
+}
+
+fn report_project(client: &Client, json: bool) -> Result<u8, String> {
+    let Reply::Project(Some(project)) = call(client, Command::Project)? else {
+        return Err("No project is open.".into());
+    };
+    if json {
+        print_json(&project)?;
+    } else {
+        println!(
+            "{}: {} tables, {} changed objects in the working copy",
+            project.name, project.table_count, project.changed_objects
+        );
+    }
+    Ok(EXIT_OK)
+}
+
+fn export(args: &Arguments) -> Result<u8, String> {
+    let files = args.files(2, "export PROJECT OUT.df [--version V]")?;
+    let client = open(&files[0])?;
+    let version = args
+        .option("--version")
+        .map_or(VersionRef::Draft, oxabl_schema_mcp::version_ref);
+    call(
+        &client,
+        Command::ExportDf {
+            version,
+            path: files[1].clone(),
+        },
+    )?;
+    if args.json {
+        print_json(&[&files[1]])?;
+    } else {
+        println!("{}", files[1]);
+    }
+    Ok(EXIT_OK)
+}
+
+fn log(args: &Arguments) -> Result<u8, String> {
+    let file = &args.files(1, "log PROJECT")?[0];
+    let client = open(file)?;
+    let Reply::Versions(versions) = call(&client, Command::Versions)? else {
+        return Err("The app gave no versions.".into());
+    };
+    if args.json {
+        print_json(&versions)?;
+    } else {
+        print!("{}", versions_text(&versions));
+    }
+    Ok(EXIT_OK)
+}
+
+fn versions_text(versions: &[VersionInfo]) -> String {
+    if versions.is_empty() {
+        return "No versions.\n".into();
+    }
+    let mut text = String::new();
+    for version in versions.iter().rev() {
+        let tags = if version.tags.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", version.tags.join(", "))
+        };
+        text.push_str(&format!(
+            "{:>4}  {}  {}  +{} ~{} -{}  {}{tags}\n",
+            version.id.0,
+            date_text(version.created_ms),
+            version.author,
+            version.added,
+            version.changed,
+            version.removed,
+            version.message
+        ));
+    }
+    text
+}
+
+/// `YYYY-MM-DD hh:mm` in UTC.
+fn date_text(milliseconds: i64) -> String {
+    let seconds = milliseconds.div_euclid(1000);
+    let days = seconds.div_euclid(86_400);
+    let minutes = seconds.rem_euclid(86_400) / 60;
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
+        minutes / 60,
+        minutes % 60
+    )
+}
+
+fn commit(args: &Arguments) -> Result<u8, String> {
+    let file = &args.files(1, "commit PROJECT -m MESSAGE [--tag TAG]")?[0];
+    let message = args.option("-m").ok_or("Give a message with -m.")?;
+    let client = open(file)?;
+    let reply = call(
+        &client,
+        Command::Commit {
+            message: message.to_string(),
+            tag: args.option("--tag").map(str::to_string),
+        },
+    )?;
+    let Reply::Committed(version) = reply else {
+        return Err("The app made no version.".into());
+    };
+    if args.json {
+        print_json(&version)?;
+    } else {
+        println!("Committed version {}.", version.0);
+    }
+    Ok(EXIT_OK)
+}
