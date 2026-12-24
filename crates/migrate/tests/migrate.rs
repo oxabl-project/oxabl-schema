@@ -52,6 +52,12 @@ const CASES: &[Case] = &[
     ),
     ("int64", &[PreDeploy], &["MG017"], &[]),
     ("int64-extent", &[PreDeploy], &["MG017"], &[]),
+    (
+        "date-text",
+        &[PreDeploy, Offline],
+        &["MG015"],
+        &["copy-item-since"],
+    ),
     ("drop-field", &[Offline], &["MG011"], &["export-item-code"]),
     ("drop-table", &[PostDeploy], &["MG012"], &["export-note"]),
     (
@@ -89,6 +95,7 @@ const CASES: &[Case] = &[
     ("rename-field", &[PostDeploy], &["MG009"], &[]),
     ("rename-table", &[Offline], &["MG010"], &[]),
     ("move-area", &[], &["MG025"], &[]),
+    ("lob-area", &[], &["MG025"], &[]),
     (
         "narrower-number",
         &[PreDeploy],
@@ -139,6 +146,26 @@ fn every_case_plans_and_proves() {
         check_down(&from, &to, &migration).unwrap_or_else(|e| panic!("{name}: {e}"));
         check_scripts(&migration).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
+}
+
+/// `base.dump` is the dump of `base.df` from OpenEdge 12.8.9, which spells
+/// out the width of each field.
+#[test]
+fn a_width_that_openedge_gives_is_no_change() {
+    let base = load(&read("base.df").expect("the base is there"));
+    let dump = load(&read("base.dump").expect("the dump is there"));
+    let found = changes(&dump, &base, &[]);
+    assert!(found.objects.is_empty(), "{:#?}", found.objects);
+    let migration = plan_of(&dump, &base, &[]);
+    assert!(migration.sections.is_empty(), "{}", migration.up);
+    let narrower = load(&read("narrower.df").expect("the case is there"));
+    let migration = plan_of(&dump, &narrower, &[]);
+    assert!(migration.blockers.is_empty(), "{:?}", migration.blockers);
+    assert!(
+        migration.up.contains("FORMAT \"x(20)\"") && !migration.up.contains("MAX-WIDTH"),
+        "{}",
+        migration.up
+    );
 }
 
 #[test]

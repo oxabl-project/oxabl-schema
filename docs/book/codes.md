@@ -42,7 +42,7 @@ These need no connection.
 | `IX008` | Problem | Primary index is inactive | Queries lose their default path. Activate it or pick another primary index. |
 | `IX009` | Problem | Index has too many fields | Split it, as an index holds at most 16 fields. |
 | `IX010` | Warning | Index entry may be too long | Shorten the fields or their widths, as entries near 2,000 bytes fail. |
-| `NM001` | Warning | Name is a reserved word | Rename it, as code that uses it may not compile. |
+| `NM001` | Problem | OpenEdge refuses this name | Rename it, as the Data Dictionary does not load an ABL reserved word as a name. |
 | `NM002` | Hint | Names have hyphens | SQL reads hyphens as underscores, so two names can collide. |
 | `NM003` | Warning | Name is longer than 32 characters | Shorten it, as the dictionary and SQL refuse it. |
 | `NM004` | Hint | Field name starts another field name | Abbreviated names in code may pick the wrong field. |
@@ -104,7 +104,7 @@ A risk belongs to one change in a [migration](migrations.md). **Online** says th
 | `MG022` | Caution | Yes | No | A new primary index. |
 | `MG023` | Caution | No | No | A new active index on a table that has rows, or an index that becomes active. It is built offline. |
 | `MG024` | Caution | Yes | No | An index becomes inactive. Programs that use it fail until it is built again. |
-| `MG025` | Caution | No | No | A `.df` file does not move an existing table or index to another area. The plan gives the `proutil tablemove` or `proutil idxmove` line to run. |
+| `MG025` | Caution | No | No | A `.df` file does not move an existing table or index to another area. The plan gives the `proutil tablemove` or `proutil idxmove` line, and a LOB field needs a dump and load. |
 | `MG026` | Caution | Yes | No | The format or the width of a field gets narrower. A script lists the values that do not fit. |
 | `MG027` | Safe | Yes | No | Attributes of a table change. This takes a short schema lock. |
 | `MG028` | Safe | Yes | No | Attributes of a sequence change. This takes a short schema lock. |

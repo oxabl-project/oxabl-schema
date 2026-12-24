@@ -10,6 +10,8 @@ const MOVES_MAX: usize = 10_000;
 pub(crate) struct Move {
     pub table: String,
     pub index: Option<String>,
+    /// A LOB field, whose area no `.df` and no `tablemove` changes.
+    pub field: Option<String>,
     /// The area before, as the `.df` writes it, or `None` for no `AREA`.
     pub old: Option<String>,
 }
@@ -17,7 +19,7 @@ pub(crate) struct Move {
 fn area_change(changes: &[AttrChange]) -> Option<&AttrChange> {
     changes
         .iter()
-        .find(|c| c.keyword == "AREA" && c.new.is_some())
+        .find(|c| matches!(c.keyword.as_str(), "AREA" | "LOB-AREA") && c.new.is_some())
 }
 
 fn exists(change: &ObjectChange) -> bool {
@@ -33,14 +35,26 @@ pub(crate) fn moves(compared: &Compared) -> Vec<Move> {
             out.push(Move {
                 table: table.name.clone(),
                 index: None,
+                field: None,
                 old: change.old.clone(),
             });
+        }
+        for field in table.fields.iter().filter(|f| exists(&f.change)) {
+            if let Some(change) = area_change(&field.attributes) {
+                out.push(Move {
+                    table: table.name.clone(),
+                    index: None,
+                    field: Some(field.name.clone()),
+                    old: change.old.clone(),
+                });
+            }
         }
         for index in table.indexes.iter().filter(|i| exists(&i.change)) {
             if let Some(change) = area_change(&index.attributes) {
                 out.push(Move {
                     table: table.name.clone(),
                     index: Some(index.name.clone()),
+                    field: None,
                     old: change.old.clone(),
                 });
             }
@@ -60,21 +74,22 @@ pub(crate) fn kept(to: &Image, moves: &[Move]) -> Option<Image> {
     let edits: Vec<DfEdit> = moves
         .iter()
         .map(|m| {
-            let object = match &m.index {
-                Some(index) => ObjectRef::index(&m.table, index),
-                None => ObjectRef::table(&m.table),
+            let (object, keyword) = match (&m.index, &m.field) {
+                (Some(index), _) => (ObjectRef::index(&m.table, index), "AREA"),
+                (None, Some(field)) => (ObjectRef::field(&m.table, field), "LOB-AREA"),
+                (None, None) => (ObjectRef::table(&m.table), "AREA"),
             };
             match &m.old {
                 Some(old) => DfEdit::SetAttribute {
                     object,
                     attribute: AttrText {
-                        keyword: "AREA".to_string(),
+                        keyword: keyword.to_string(),
                         value: Some(old.clone()),
                     },
                 },
                 None => DfEdit::RemoveAttribute {
                     object,
-                    keyword: "AREA".to_string(),
+                    keyword: keyword.to_string(),
                 },
             }
         })

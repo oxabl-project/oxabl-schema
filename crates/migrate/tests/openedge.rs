@@ -18,7 +18,7 @@ use oxabl_schema_api::{
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link};
-use oxabl_schema_migrate::{Side, changes, plan};
+use oxabl_schema_migrate::{Side, changes, default_max_width, plan};
 
 fn load(text: &str) -> Image {
     let Ok(loaded) = Image::from_df(text) else {
@@ -59,6 +59,8 @@ struct Place {
     exec: Vec<String>,
     scratch: String,
     dlc: String,
+    /// Startup options of every session, such as `-E -d dmy`.
+    options: &'static str,
 }
 
 fn place() -> Place {
@@ -70,6 +72,7 @@ fn place() -> Place {
         exec,
         scratch: read("OXS_OPENEDGE_SCRATCH"),
         dlc: read("OXS_OPENEDGE_DLC"),
+        options: "",
     }
 }
 
@@ -96,7 +99,10 @@ impl Place {
     }
 
     fn folder(&self, name: &str) -> String {
-        format!("{}/{name}", self.scratch)
+        let tag: String = (self.options.chars())
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        format!("{}/{tag}{name}", self.scratch)
     }
 
     /// Makes an empty database with the areas of the cases, and gives its path.
@@ -129,8 +135,9 @@ impl Place {
     fn runtime(&self, options: &str, folder: &str) -> Vec<String> {
         let mut words = self.exec.clone();
         let script = format!(
-            "cd {folder} && F={{program}}; head -c {{program_bytes}} > \"$F\" && {dlc}/bin/_progres -b {options} -p \"$F\"; rm -f \"$F\"",
+            "cd {folder} && F={{program}}; head -c {{program_bytes}} > \"$F\" && {dlc}/bin/_progres -b {options} {more} -p \"$F\"; rm -f \"$F\"",
             dlc = self.dlc,
+            more = self.options,
         );
         words.extend(["sh".into(), "-c".into(), script]);
         words
@@ -465,6 +472,8 @@ fn unnamed(wanted: &Image, got: &Image, raw: &Image, migration: &Migration) -> V
                             && r.object.name.eq_ignore_ascii_case(name)
                     }),
                     "AREA" => moved(migration, Some(table), name),
+                    "LOB-AREA" => (migration.risks.iter())
+                        .any(|r| r.code == "MG025" && r.object.name.eq_ignore_ascii_case(name)),
                     keyword => unset(raw, table, name, keyword),
                 });
             if !allowed {
@@ -713,17 +722,20 @@ fn prove(place: &Place, name: &str) -> Result<(), String> {
 }
 
 fn prove_all(names: &[&str]) {
-    let place = place();
+    prove_with(&place(), names);
+}
+
+fn prove_with(place: &Place, names: &[&str]) {
     let mut failed = Vec::new();
     for name in names {
-        let result = prove(&place, name);
+        let result = prove(place, name);
         for side in ["up", "down"] {
             place.remove(&format!("{name}-{side}"));
         }
         match result {
-            Ok(()) => println!("{name}: ok"),
+            Ok(()) => println!("{name}{}: ok", place.options),
             Err(why) => {
-                println!("{name}: FAILED\n{why}\n");
+                println!("{name}{}: FAILED\n{why}\n", place.options);
                 failed.push(*name);
             }
         }
@@ -756,6 +768,7 @@ fn changes_of_data() {
         "type-change-primary",
         "int64",
         "int64-extent",
+        "date-text",
         "extent",
         "extent-mandatory",
         "becomes-mandatory",
@@ -777,6 +790,7 @@ fn drops_renames_and_offline_changes() {
         "rename-field",
         "rename-table",
         "move-area",
+        "lob-area",
     ]);
 }
 
@@ -846,4 +860,131 @@ fn a_field_rename_loads_while_another_session_reads() {
     if let Err(why) = result {
         panic!("{why}");
     }
+}
+
+/// Fields of each type that set no `MAX-WIDTH`: the type, the format, the
+/// extent and the decimals.
+const WIDTH_CASES: &[(&str, Option<&str>, u32, Option<u32>)] = &[
+    ("character", Some("x(8)"), 0, None),
+    ("character", Some("x(30)"), 0, None),
+    ("character", Some("!(5)"), 0, None),
+    ("character", Some("XXXXX"), 0, None),
+    ("character", Some("999-99"), 0, None),
+    ("character", None, 0, None),
+    ("character", Some("x(8)"), 1, None),
+    ("character", Some("x(10)"), 3, None),
+    ("character", Some("x(30)"), 5, None),
+    ("raw", Some("x(20)"), 0, None),
+    ("raw", Some("x(20)"), 3, None),
+    ("integer", Some(">>9"), 0, None),
+    ("integer", None, 0, None),
+    ("integer", Some(">>9"), 3, None),
+    ("int64", Some(">>9"), 0, None),
+    ("int64", Some(">>9"), 2, None),
+    ("decimal", Some(">>9.99"), 0, Some(0)),
+    ("decimal", Some(">>9.99"), 0, Some(2)),
+    ("decimal", Some(">>9.99"), 0, Some(10)),
+    ("decimal", None, 0, None),
+    ("decimal", Some(">>9.99"), 3, Some(5)),
+    ("logical", Some("yes/no"), 0, None),
+    ("logical", Some("yes/no"), 3, None),
+    ("date", Some("99/99/9999"), 0, None),
+    ("date", Some("99/99/9999"), 3, None),
+    ("date", Some("99/99/99"), 2, None),
+    ("date", None, 2, None),
+    ("datetime", Some("99/99/9999 HH:MM:SS.SSS"), 0, None),
+    ("datetime", Some("99/99/9999 HH:MM:SS.SSS"), 3, None),
+    (
+        "datetime-tz",
+        Some("99/99/9999 HH:MM:SS.SSS+HH:MM"),
+        0,
+        None,
+    ),
+    (
+        "datetime-tz",
+        Some("99/99/9999 HH:MM:SS.SSS+HH:MM"),
+        3,
+        None,
+    ),
+    ("recid", Some(">>>>>>9"), 0, None),
+    ("recid", Some(">>>>>>9"), 2, None),
+];
+
+fn width_cases() -> String {
+    let mut text = String::from("ADD TABLE \"Widths\"\n  AREA \"Schema Area\"\n\n");
+    for (at, (data_type, format, extent, decimals)) in WIDTH_CASES.iter().enumerate() {
+        text.push_str(&format!(
+            "ADD FIELD \"f{at}\" OF \"Widths\" AS {data_type}\n"
+        ));
+        if let Some(format) = format {
+            text.push_str(&format!("  FORMAT \"{format}\"\n"));
+        }
+        if *extent > 0 {
+            text.push_str(&format!("  EXTENT {extent}\n"));
+        }
+        if let Some(decimals) = decimals {
+            text.push_str(&format!("  DECIMALS {decimals}\n"));
+        }
+        text.push_str(&format!("  ORDER {}\n\n", 10 * (at + 1)));
+    }
+    text
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn default_widths_match_openedge() {
+    let place = place();
+    let text = width_cases();
+    let wanted = load(&text);
+    let result = place.create("widths").and_then(|database| {
+        let mut link = place.open(&database, Access::Develop)?;
+        link.load(&text, &Cancel::default())
+            .map_err(|e| e.to_string())?;
+        dumped(link.as_mut())
+    });
+    place.remove("widths");
+    let got = result.unwrap_or_else(|why| panic!("{why}"));
+    let (schema, dump) = (wanted.schema(), got.schema());
+    let (Some(ours), Some(theirs)) = (schema.table("Widths"), dump.table("Widths")) else {
+        panic!("the table is there");
+    };
+    let mut wrong = Vec::new();
+    for (field, case) in ours.fields.iter().zip(WIDTH_CASES) {
+        let given = theirs.field(&field.display_name).and_then(|f| f.max_width);
+        println!("  {case:?}: {given:?}");
+        if given != default_max_width(field) {
+            wrong.push(format!(
+                "{case:?}: OpenEdge {given:?}, the rule {:?}",
+                default_max_width(field)
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The cases whose scripts read or write numbers and dates, in a session
+/// with European numbers and dates in day, month, year order.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn scripts_ignore_the_formats_of_the_session() {
+    let place = Place {
+        options: " -E -d dmy",
+        ..place()
+    };
+    prove_with(
+        &place,
+        &[
+            "type-change",
+            "type-change-primary",
+            "date-text",
+            "extent",
+            "extent-mandatory",
+            "becomes-mandatory",
+            "add-mandatory-field",
+            "narrower",
+            "narrower-number",
+            "drop-field",
+            "drop-table",
+        ],
+    );
 }

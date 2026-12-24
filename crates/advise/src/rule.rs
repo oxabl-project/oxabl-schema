@@ -204,9 +204,9 @@ pub(crate) const FD013: Rule = schema(
 
 pub(crate) const NM001: Rule = schema(
     "NM001",
-    Warning,
-    "Name is a reserved word",
-    "Rename it, as code that uses it may not compile.",
+    Problem,
+    "OpenEdge refuses this name",
+    "Rename it, as the Data Dictionary does not load an ABL reserved word as a name.",
 );
 pub(crate) const NM002: Rule = schema(
     "NM002",

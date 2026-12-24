@@ -5125,12 +5125,12 @@ dependencies = [
  "gpui-kit",
  "image",
  "oxabl_schema_api",
+ "oxabl_schema_cli",
  "oxabl_schema_docs",
  "oxabl_schema_engine",
  "oxabl_schema_fake_avm",
  "oxabl_schema_link",
  "oxabl_schema_mcp",
- "oxabl_schema_migrate",
  "oxabl_schema_store",
  "serde",
  "serde_json",
@@ -5200,9 +5200,11 @@ name = "oxabl_schema_advise"
 version = "0.1.0"
 dependencies = [
  "oxabl_common",
+ "oxabl_lexer",
  "oxabl_schema",
  "oxabl_schema_api",
  "oxabl_schema_image",
+ "serde_json",
 ]
 
 [[package]]
@@ -5210,6 +5212,19 @@ name = "oxabl_schema_api"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "oxabl_schema_cli"
+version = "0.1.0"
+dependencies = [
+ "oxabl_schema_api",
+ "oxabl_schema_engine",
+ "oxabl_schema_link",
+ "oxabl_schema_mcp",
+ "oxabl_schema_store",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

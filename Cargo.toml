@@ -16,7 +16,9 @@ oxabl_ast = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" 
 oxabl_common = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" }
 oxabl_schema = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" }
 oxabl_parser = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" }
+oxabl_lexer = { git = "https://github.com/oxabl-project/oxabl", rev = "c58d693f6" }
 oxabl_schema_advise = { path = "crates/advise" }
+oxabl_schema_cli = { path = "crates/cli" }
 oxabl_schema_docs = { path = "crates/docs" }
 oxabl_schema_engine = { path = "crates/engine" }
 oxabl_schema_link = { path = "crates/link" }

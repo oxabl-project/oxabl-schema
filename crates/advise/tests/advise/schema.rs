@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use oxabl_schema_advise::RULES;
-use oxabl_schema_api::{Finding, FindingLevel};
+use oxabl_schema_api::{Edit, Finding, FindingLevel, ObjectKind};
 use oxabl_schema_image::Image;
 
 use crate::common::{Df, df_edits, load, schema_findings};
@@ -222,6 +222,27 @@ pub fn tidy() -> Image {
     df.image()
 }
 
+/// `finding` with the names that a rename of `fix` gave put back, so that a
+/// finding about a renamed object is the one it was before.
+fn named_back(finding: &Finding, fix: &[Edit]) -> Finding {
+    let mut finding = finding.clone();
+    for edit in fix {
+        let Edit::Rename { object, new_name } = edit else {
+            continue;
+        };
+        let Some(found) = finding.object.as_mut() else {
+            continue;
+        };
+        if found.kind == object.kind && found.table == object.table && found.name == *new_name {
+            found.name.clone_from(&object.name);
+        }
+        if object.kind == ObjectKind::Table && found.table.as_deref() == Some(new_name.as_str()) {
+            found.table = Some(object.name.clone());
+        }
+    }
+    finding
+}
+
 fn identity(finding: &Finding) -> String {
     format!("{} {:?}", finding.code, finding.object)
 }
@@ -288,7 +309,10 @@ fn every_fix_applies_and_removes_its_finding() {
             .edit(&df_edits(&image, &finding.fix))
             .unwrap_or_else(|problem| panic!("{}: {problem}", finding.code));
         let after = schema_findings(&edited);
-        let after_ids: BTreeSet<_> = after.iter().map(identity).collect();
+        let after_ids: BTreeSet<_> = after
+            .iter()
+            .map(|found| identity(&named_back(found, &finding.fix)))
+            .collect();
         assert!(
             !after_ids.contains(&identity(finding)),
             "{} stays after its fix: {:?}",
@@ -299,7 +323,7 @@ fn every_fix_applies_and_removes_its_finding() {
         assert!(new.is_empty(), "{} brings {new:?}", finding.code);
         fixed_codes.insert(finding.code.clone());
     }
-    let expected: BTreeSet<String> = ["FD006", "FD013", "IX001", "SQ001"]
+    let expected: BTreeSet<String> = ["FD006", "FD013", "IX001", "NM001", "SQ001"]
         .iter()
         .map(|code| (*code).to_string())
         .collect();
@@ -319,4 +343,40 @@ fn text_of_a_real_schema_gets_quiet_findings() {
     assert!(found.len() < 80, "{} findings", found.len());
     let labels = found.iter().filter(|finding| finding.code == "FD007");
     assert!(labels.count() <= 1);
+}
+
+#[test]
+fn names_that_openedge_refuses_are_problems_with_a_rename() {
+    let mut df = Df::default();
+    df.sequence("Text", "  INITIAL 0");
+    df.table("Accum", "  AREA \"Data\"");
+    df.field("Accum", "Name", "character", "  FORMAT \"x(8)\"");
+    df.field("Accum", "Format", "character", "  FORMAT \"x(8)\"");
+    df.field("Accum", "Format1", "character", "  FORMAT \"x(8)\"");
+    df.index("Accum", "Index", "  UNIQUE\n  PRIMARY", &["Name"]);
+    let found: Vec<(String, String)> = schema_findings(&df.image())
+        .into_iter()
+        .filter(|finding| finding.code == "NM001")
+        .map(|finding| {
+            assert_eq!(finding.level, FindingLevel::Problem);
+            let name = finding.object.map(|o| o.name).unwrap_or_default();
+            let fix = match finding.fix.as_slice() {
+                [Edit::Rename { new_name, .. }] => new_name.clone(),
+                other => panic!("{name}: {other:?}"),
+            };
+            (name, fix)
+        })
+        .collect();
+    let mut found = found;
+    found.sort();
+    let wanted = [
+        ("Accum", "Accum1"),
+        ("Format", "Format2"),
+        ("Index", "Index1"),
+        ("Text", "Text1"),
+    ];
+    let wanted: Vec<(String, String)> = (wanted.iter())
+        .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
+        .collect();
+    assert_eq!(found, wanted);
 }

@@ -40,6 +40,9 @@ pub(crate) fn conversion(from: &SchemaType, to: &SchemaType) -> Option<&'static 
     }
     let (source, target) = (family(from)?, family(to)?);
     let allowed = source == target || source == Family::Text || target == Family::Text;
+    if allowed && source == Family::Time && target == Family::Text {
+        return Some("ISO-DATE");
+    }
     allowed.then(|| function_of(to)).flatten()
 }
 

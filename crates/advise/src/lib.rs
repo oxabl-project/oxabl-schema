@@ -69,7 +69,7 @@ impl Reading {
         let mut out = self.table_findings.clone();
         area::check_all(&tables, &mut out);
         field::check_all(&tables, &mut out);
-        name::check_all(&tables, &mut out);
+        name::check_all(&tables, &sequences, &mut out);
         sequence::check_all(&tables, &sequences, &mut out);
         let measured = usage::Evidence {
             tables: &tables,

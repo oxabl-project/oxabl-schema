@@ -16,6 +16,7 @@ mod sections;
 mod stage;
 mod storage;
 mod table;
+mod width;
 
 use oxabl_schema::{LineEnd, trailer, trailer_count};
 use oxabl_schema_api::{
@@ -24,6 +25,7 @@ use oxabl_schema_api::{
 use oxabl_schema_image::Image;
 
 pub use crate::risk::{RISKS, RiskRule};
+pub use crate::width::default_max_width;
 
 use crate::hints::rename_hints;
 use crate::table::{FieldWay, TablePlan, table_plans};
@@ -65,10 +67,12 @@ pub fn plan(
     scripts: &[MigrationScript],
 ) -> Migration {
     let hints = rename_hints(renames);
-    let compared = from.image.compare(to.image, &hints);
+    let widths = width::kept(to.image, &from.image.compare(to.image, &hints));
+    let wanted = widths.as_ref().unwrap_or(to.image);
+    let compared = from.image.compare(wanted, &hints);
     let plans = table_plans(&compared);
-    let moved = storage::kept(to.image, &storage::moves(&compared));
-    let target = moved.as_ref().unwrap_or(to.image);
+    let moved = storage::kept(wanted, &storage::moves(&compared));
+    let target = moved.as_ref().unwrap_or(wanted);
     let kept = moved
         .as_ref()
         .map(|image| from.image.compare(image, &hints));

@@ -2,14 +2,16 @@ use std::collections::BTreeSet;
 
 use oxabl_schema::{
     AttrChange, AttrClass, Field, Index, ObjectChange as Change, RenameHints, Sequence, Table,
+    TableDiff,
 };
 use oxabl_schema_api::{
     AttributeChange, ChangeKind, ObjectChange, ObjectKind, ObjectName, RenameHint, SchemaChanges,
 };
-use oxabl_schema_image::{Image, ObjectKey};
+use oxabl_schema_image::{Compared, Image, ObjectKey};
 
 use crate::hints::rename_hints;
 use crate::names::fold;
+use crate::width;
 
 /// The most pairs of a removed and an added object that one search scores.
 const PAIRS_MAX: usize = 100_000;
@@ -23,14 +25,10 @@ pub(crate) fn changes(from: &Image, to: &Image, renames: &[RenameHint]) -> Schem
     for diff in &compared.diff.tables {
         let (kind, old_name) = kind_of(&diff.change);
         let old = old_name.as_deref().unwrap_or(&diff.name);
-        let mut members = Vec::with_capacity(diff.fields.len() + diff.indexes.len());
-        for field in &diff.fields {
-            let object = member(ObjectKind::Field, &diff.name, &field.name);
-            members.push(leaf(object, &field.change, &field.attributes));
-        }
-        for index in &diff.indexes {
-            let object = member(ObjectKind::Index, &diff.name, &index.name);
-            members.push(leaf(object, &index.change, &index.attributes));
+        let members = table_members(&compared, diff);
+        let only_widths = members.is_empty() && diff.attributes.is_empty();
+        if only_widths && matches!(diff.change, Change::Changed | Change::Same) {
+            continue;
         }
         objects.push(ObjectChange {
             object: top(ObjectKind::Table, &diff.name),
@@ -76,6 +74,29 @@ pub(crate) fn changes(from: &Image, to: &Image, renames: &[RenameHint]) -> Schem
         problems: compared.diff.hint_problems,
         likely_renames: likely,
     }
+}
+
+/// The changes of the fields and indexes of a table. A field whose only
+/// change spells out the width that OpenEdge gives it is not changed.
+fn table_members(compared: &Compared, diff: &TableDiff) -> Vec<ObjectChange> {
+    let mut members = Vec::with_capacity(diff.fields.len() + diff.indexes.len());
+    for field in &diff.fields {
+        let (a, b) = width::pair(compared, diff, field);
+        let kept: Vec<AttrChange> = (field.attributes.iter())
+            .filter(|c| !width::same_width(c, a, b))
+            .cloned()
+            .collect();
+        if kept.is_empty() && field.change == Change::Changed {
+            continue;
+        }
+        let object = member(ObjectKind::Field, &diff.name, &field.name);
+        members.push(leaf(object, &field.change, &kept));
+    }
+    for index in &diff.indexes {
+        let object = member(ObjectKind::Index, &diff.name, &index.name);
+        members.push(leaf(object, &index.change, &index.attributes));
+    }
+    members
 }
 
 fn kind_of(change: &Change) -> (Option<ChangeKind>, Option<String>) {

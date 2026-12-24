@@ -230,7 +230,7 @@ pub const RISKS: &[RiskRule] = &[
         Caution,
         false,
         false,
-        "A `.df` file does not move an existing table or index to another area. The plan gives the `proutil tablemove` or `proutil idxmove` line to run.",
+        "A `.df` file does not move an existing table or index to another area. The plan gives the `proutil tablemove` or `proutil idxmove` line, and a LOB field needs a dump and load.",
     ),
     rule(
         "MG026",
@@ -675,8 +675,14 @@ fn storage_title(object: &ObjectName, changes: &[AttrChange]) -> String {
             .map(|table| storage::command(table, Some(&object.name), area)),
         _ => None,
     };
+    let lob = changes
+        .iter()
+        .any(|c| c.keyword == "LOB-AREA" && c.new.is_some());
     match line {
         Some(line) => format!("Move it after the offline step: {line}. A .df does not move data."),
+        None if lob && object.kind == ObjectKind::Field => {
+            "OpenEdge cannot move a LOB field to another area, and tablemove leaves it: dump and load the table.".to_string()
+        }
         None => {
             "The storage changes. A .df does not move the data: proutil tablemove or idxmove does."
                 .to_string()

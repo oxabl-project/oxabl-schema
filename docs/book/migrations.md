@@ -39,6 +39,15 @@ The change is split so that you can load it in steps:
 
 Loaded in this order, the sections give exactly the schema you chose. The app checks that for you when it plans. If it cannot split the change safely, it puts everything in one offline section.
 
+Some steps are `proutil` commands, not `.df` files. The README lists each one in its place:
+
+- A new index on a table that has rows is built after the after-deploy section with `proutil idxactivate`.
+- A table or an index that moves to another area moves after the offline section with `proutil tablemove` or `proutil idxmove`, because OpenEdge keeps the area of an existing object when a `.df` file names another one. A LOB field cannot move this way; it needs a dump and load.
+
+A field that is renamed changes in the after-deploy section, because programs compiled with the old name or the new name both read it. A table, an index or a sequence that is renamed changes offline, because programs compiled with the old name stop working.
+
+A field with no `MAX-WIDTH` has the width that OpenEdge gives it, so the app does not count that difference as a change.
+
 ### Changes that a `.df` file cannot make
 
 Some changes cannot be written as a `.df` file. The plan lists each one as a blocker, in plain words, with what to do instead. Plan another way before you go on.
@@ -54,7 +63,7 @@ The app writes an ABL program for data work that goes with a change. For example
 - A changed data type: copy to a new field, then drop the old one and rename.
 - A narrower format or width: a check.
 
-A script runs before or after the schema sections. It reads without locks, then changes rows in small transactions, prints its progress and can be run again after a stop.
+A script runs before or after the schema sections. It reads without locks, then changes rows in small transactions, prints its progress and can be run again after a stop. It reads and writes numbers and dates in one format, whatever the formats of the session are.
 
 You can edit any script. The app marks the ones that you changed and does not write them again.
 

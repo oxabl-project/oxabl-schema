@@ -82,6 +82,27 @@ fn moved(
             }))
 }
 
+/// Whether a risk names a change of a field that the sections leave: a
+/// field widened to `int64`, the position of a field whose data moved, a
+/// LOB field that a `.df` cannot move.
+fn named_field_change(
+    migration: &Migration,
+    table: &str,
+    field: &str,
+    change: &oxabl_schema::AttrChange,
+) -> bool {
+    match change.keyword.as_str() {
+        "AS" => {
+            change.old.as_deref() == Some("integer")
+                && change.new.as_deref() == Some("int64")
+                && has_risk(migration, &["MG017"], table, field)
+        }
+        "POSITION" => has_risk(migration, &["MG015", "MG018"], table, field),
+        "LOB-AREA" => has_risk(migration, &["MG025"], table, field),
+        _ => false,
+    }
+}
+
 /// Loads the sections over `from` and compares the result with `to`. The
 /// only differences allowed are the ones that a risk names: an index that
 /// the person activates, a field widened to `int64`, the position of a
@@ -112,17 +133,7 @@ pub fn check_sections(from: &Image, to: &Image, migration: &Migration) -> Result
         }
         for field in &table.fields {
             for change in &field.attributes {
-                let allowed = match change.keyword.as_str() {
-                    "AS" => {
-                        change.old.as_deref() == Some("integer")
-                            && change.new.as_deref() == Some("int64")
-                            && has_risk(migration, &["MG017"], &table.name, &field.name)
-                    }
-                    "POSITION" => {
-                        has_risk(migration, &["MG015", "MG018"], &table.name, &field.name)
-                    }
-                    _ => false,
-                };
+                let allowed = named_field_change(migration, &table.name, &field.name, change);
                 if !allowed || field.change != oxabl_schema::ObjectChange::Changed {
                     left.push(format!(
                         "field {}.{} {}",
@@ -171,8 +182,10 @@ pub fn check_down(from: &Image, to: &Image, migration: &Migration) -> Result<(),
     let diff = loaded.image.compare(from, &RenameHints::default()).diff;
     let only_moves = diff.sequences.is_empty()
         && diff.tables.iter().all(|table| {
-            table.fields.is_empty()
-                && moved(migration, &table.attributes, None, &table.name)
+            (table.fields.iter()).all(|field| {
+                (field.attributes.iter()).all(|c| c.keyword == "LOB-AREA")
+                    && has_risk(migration, &["MG025"], &table.name, &field.name)
+            }) && moved(migration, &table.attributes, None, &table.name)
                 && (table.indexes.iter()).all(|index| {
                     moved(migration, &index.attributes, Some(&table.name), &index.name)
                 })

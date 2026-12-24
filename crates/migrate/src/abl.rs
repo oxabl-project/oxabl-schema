@@ -100,7 +100,9 @@ pub(crate) fn batch(batch: &Batch<'_>) -> String {
         &format!("  IF iSeen MODULO {BATCH_ROWS} = 0 THEN\n    RUN writeBatch."),
     );
     out.push_str("END.\nRUN writeBatch.\n");
-    out.push_str("MESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\n\n");
+    out.push_str("MESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\n");
+    out.push_str(TAIL);
+    out.push('\n');
     out.push_str("PROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n");
     out.push_str("      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.\n");
     out.push_str("      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n");
@@ -110,10 +112,27 @@ pub(crate) fn batch(batch: &Batch<'_>) -> String {
     out
 }
 
+/// The start of a script: its purpose, and the formats that it reads and
+/// writes numbers and dates in, whatever the session uses.
 fn head(purpose: &str, note: &str) -> String {
     let purpose = purpose.replace("*/", "* /");
-    format!("/* {purpose} {note} */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\n")
+    format!(
+        "/* {purpose} {note} */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\n{}",
+        concat!(
+            "DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\n",
+            "DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\n",
+            "DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\n",
+            "ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n",
+            "       cDates = SESSION:DATE-FORMAT.\n",
+            "SESSION:NUMERIC-FORMAT = \"AMERICAN\".\n",
+            "SESSION:DATE-FORMAT = \"mdy\".\n\n",
+        )
+    )
 }
+
+/// Gives the session its formats back.
+const TAIL: &str =
+    "SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n";
 
 /// A program that reads every row of `table` and counts the rows for which
 /// `test` (a logical expression on `table`) is true.
@@ -173,6 +192,7 @@ pub(crate) fn scan(scan: &Scan<'_>) -> String {
             string(scan.total)
         ),
     );
+    out.push_str(TAIL);
     out
 }
 
@@ -202,6 +222,7 @@ pub(crate) fn export(purpose: &str, table: &str, file: &str, values: &str) -> St
             string(file)
         ),
     );
+    out.push_str(TAIL);
     out
 }
 

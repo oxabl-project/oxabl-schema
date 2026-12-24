@@ -13,5 +13,9 @@ oxabl_schema.workspace = true
 oxabl_schema_api.workspace = true
 oxabl_schema_image.workspace = true
 
+[dev-dependencies]
+oxabl_lexer.workspace = true
+serde_json.workspace = true
+
 [lints]
 workspace = true
