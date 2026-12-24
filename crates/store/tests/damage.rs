@@ -452,23 +452,36 @@ fn measurements_keep_the_newest_within_their_limits() {
         .must("the project opens");
     assert_eq!(again.history(2).must("the history").len(), 2);
     drop(again);
-    let by_bytes = Limits {
+    let (_directory, mut store, _path) = project(Limits::default());
+    let before = store.stats().file_bytes;
+    store.record(&telemetry(10)).must("a measurement");
+    let record = store.stats().file_bytes - before;
+    let fit_three = Limits {
+        telemetry_bytes: 3 * record + record / 2,
+        ..Limits::default()
+    };
+    assert_eq!(
+        newest(fit_three, 10..20),
+        [17, 18, 19],
+        "records of {record} bytes"
+    );
+    let tiny = Limits {
         telemetry_bytes: 1,
         ..Limits::default()
     };
-    let (_directory, mut store, _path) = project(by_bytes);
-    for taken in 0..4 {
-        store.record(&telemetry(taken)).must("a measurement");
-    }
-    let kept: Vec<i64> = store
-        .history(100)
-        .must("the history")
-        .iter()
-        .map(|t| t.taken_ms)
-        .collect();
     assert_eq!(
-        kept,
-        [3],
-        "the newest stays even when it alone passes the limit"
+        newest(tiny, 10..14),
+        [13],
+        "the newest stays alone over the limit"
     );
+}
+
+/// What a project of these limits keeps of measurements taken at `taken`.
+fn newest(limits: Limits, taken: std::ops::Range<i64>) -> Vec<i64> {
+    let (_directory, mut store, _path) = project(limits);
+    for at in taken {
+        store.record(&telemetry(at)).must("a measurement");
+    }
+    let kept = store.history(100).must("the history");
+    kept.iter().map(|t| t.taken_ms).collect()
 }
