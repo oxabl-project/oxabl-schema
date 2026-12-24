@@ -3,4 +3,5 @@
 mod common;
 mod measured;
 mod relations;
+mod reuse;
 mod schema;

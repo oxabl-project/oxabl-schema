@@ -54,11 +54,31 @@ impl Reading {
     /// Reads the image and checks each table, on several threads.
     #[must_use]
     pub fn new(image: &Image) -> Reading {
-        let (model, table_findings) = model::Model::checked(image, &check_table);
+        let model = model::Model::checked(image, &check_table);
+        let table_findings = model.table_findings();
         Reading {
             model,
             table_findings,
         }
+    }
+
+    /// The reading of `image`, which reads again only the tables and
+    /// sequences whose text this reading did not read. It answers as
+    /// [`Reading::new`] of the same image does.
+    #[must_use]
+    pub fn updated(&self, image: &Image) -> Reading {
+        let model = self.model.updated(image, &check_table);
+        let table_findings = model.table_findings();
+        Reading {
+            model,
+            table_findings,
+        }
+    }
+
+    /// The tables and sequences that building this reading read: the work it took.
+    #[must_use]
+    pub fn objects_read(&self) -> usize {
+        self.model.objects_read()
     }
 
     /// Every finding, the most serious first.
