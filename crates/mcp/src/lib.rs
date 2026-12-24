@@ -1,33 +1,156 @@
 //! The MCP server of the app.
+//!
+//! [`Server`] speaks MCP over streamable HTTP on the loopback address. Each
+//! tool sends a [`oxabl_schema_api::Command`] through the engine's
+//! [`Client`], so an assistant can do what the window does, as far as the
+//! person's [`Permissions`] allow.
+
+mod answer;
+mod base64;
+pub mod bridge;
+mod catalog;
+mod http;
+mod protocol;
+mod server;
+pub mod token;
+mod tools;
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use oxabl_schema_engine::Client;
+
+pub use protocol::{LEGACY_VERSIONS, MODERN_VERSIONS};
+pub use tools::{tool_names, version_ref};
+
+/// The port of the server when the person names none.
+pub const DEFAULT_PORT: u16 = 7431;
+
+/// The most connections at once. Each has one thread of a fixed pool.
+pub const CONNECTIONS_MAX: usize = 16;
+
+/// The most bytes of the answer of one tool.
+pub const ANSWER_BYTES_MAX: usize = 100 * 1024;
 
 pub struct ServerOptions {
     /// 0 for any free port. The server listens on the loopback address only.
     pub port: u16,
     /// The bearer token that a client must send.
     pub token: String,
+    pub permissions: Permissions,
+}
+
+/// What the person lets an assistant do. Reading the schema is always allowed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Permissions {
+    /// Change the working copy, the versions and files.
+    pub edit: bool,
+    /// Connect, load and run in a database.
+    pub database: bool,
+    /// Read the rows of a database. They leave the computer when the assistant is remote.
+    pub rows: bool,
 }
 
 /// A running server. It stops when it is dropped.
 pub struct Server {
     address: SocketAddr,
+    shared: Arc<server::Shared>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl Permissions {
+    /// Reads a list such as `edit,database,rows`.
+    ///
+    /// # Errors
+    ///
+    /// The word that is not a switch.
+    pub fn parse(text: &str) -> Result<Permissions, String> {
+        let mut permissions = Permissions::default();
+        for word in text
+            .split(',')
+            .map(str::trim)
+            .filter(|word| !word.is_empty())
+        {
+            match word {
+                "edit" => permissions.edit = true,
+                "database" => permissions.database = true,
+                "rows" => permissions.rows = true,
+                "read" => {}
+                other => {
+                    return Err(format!(
+                        "{other} is not a switch. Use edit, database or rows."
+                    ));
+                }
+            }
+        }
+        Ok(permissions)
+    }
+}
+
+impl std::fmt::Display for Permissions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut words = vec!["read"];
+        let switches = [
+            (self.edit, "edit"),
+            (self.database, "database"),
+            (self.rows, "rows"),
+        ];
+        words.extend(switches.iter().filter(|(on, _)| *on).map(|(_, word)| *word));
+        formatter.write_str(&words.join(","))
+    }
 }
 
 impl Server {
     /// # Errors
     ///
-    /// The error of the socket.
-    pub fn start(_client: Client, options: ServerOptions) -> std::io::Result<Server> {
-        Ok(Server {
-            address: SocketAddr::from(([127, 0, 0, 1], options.port)),
-        })
+    /// The error of the socket, or an invalid token.
+    pub fn start(client: Client, options: ServerOptions) -> std::io::Result<Server> {
+        server::start(client, options)
     }
 
     #[must_use]
     pub fn url(&self) -> String {
         format!("http://{}/mcp", self.address)
+    }
+
+    /// The address with the token in its path, for clients that send no header.
+    #[must_use]
+    pub fn url_with_token(&self) -> String {
+        format!("{}/{}", self.url(), self.shared.token())
+    }
+
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.address.port()
+    }
+
+    #[must_use]
+    pub fn permissions(&self) -> Permissions {
+        self.shared.permissions()
+    }
+
+    /// Takes effect at the next call of a tool.
+    pub fn set_permissions(&self, permissions: Permissions) {
+        self.shared.set_permissions(permissions);
+    }
+
+    /// Replaces the token. Clients with the old one are refused from now on.
+    ///
+    /// # Panics
+    ///
+    /// When the token is not valid.
+    pub fn set_token(&self, token: String) {
+        assert!(token::is_valid(&token));
+        self.shared.set_token(token);
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        server::stop(&self.shared, self.address);
+        for thread in self.threads.drain(..) {
+            thread.join().ok();
+        }
     }
 }

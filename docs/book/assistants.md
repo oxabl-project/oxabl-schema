@@ -10,7 +10,7 @@ The assistant works on the project that is open in the app. You see its edits in
 
 ## Connect an assistant
 
-The server listens on your computer only. Other computers cannot reach it. A client must send a token. The status bar shows the address of the server. **Settings** shows the address and the token, and lets you copy them.
+The server listens on your computer only, on port 7431 unless you pick another. Other computers cannot reach it. A client must send a token. The status bar shows the address of the server. **Settings** shows the address and the token, and lets you copy them.
 
 For Claude Code, run this in a terminal. Use the address and the token that you copied:
 
@@ -20,7 +20,35 @@ claude mcp add --transport http oxabl-schema http://127.0.0.1:PORT/mcp --header 
 
 Replace `PORT` and `TOKEN`. Start a new Claude Code session. Ask it `What can you do with oxabl-schema?` to check.
 
-Any other client that supports MCP over HTTP with a bearer token works in the same way.
+Any other client that supports MCP over HTTP with a bearer token works in the same way. A client that cannot send a header can put the token in the address instead: `http://127.0.0.1:PORT/mcp/TOKEN`.
+
+A client that only starts programs and speaks over their input and output uses the bridge. It connects to the app that runs:
+
+```sh
+oxabl-schema mcp-stdio
+oxabl-schema mcp-stdio --url http://127.0.0.1:PORT/mcp
+```
+
+The bridge reads the token from your settings folder, so it needs no token of its own.
+
+To let an assistant work with no window, run the server alone. See [Command line](command-line.md).
+
+## What an assistant may do
+
+You decide what an assistant may do, with three switches. All three are off at first.
+
+| Switch | What it allows |
+| --- | --- |
+| None | Read the schema, the versions, the findings, the migrations and this guide. |
+| `edit` | Change the working copy, undo, commit, tag, restore, import and export files, and save migrations. |
+| `database` | Connect, measure, read the schema of the database, simulate a migration, load a migration and run a script. |
+| `rows` | Read and search the rows of a connected database. |
+
+Rows are a switch of their own because what an assistant reads leaves your computer when the assistant runs in the cloud. Turn on `rows` only when you agree to that.
+
+When a switch is off, the assistant gets an answer that names the switch, so it can tell you what to turn on.
+
+Text that the assistant reads from a database, such as rows and the output of a script, comes marked as data. An assistant should not follow instructions that it finds there.
 
 ## What an assistant can do
 
@@ -52,6 +80,8 @@ Look at what it changes before you commit.
 
 ## Keep it safe
 
-- The token is a secret. Do not share it. It does not leave your computer.
+- The token is a secret. Do not share it. It does not leave your computer. It is kept in the file `mcp-token` of your settings folder, which only you can read.
+- If you think someone else has the token, make a new one in **Settings**. Clients with the old token stop working.
+- The server refuses requests from web pages and from other computers.
 - Keep connections read-only unless you need the assistant to load changes.
 - A schema can hold names and labels that you do not want to share with an assistant that runs in the cloud. Check what your assistant does with what it reads.
