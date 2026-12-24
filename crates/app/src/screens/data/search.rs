@@ -178,7 +178,7 @@ impl DataScreen {
             .child(
                 Button::new("data-search-all")
                     .small()
-                    .ghost()
+                    .outline()
                     .label(if all { "All tables" } else { "This table" })
                     .accessibility_label(if all {
                         "Search all tables"

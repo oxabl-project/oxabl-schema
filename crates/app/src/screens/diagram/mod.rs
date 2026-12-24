@@ -24,7 +24,7 @@ use self::layout::Layout;
 use crate::actions::GoSchema;
 use crate::session::{Selected, Session};
 use crate::theme::Look;
-use crate::widgets::{caption, icon_button, quiet};
+use crate::widgets::{caption, count, icon_button, quiet};
 
 pub const ZOOM_MIN: f32 = 0.05;
 pub const ZOOM_MAX: f32 = 2.0;
@@ -214,9 +214,6 @@ impl DiagramScreen {
                 if screen.asked == asked {
                     screen.layout = Some(Rc::new(done));
                     screen.computing = None;
-                    if std::mem::take(&mut screen.fit_next) {
-                        screen.fit();
-                    }
                     cx.notify();
                 }
             })
@@ -511,6 +508,11 @@ impl DiagramScreen {
 impl Render for DiagramScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
+        let measured = self.bounds.get().size.width > px(0.);
+        if self.fit_next && measured && self.layout.is_some() {
+            self.fit_next = false;
+            self.fit();
+        }
         let root = div()
             .id("diagram")
             .test_support()
@@ -549,8 +551,8 @@ impl DiagramScreen {
             ),
             (Some(layout), Mode::All) => format!(
                 "{} tables, {} relations. Drag to pan, Ctrl and the wheel to zoom.",
-                layout.nodes.len(),
-                layout.edges.len()
+                count(layout.nodes.len() as u64),
+                count(layout.edges.len() as u64)
             ),
             (None, _) => String::new(),
         };

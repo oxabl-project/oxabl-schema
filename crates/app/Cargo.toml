@@ -44,8 +44,20 @@ tempfile.workspace = true
 oxabl_schema_fake_avm = { path = "../fake_avm" }
 
 [[test]]
+name = "frames"
+path = "tests/frames.rs"
+harness = false
+test = false
+
+[[test]]
 name = "shots"
 path = "tests/shots.rs"
+harness = false
+test = false
+
+[[test]]
+name = "shots_data"
+path = "tests/shots_data.rs"
 harness = false
 test = false
 

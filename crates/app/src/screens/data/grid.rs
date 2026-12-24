@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::assets::IconName as Icons;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::*;
@@ -214,7 +215,8 @@ impl DataScreen {
         let look = *Look::global(cx);
         let narrow =
             window.viewport_size().width < gpui_kit::px(NARROW_PX * f32::from(look.scale) / 100.0);
-        let panel = self.show_row.then(|| self.row_panel(narrow, cx));
+        let panel =
+            (self.show_row && self.cursor_row().is_some()).then(|| self.row_panel(narrow, cx));
         let grid = self.grid(cx);
         let footer = self.footer(cx);
         div()
@@ -272,7 +274,7 @@ impl DataScreen {
                     .on_click(cx.listener(|this, _, _, cx| this.copy_cell(cx))),
             )
             .child(
-                icon_button("data-copy-row", IconName::Inbox, "Copy row (Ctrl Shift C)")
+                icon_button("data-copy-row", Icons::Rows3, "Copy row (Ctrl Shift C)")
                     .on_click(cx.listener(|this, _, _, cx| this.copy_row(cx))),
             )
             .child(
@@ -300,10 +302,13 @@ impl DataScreen {
                 let first = range.start;
                 let last = range.end.saturating_sub(1);
                 let weak = this.downgrade();
-                cx.defer(move |cx| {
-                    weak.update(cx, |screen, cx| screen.near(first, last, cx))
-                        .ok();
-                });
+                // The list draws one row alone to measure it; that says nothing of the view.
+                if range.len() > 1 {
+                    cx.defer(move |cx| {
+                        weak.update(cx, |screen, cx| screen.near(first, last, cx))
+                            .ok();
+                    });
+                }
                 let screen = this.read(cx);
                 range
                     .filter_map(|at| screen.pages.row(at).map(|row| (at, row)))

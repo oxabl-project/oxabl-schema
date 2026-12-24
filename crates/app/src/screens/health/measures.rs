@@ -205,6 +205,7 @@ fn table(rate: Rate, points: &[Point], cx: &App) -> AnyElement {
     });
     div()
         .id(SharedString::from(format!("table-{}", rate.short())))
+        .test_support()
         .role(Role::Table)
         .aria_label(SharedString::from(rate.title()))
         .max_h(look.grid(36))
@@ -254,7 +255,7 @@ impl HealthScreen {
             .id(SharedString::from(format!("health-{}", rate.short())))
             .test_support()
             .role(Role::Figure)
-            .aria_label(SharedString::from(rate.title()))
+            .aria_label(SharedString::from(format!("{}: {latest}", rate.title())))
             .p(look.grid(3))
             .rounded(look.grid(2))
             .border_1()
@@ -354,6 +355,7 @@ impl HealthScreen {
         part.child(
             div()
                 .id("health-heat-strip")
+                .test_support()
                 .role(Role::Image)
                 .aria_label(SharedString::from(format!(
                     "{} tables. Busiest: {}. {} not measured.",

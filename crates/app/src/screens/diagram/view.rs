@@ -197,8 +197,8 @@ impl DiagramScreen {
             .overflow_hidden()
             .px(look.grid(2))
             .flex()
-            .flex_col()
-            .justify_center()
+            .items_center()
+            .gap(look.grid(2))
             .rounded(look.grid(1))
             .border_1()
             .border_color(if centered {
@@ -214,6 +214,8 @@ impl DiagramScreen {
             .when(!small, |d| d.text_sm())
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .truncate()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(SharedString::from(node.name.clone())),
@@ -221,6 +223,7 @@ impl DiagramScreen {
             .when(!small, |d| {
                 d.child(
                     div()
+                        .flex_none()
                         .text_xs()
                         .text_color(look.c(|p| p.text_muted))
                         .child(SharedString::from(format!("{} fields", node.fields))),
@@ -272,7 +275,12 @@ impl DiagramScreen {
             .map(|d| pointer(d, boxes, cx))
             .child(
                 canvas(
-                    move |b, _, _| bounds.set(b),
+                    move |b, window, _| {
+                        if bounds.get() != b {
+                            bounds.set(b);
+                            window.refresh();
+                        }
+                    },
                     move |b, (), window, _: &mut App| paint(b, &p, window),
                 )
                 .absolute()

@@ -1,0 +1,530 @@
+//! The Data, Health and Diagram screens, driven through real input in
+//! headless windows, over the fake ABL runtime. The test program starts
+//! itself as the fake: its test `fake_avm` serves when its arguments name it.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, ElementId, Entity, Role, TestAppContext, Window, base::Root,
+    px, size,
+};
+use oxabl_schema_api::{Access, Command, Connection, ConnectionState, Reply};
+use oxabl_schema_app::session::Selected;
+use oxabl_schema_app::{Options, Shell};
+use oxabl_schema_engine::synthetic::MemoryWorld;
+use oxabl_schema_engine::{Client, MemoryShelf, Parts};
+use oxabl_schema_link::AblDialer;
+
+const FAKE: &str = "OXSFAKE=";
+const SEPARATOR: char = '\u{1f}';
+const WAIT: Duration = Duration::from_secs(20);
+const SP2K: &str = include_str!("../../image/tests/fixtures/sp2k.df");
+/// Rows of `Item` past the fixture's, enough for several pages.
+const MORE_ITEMS: u32 = 1_500;
+
+#[test]
+fn fake_avm() {
+    let Some(args) = std::env::args().find_map(|arg| arg.strip_prefix(FAKE).map(str::to_string))
+    else {
+        return;
+    };
+    let args: Vec<String> = args.split(SEPARATOR).map(str::to_string).collect();
+    let code =
+        oxabl_schema_fake_avm::serve(&args, std::io::stdin().lock(), std::io::stdout().lock());
+    std::process::exit(code);
+}
+
+fn fake(args: &[String]) -> Vec<String> {
+    let exe = std::env::current_exe().sure().display().to_string();
+    let joined = args.join(&SEPARATOR.to_string());
+    vec![
+        exe,
+        "fake_avm".into(),
+        "--exact".into(),
+        "--nocapture".into(),
+        format!("{FAKE}{joined}"),
+    ]
+}
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../link/tests/fixtures")
+        .join(name)
+}
+
+/// The fixture's rows and many more items, in a folder of the test's own.
+fn rows_file(name: &str) -> PathBuf {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if directory.exists() {
+        std::fs::remove_dir_all(&directory).sure();
+    }
+    std::fs::create_dir_all(&directory).sure();
+    let mut text = std::fs::read_to_string(fixture("shop.rows")).sure();
+    for n in 0..MORE_ITEMS {
+        let number = 100 + n;
+        text.push_str(&format!(
+            "Item\tItemNum={number}\tName=Part%20{number}\tNote=plain\tPrice=1\n"
+        ));
+    }
+    let path = directory.join("shop.rows");
+    std::fs::write(&path, text).sure();
+    path
+}
+
+fn open(
+    cx: &mut TestAppContext,
+    file: &str,
+    world: &MemoryWorld,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    cx.update(|cx| {
+        oxabl_schema_app::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let parts = Parts {
+        world: Box::new(world.clone()),
+        shelf: Box::new(MemoryShelf::new()),
+        dialer: Box::new(AblDialer::new()),
+    };
+    let client = Client::start(parts);
+    let mut options = Options::ephemeral();
+    options.file = Some(file.into());
+    let mut shell = None;
+    let handle = cx.open_window(size(px(1400.), px(900.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(client, options, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    (handle.into(), shell.sure())
+}
+
+/// Connects the engine of the window to the fake, as a person would through
+/// the Connect screen.
+fn connect(cx: &mut TestAppContext, shell: &Entity<Shell>, rows: &Path, table_range: Option<u32>) {
+    let mut words: Vec<String> = vec![
+        "--df".into(),
+        fixture("shop.df").display().to_string(),
+        "--rows".into(),
+        rows.display().to_string(),
+    ];
+    if let Some(range) = table_range {
+        words.extend(["--table-range".into(), range.to_string()]);
+    }
+    words.extend(["-p".into(), "{program}".into()]);
+    let directory = rows.parent().sure().display().to_string();
+    let client = cx.update(|cx| shell.read(cx).session().read(cx).client().clone());
+    let save = Command::SaveConnection {
+        connection: Connection {
+            name: "dev".into(),
+            command: fake(&words),
+            directory: Some(directory),
+            runtime_directory: None,
+            access: Access::ReadOnly,
+            scratch_command: Vec::new(),
+        },
+    };
+    client.call(save).sure();
+    let reply = client.call(Command::Connect { name: "dev".into() }).sure();
+    assert!(matches!(
+        reply,
+        Reply::ConnectionState(ConnectionState::Connected { .. })
+    ));
+}
+
+/// Waits for the engine, which runs on threads of its own in real time, and
+/// moves the window's clock so that its timers fire.
+fn wait_until(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    what: &str,
+    mut ready: impl FnMut(&mut Window, &mut gpui_kit::App) -> bool,
+) {
+    let started = Instant::now();
+    loop {
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        let done = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                ready(window, cx)
+            })
+            .sure();
+        if done {
+            return;
+        }
+        if started.elapsed() >= WAIT {
+            let labels = cx
+                .update_window(handle, |_, window, _| {
+                    window
+                        .elements()
+                        .into_iter()
+                        .filter_map(|e| e.label().map(str::to_string))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            panic!("timed out waiting for {what}; the window shows {labels:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn act(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    f: impl FnOnce(&mut Window, &mut gpui_kit::App),
+) {
+    cx.update_window(handle, |_, window, cx| f(window, cx))
+        .sure();
+}
+
+fn label(window: &Window, id: impl Into<ElementId>) -> String {
+    window
+        .try_find(id)
+        .and_then(|e| e.label().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// The labels of the cells of one column that are on the screen.
+fn column(window: &Window, at: usize) -> Vec<String> {
+    let prefix = format!("data-cell-{at}");
+    window
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            matches!(e.path().last(), Some(ElementId::NamedInteger(name, _)) if name.as_ref() == prefix)
+        })
+        .filter_map(|e| e.label().map(str::to_string))
+        .collect()
+}
+
+fn number_of(cell: &str) -> u32 {
+    cell.rsplit(' ')
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Presses `key` until the grid has moved over every row; returns the lowest
+/// and highest item number seen.
+fn page_through(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) -> (u32, u32) {
+    let (mut lowest, mut highest) = (u32::MAX, 0);
+    for _ in 0..90 {
+        act(cx, handle, |window, cx| window.press(key, cx));
+        wait_until(cx, handle, "a page", |window, _| {
+            !label(window, "data-status").starts_with("Loading")
+        });
+        act(cx, handle, |window, _| {
+            let status = label(window, "data-status");
+            let held: u32 = status
+                .split(' ')
+                .next()
+                .map(|n| n.replace(',', ""))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            assert!(held <= 1_000, "at most five pages are in memory: {status}");
+            for number in column(window, 0).iter().map(|c| number_of(c)) {
+                lowest = lowest.min(number);
+                highest = highest.max(number);
+            }
+        });
+    }
+    (lowest, highest)
+}
+
+#[gpui_kit::test]
+fn data_pages_through_a_table_copies_and_searches(cx: &mut TestAppContext) {
+    let world = MemoryWorld::new();
+    world.put("/work/shop.df", &std::fs::read(fixture("shop.df")).sure());
+    let rows = rows_file("ui-data");
+    let (handle, shell) = open(cx, "/work/shop.df", &world);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    act(cx, handle, |window, cx| window.click("go-data", cx));
+    wait_until(cx, handle, "the empty state", |window, _| {
+        window.try_find_by_label("Not connected").is_some()
+            || label(window, "data").contains("Data")
+    });
+    connect(cx, &shell, &rows, None);
+    wait_until(cx, handle, "the toolbar", |window, _| {
+        window.try_find("data-table").is_some()
+    });
+
+    act(cx, handle, |window, cx| window.click("data-table", cx));
+    wait_until(cx, handle, "the tables", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        let item = window.find_by_label_prefix("Item");
+        window.click(item, cx);
+    });
+    wait_until(cx, handle, "the first page", |window, _| {
+        column(window, 1).iter().any(|c| c == "Name Anvil")
+    });
+    act(cx, handle, |window, _| {
+        let notes = column(window, 2);
+        assert!(
+            notes.iter().any(|n| n == "Note unknown"),
+            "the unknown value is named: {notes:?}"
+        );
+    });
+
+    act(cx, handle, |window, cx| {
+        window.click(ElementId::NamedInteger("data-cell-1".into(), 0), cx);
+        window.press("ctrl-c", cx);
+    });
+    act(cx, handle, |window, cx| {
+        window.press("enter", cx);
+    });
+    wait_until(cx, handle, "the row", |window, _| {
+        window.try_find("data-row-view").is_some()
+    });
+    act(cx, handle, |window, _| assert_named(window, "Rows"));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("Anvil"));
+
+    let (_, deepest) = page_through(cx, handle, "pagedown");
+    assert!(
+        deepest >= 100 + MORE_ITEMS - 1,
+        "the grid reached the last row: {deepest}"
+    );
+    let (first, _) = page_through(cx, handle, "pageup");
+    assert_eq!(first, 1, "the grid came back to the first row");
+
+    act(cx, handle, |window, cx| {
+        window.click("data-search", cx);
+        window.input("red", cx);
+        window.press("enter", cx);
+    });
+    wait_until(cx, handle, "the hits", |window, _| {
+        label(window, "data-search-head").contains("hits")
+    });
+    act(cx, handle, |window, _| {
+        let head = window
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.label().map(str::to_string))
+            .find(|l| l.starts_with("Item, "));
+        assert!(head.is_some(), "the hits are grouped by table");
+        assert_named(window, "Search");
+    });
+}
+
+#[gpui_kit::test]
+fn health_shows_findings_measures_and_fixes(cx: &mut TestAppContext) {
+    let world = MemoryWorld::new();
+    world.put("/work/shop.df", &std::fs::read(fixture("shop.df")).sure());
+    let rows = rows_file("ui-health");
+    let (handle, shell) = open(cx, "/work/shop.df", &world);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    connect(cx, &shell, &rows, Some(1));
+    act(cx, handle, |window, cx| window.click("go-health", cx));
+    wait_until(cx, handle, "the findings", |window, _| {
+        window.try_find("health-filter").is_some() && !label(window, "health-filter").is_empty()
+    });
+
+    let client = cx.update(|cx| shell.read(cx).session().read(cx).client().clone());
+    for _ in 0..3 {
+        client
+            .call(Command::Rows {
+                query: oxabl_schema_api::RowQuery {
+                    table: "Item".into(),
+                    limit: 50,
+                    ..Default::default()
+                },
+            })
+            .sure();
+        client.call(Command::Measure).sure();
+        std::thread::sleep(Duration::from_millis(1_100));
+    }
+    wait_until(cx, handle, "the charts", |window, _| {
+        let reads = label(window, "health-Reads");
+        reads.starts_with("Record reads per second: ") && !reads.ends_with("not measured")
+    });
+    act(cx, handle, |window, _| {
+        let heat = label(window, "health-heat-strip");
+        assert!(
+            heat.contains("Busiest: Item") && heat.ends_with("1 not measured."),
+            "a table out of the measured range is not counted as 0: {heat}"
+        );
+    });
+    act(cx, handle, |window, _| assert_named(window, "Health"));
+    act(cx, handle, |window, cx| {
+        window.click("health-as-table-Reads", cx)
+    });
+    wait_until(cx, handle, "the table view", |window, _| {
+        window.try_find("table-Reads").is_some()
+    });
+
+    fix_and_undo(cx, handle, &shell, &client);
+}
+
+/// Adds a twin of an index, fixes the finding about it, then undoes the fix.
+fn fix_and_undo(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    client: &Client,
+) {
+    let twin = "ADD INDEX \"NameTwin\" ON \"Item\"\n  AREA \"Schema Area\"\n  INDEX-FIELD \"Name\" ASCENDING\n\n";
+    client
+        .call(Command::Edit {
+            edits: vec![oxabl_schema_api::Edit::Add { df: twin.into() }],
+        })
+        .sure();
+    wait_until(cx, handle, "a finding with a fix", |window, _| {
+        window.elements().into_iter().any(|e| {
+                matches!(e.path().last(), Some(ElementId::NamedInteger(name, _)) if name.as_ref() == "health-fix")
+            })
+    });
+    let fix = cx.update_window(handle, |_, window, _| {
+        window
+            .elements()
+            .into_iter()
+            .find_map(|e| match e.path().last() {
+                Some(id @ ElementId::NamedInteger(name, _)) if name.as_ref() == "health-fix" => {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+    });
+    let Some(fix) = fix.sure() else {
+        panic!("the shop schema has a finding with a fix");
+    };
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    let before = cx.update(|cx| session.read(cx).project.as_ref().map(|p| p.changed_objects));
+    act(cx, handle, |window, cx| window.click(fix, cx));
+    wait_until(cx, handle, "the fix", |window, _| {
+        window.try_find("health-undo").is_some()
+    });
+    let changed = cx.update(|cx| session.read(cx).project.as_ref().map(|p| p.changed_objects));
+    assert_ne!(changed, before, "the fix changed the draft");
+    act(cx, handle, |window, cx| window.click("health-undo", cx));
+    let after = session.clone();
+    wait_until(cx, handle, "the undo", move |_, cx| {
+        after.read(cx).project.as_ref().map(|p| p.changed_objects) == before
+    });
+}
+
+#[gpui_kit::test]
+fn diagram_shows_neighbours_all_tables_finds_opens_and_saves(cx: &mut TestAppContext) {
+    let world = MemoryWorld::new();
+    world.put("/work/sp2k.df", SP2K.as_bytes());
+    let (handle, shell) = open(cx, "/work/sp2k.df", &world);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Customer").is_some()
+    });
+    act(cx, handle, |window, cx| window.click("go-diagram", cx));
+    wait_until(cx, handle, "the neighbours", |window, _| {
+        label(window, "diagram-status").contains("related tables")
+    });
+    act(cx, handle, |window, _| assert_named(window, "Diagram"));
+    act(cx, handle, |window, cx| window.click("diagram-all", cx));
+    wait_until(cx, handle, "all tables", |window, _| {
+        label(window, "diagram-status").contains("relations")
+    });
+    let tables = cx.update(|cx| {
+        shell
+            .read(cx)
+            .session()
+            .read(cx)
+            .summary
+            .as_ref()
+            .map_or(0, |s| s.tables.len())
+    });
+    act(cx, handle, |window, _| {
+        assert!(
+            label(window, "diagram-status").starts_with(&format!("{tables} tables")),
+            "every table is in the diagram"
+        );
+    });
+
+    act(cx, handle, |window, cx| {
+        window.click("diagram-neighbours", cx);
+        window.click("diagram-find", cx);
+        window.input("order", cx);
+        window.press("enter", cx);
+    });
+    wait_until(cx, handle, "the order table", |window, _| {
+        label(window, "diagram-status").starts_with("Order with")
+    });
+    act(cx, handle, |window, cx| {
+        let node = window.find_by_label_prefix("Order,");
+        window.click(node, cx);
+    });
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    wait_until(cx, handle, "the table to open", move |_, cx| {
+        session.read(cx).selected == Some(Selected::Table("Order".into()))
+    });
+
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ui-diagram.svg");
+    std::fs::remove_file(&path).ok();
+    act(cx, handle, |window, cx| window.click("go-diagram", cx));
+    act(cx, handle, |window, cx| window.click("diagram-svg", cx));
+    cx.run_until_parked();
+    cx.simulate_new_path_selection({
+        let path = path.clone();
+        move |_| Some(path)
+    });
+    let saved = path.clone();
+    wait_until(cx, handle, "the file", move |_, _| saved.exists());
+    let svg = std::fs::read_to_string(&path).sure();
+    assert!(svg.starts_with("<svg") && svg.contains(">Order<"));
+}
+
+trait FindPrefix {
+    fn find_by_label_prefix(&self, prefix: &str) -> ElementId;
+}
+
+impl FindPrefix for Window {
+    fn find_by_label_prefix(&self, prefix: &str) -> ElementId {
+        self.elements()
+            .into_iter()
+            .find(|e| e.label().is_some_and(|l| l.starts_with(prefix)))
+            .and_then(|e| e.path().last().cloned())
+            .unwrap_or_else(|| panic!("an element is named {prefix}…"))
+    }
+}
+
+/// Every control and every cell in view has a name for a screen reader.
+fn assert_named(window: &Window, place: &str) {
+    const NAMED: &[Role] = &[
+        Role::Button,
+        Role::CheckBox,
+        Role::TextInput,
+        Role::ListItem,
+        Role::Cell,
+        Role::Row,
+        Role::Heading,
+        Role::ColumnHeader,
+        Role::Figure,
+        Role::Image,
+    ];
+    for element in window.elements() {
+        if !element.visible() || !element.role().is_some_and(|r| NAMED.contains(&r)) {
+            continue;
+        }
+        let named = element.label().is_some_and(|l| !l.trim().is_empty());
+        assert!(named, "{place}: {:?} has no name", element.path());
+    }
+}
+
+/// Ends the test with the error when a step fails.
+trait Sure<T> {
+    fn sure(self) -> T;
+}
+
+impl<T, E: std::fmt::Debug> Sure<T> for Result<T, E> {
+    fn sure(self) -> T {
+        self.unwrap_or_else(|error| panic!("{error:?}"))
+    }
+}
+
+impl<T> Sure<T> for Option<T> {
+    fn sure(self) -> T {
+        self.unwrap_or_else(|| panic!("a value is there"))
+    }
+}

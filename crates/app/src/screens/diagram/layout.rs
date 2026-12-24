@@ -124,32 +124,52 @@ fn groups(g: &Graph) -> (Vec<Vec<usize>>, Vec<usize>) {
     (found, alone)
 }
 
-/// Columns of one group: a table is one column right of its nearest root.
+/// Columns of one group: a table is one column right of its farthest parent,
+/// so every relation points right, but the ones of a cycle.
 fn columns(g: &Graph, members: &[usize]) -> Vec<Vec<usize>> {
+    let inside: HashMap<usize, ()> = members.iter().map(|m| (*m, ())).collect();
+    let mut waiting: HashMap<usize, usize> = members
+        .iter()
+        .map(|m| {
+            (
+                *m,
+                g.parents[*m]
+                    .iter()
+                    .filter(|p| inside.contains_key(p))
+                    .count(),
+            )
+        })
+        .collect();
     let mut depth: HashMap<usize, usize> = HashMap::with_capacity(members.len());
-    let mut roots: Vec<usize> = members
+    let mut queue: VecDeque<usize> = members
         .iter()
         .copied()
-        .filter(|m| g.parents[*m].is_empty())
+        .filter(|m| waiting.get(m) == Some(&0))
         .collect();
-    if roots.is_empty() {
-        roots.push(members.iter().copied().min().unwrap_or(0));
-    }
-    let mut queue: VecDeque<usize> = roots.iter().copied().collect();
-    for root in &roots {
-        depth.insert(*root, 0);
-    }
-    while let Some(at) = queue.pop_front() {
-        let next_depth = depth.get(&at).copied().unwrap_or(0) + 1;
-        for &next in g.children[at].iter().chain(&g.parents[at]) {
-            if let std::collections::hash_map::Entry::Vacant(slot) = depth.entry(next) {
-                let d = if g.children[at].contains(&next) {
-                    next_depth
-                } else {
-                    next_depth.saturating_sub(2)
-                };
-                slot.insert(d);
-                queue.push_back(next);
+    for _ in 0..members.len() {
+        let at = match queue.pop_front() {
+            Some(at) => at,
+            None => match members.iter().copied().find(|m| !depth.contains_key(m)) {
+                Some(stuck) => stuck,
+                None => break,
+            },
+        };
+        if depth.contains_key(&at) {
+            continue;
+        }
+        let d = g.parents[at]
+            .iter()
+            .filter_map(|p| depth.get(p))
+            .map(|d| d + 1)
+            .max()
+            .unwrap_or(0);
+        depth.insert(at, d);
+        for &child in &g.children[at] {
+            if let Some(count) = waiting.get_mut(&child) {
+                *count = count.saturating_sub(1);
+                if *count == 0 && !depth.contains_key(&child) {
+                    queue.push_back(child);
+                }
             }
         }
     }

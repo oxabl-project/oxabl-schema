@@ -63,7 +63,11 @@ impl HealthScreen {
                 }
             }
         });
-        cx.observe(&session, |this, _, cx| this.sync(cx)).detach();
+        cx.observe(&session, |this, _, cx| {
+            this.sync(cx);
+            cx.notify();
+        })
+        .detach();
         HealthScreen {
             session,
             findings: Rc::new(Vec::new()),

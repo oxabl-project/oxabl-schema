@@ -372,7 +372,10 @@ fn subscribe(
                 }
             },
         ),
-        cx.observe_in(session, window, |this, _, window, cx| this.sync(window, cx)),
+        cx.observe_in(session, window, |this, _, window, cx| {
+            this.sync(window, cx);
+            cx.notify();
+        }),
     ]
 }
 
