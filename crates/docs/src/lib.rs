@@ -1,18 +1,13 @@
 //! The user guide, built into the app.
+//!
+//! The pages are the Markdown files of `docs/book`. The app shows them, the
+//! MCP server gives them to assistants, and [`export`] writes them for the docs
+//! site. A link from one page to another reads `slug.md` or `slug.md#heading`.
 
-/// One page of the guide.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Page {
-    /// The path of the page, such as `versions`.
-    pub slug: &'static str,
-    pub title: &'static str,
-    pub summary: &'static str,
-    /// Markdown without the title.
-    pub body: &'static str,
-}
+mod export;
+mod page;
+mod search;
 
-/// Every page, in reading order.
-#[must_use]
-pub fn pages() -> &'static [Page] {
-    &[]
-}
+pub use export::{SITE_PATH, check_markdown, export, mdx, resolve};
+pub use page::{Heading, Page, page, pages};
+pub use search::{Hit, LIMIT_MAX, WORD_BYTES_MAX, WORDS_MAX, search};
