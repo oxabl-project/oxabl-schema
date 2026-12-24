@@ -1,121 +1,136 @@
 ---
 title: Migrations
 summary: Plan the change from one schema to another, read its risks, add data scripts, test it on a scratch database and apply it.
-order: 8
+order: 9
 ---
 
-A migration takes a database from one schema to another. oxabl schema plans it from two versions, tells you what could go wrong, and writes the scripts that move data.
+Here you plan the change of a database from one schema to another, read what could go wrong, check the scripts that move data, test the change on a scratch database and apply it. Open **Migration** in the rail, or press `Ctrl+8`.
 
-You need no connection to plan or export a migration. You need one to simulate or apply it. See [Database connection](database.md).
+You need no connection to plan or export a migration. You need one to simulate or apply it. See [Database connection](database.md). For the reasoning behind each step, see [Safe migrations](safe-migrations.md).
+
+![The Migration screen](images/migration-light.png)
 
 ## Plan a migration
 
-1. Open **Changes** or **Versions**.
-2. Pick the schema to start from and the schema to reach. For example, the version that is in production and the newest version.
-3. Choose **Plan migration**.
+The screen opens with the newest version as **From** and the working copy as **To**. Pick other sides at the top, or:
 
-The plan has these parts.
+- On **Changes**, choose **Plan migration** for the two sides you compare, with your renames.
+- On **Versions**, pick a version and choose **Migration** for the migration that leads to it.
+
+The plan shows the blockers first, then the risks, then the steps.
+
+### Blockers
+
+Some changes cannot be written as a `.df` file. The plan lists each one under **A .df file cannot make these changes**, in plain words, with what to do instead. Plan another way before you go on: a migration with a blocker cannot run.
 
 ### Risks
 
-Each risk has a [code](codes.md), a level and a short title:
+The risks are listed worst first. Each one has a level, a short title and a [code](codes.md):
 
 - **Safe**: no data is at risk.
 - **Caution**: check it before you go on.
 - **Data loss**: data can be lost unless you handle it.
 
-Each risk also says whether the change can run while users are connected, and whether programs must be compiled again.
+**Online** or **Offline** says whether the change can run while users are connected. **Recompile** says that programs must be compiled again. Where the app is not sure, it says caution and does not state a fact.
 
-Where the app is not sure, it says caution and does not state a fact.
+### Steps
 
-### Sections
+A migration is a list of steps in one order. Simulate, Apply, the exported files and the assistants all use the same list.
 
-The change is split so that you can load it in steps:
+1. The scripts on the old schema: exports and checks.
+2. The pre-deploy section: new tables, sequences and fields, and new indexes, inactive.
+3. The scripts that need the new fields: copies and fills.
+4. The trigger section.
+5. The post-deploy section: changes that wait for the new programs, such as drops and fields that become mandatory.
+6. The index builds, with `proutil idxactivate`.
+7. The offline section: changes that need the database alone.
+8. The area moves, with `proutil tablemove` or `proutil idxmove`.
+9. The scripts on the new schema.
 
-1. **Before deploy**: safe changes that can run online, such as new tables, sequences and fields, and new indexes that are inactive.
-2. **Triggers**: changes to triggers.
-3. **After deploy**: changes that wait until the new code runs, such as drops, activating an index and tightening a field.
-4. **Offline**: changes that need the database alone.
+Loaded in this order, the steps give exactly the schema you chose. The app checks that when it plans. If it cannot split the change safely, it puts the whole change in the offline section.
 
-Loaded in this order, the sections give exactly the schema you chose. The app checks that for you when it plans. If it cannot split the change safely, it puts everything in one offline section.
+Each step in the list has a box to tick as you go through it, and a word that says what it is: **Online** or **Offline** for a section, **Generated** or **Edited** for a script, **Index build**, **Area move**, or **For you** for a step that the app cannot do. Pick a step to read it: a section as `.df` text, a script in an editor, a step for you with the text to copy. Move in the list with the arrow keys, tick a step with `Space`, and open it with `Enter`.
 
-Some steps are `proutil` commands, not `.df` files. The README lists each one in its place:
+Some facts about the order:
 
-- A new index on a table that has rows is built after the after-deploy section with `proutil idxactivate`.
-- A table or an index that moves to another area moves after the offline section with `proutil tablemove` or `proutil idxmove`, because OpenEdge keeps the area of an existing object when a `.df` file names another one. A LOB field cannot move this way; it needs a dump and load.
+- A new index on a table that has rows is built after the post-deploy section, so programs keep working while it builds.
+- A table or an index that moves to another area moves after the offline section, because OpenEdge keeps the area of an existing object when a `.df` file names another one. A LOB field cannot move this way: that step is for you, a dump and load. See [Storage areas](storage-areas.md).
+- A renamed field changes in the post-deploy section, because programs compiled with the old name and with the new name both read it. A renamed table, index or sequence changes offline, because programs compiled with the old name stop working.
+- A field with no `MAX-WIDTH` has the width that OpenEdge gives it, so the app does not count that difference as a change.
 
-A field that is renamed changes in the after-deploy section, because programs compiled with the old name or the new name both read it. A table, an index or a sequence that is renamed changes offline, because programs compiled with the old name stop working.
+## Scripts
 
-A field with no `MAX-WIDTH` has the width that OpenEdge gives it, so the app does not count that difference as a change.
+The app writes an ABL program for the data work of a change:
 
-### Changes that a `.df` file cannot make
-
-Some changes cannot be written as a `.df` file. The plan lists each one as a blocker, in plain words, with what to do instead. Plan another way before you go on.
-
-### Scripts
-
-The app writes an ABL program for data work that goes with a change. For example:
-
-- A new field that must have a value on existing rows.
+- A new field that must have a value on the rows that are there.
 - A field that becomes mandatory.
-- A new unique index: a read-only check that lists duplicates first.
-- A field or table that is dropped: an optional export of its data.
-- A changed data type: copy to a new field, then drop the old one and rename.
-- A narrower format or width: a check.
+- A new unique index: a check that lists the duplicates first.
+- A dropped field or table: an export of its data.
+- A changed data type or extent: a copy to a new field, then the old field goes and the new one takes its name.
+- A narrower format or width: a check that lists the values that do not fit.
 
-A script runs before or after the schema sections. It reads without locks, then changes rows in small transactions, prints its progress and can be run again after a stop. It reads and writes numbers and dates in one format, whatever the formats of the session are.
+A script runs at one of three points: **before**, on the old schema ahead of any load; **during**, after the pre-deploy section, with the new fields there; or **after**, at the end. It reads without locks, changes rows in small transactions, prints its progress, and can run again after a stop. It reads and writes numbers and dates in one format, whatever the formats of the session.
 
-You can edit any script. The app marks the ones that you changed and does not write them again.
+Pick a script to edit it. The app marks it **Edited** and does not write it again. Choose **Save** to keep it.
 
-A type change needs several steps, because a plain `.df` change drops the field and loses its data. When the plan sees one, the sections hold the steps that keep the data, with the copy script in between.
+A script that you saved before the **during** point existed says **before**. When it has the name of a script that the app writes for **during**, it runs there.
 
 ## Rename or drop?
 
-If an object was renamed, tell the app. See [Compare](compare.md). Without that, the plan drops the old object and adds a new one.
+If an object was renamed, tell the app on the Changes screen. See [Compare](compare.md#renames). Without that, the plan drops the old object and adds a new one, and the data of the old one is lost.
 
 ## A migration belongs to a version
 
-You can plan a migration between any two schemas. To keep it, export it, test it or apply it, make it belong to a saved version. It then starts at the version before and leads to that one. The first version starts at an empty database.
+You can plan a migration between any two schemas. To save it, simulate it or apply it, it must lead to a saved version. It then starts at the version before that one. The first version starts at an empty database.
 
-## Save it with the version
-
-Choose **Save migration** to keep your renames and your scripts with the version that the migration leads to. The row in **Versions** shows that it has one. The app plans the migration again each time from the two versions, with what you saved.
+**Save** keeps your renames and your edited scripts with the version that the migration leads to. The row on **Versions** then has a migration mark. The app plans the migration again each time, from the two versions and what you saved.
 
 ## Export it
 
-Choose **Export migration** and pick a folder. The app writes:
+Choose **Export** and pick a folder. The app writes:
 
-- `README.md`, with the steps to run it.
-- `migration.json`, with the plan.
+- `README.md`, with every step in order, and when to deploy the new programs and compile them again.
+- `migration.json`, with the plan and its steps.
 - `up.df` and `down.df`, the whole change and its reverse. The reverse does not bring data back. When no reverse can be made, there is no `down.df`.
 - A file for each section that has changes: `1-pre-deploy.df`, `2-trigger.df`, `3-post-deploy.df` and `4-offline.df`.
-- `before/` and `after/`, with the scripts as ABL programs, numbered in the order to run them, such as `01-fill-status.p`.
+- `before/`, `during/` and `after/`, with the scripts as ABL programs, numbered in the order to run them, such as `01-fill-status.p`.
+
+`oxabl-schema migrate A B --out DIR` writes the same files from a terminal. See [Command line](command-line.md).
+
+## Ask your assistant
+
+**Ask your assistant** copies a request for your AI assistant: it names the two sides and your renames, and asks for the risks in plain words and a check of every script. Paste it into an assistant that is connected to the app. See [Review with an assistant](review-with-an-assistant.md).
 
 ## Simulate
 
-Choose **Simulate**. You need a [connection](database.md). The app makes a scratch database with the same OpenEdge installation, and runs these steps:
+Choose **Simulate**. You need a [connection](database.md), and the migration must lead to a saved version. The app makes a scratch database with the same OpenEdge installation and runs:
 
-1. Make a test database.
-2. Load the old schema.
-3. Make test rows: three rows in each table that changes.
-4. Run the scripts that go before.
-5. Load each part of the change.
-6. Run the scripts that go after.
-7. Read the new schema.
-8. Compare it with the new version.
+1. Check the migration.
+2. Make a test database.
+3. Load the old schema.
+4. Make test rows: three rows in each table that changes.
+5. Each step of the migration, in the order above.
+6. Read the new schema.
+7. Compare it with the new version.
 
-Each step shows if it passed, how long it took and what it said. The first step that fails ends the run. The scratch database is removed when it ends.
+The panel shows each step as it runs, with the time it takes. **Stop** ends the run. At the end it says **Every step passed.** or **A step failed.**, with the message of each step and what to do next. The scratch database is removed when the run ends.
 
-A simulation shows that the steps work. It does not use your data. A script can still be slow, or fail, on real rows.
+A simulation shows that the steps work together. It does not use your data: a script can still be slow, or fail, on real rows.
 
 ## Apply
 
-You can apply a migration to a connection that is set to **Develop**. A read-only connection refuses.
+You can apply a migration to a connection with **Develop** access. A read-only connection refuses.
 
 1. Connect.
 2. Choose **Apply**.
-3. Type the name of the connection, to confirm.
+3. Type the name of the connection to confirm.
 
-Before it loads anything, the app reads the schema of the database and compares it with the schema that the migration starts from. If they differ, it stops and lists the first differences. Fix the difference or plan from the database as it is.
+Before it loads anything, the app reads the schema of the database and compares it with the schema that the migration starts from. If they differ, it stops and lists the first differences. Fix the difference, or plan from the database as it is.
 
-Apply is for development and test databases. For production, export the migration and run it with your own process.
+The app runs the steps in order and keeps a record of each one in the project file as it ends. **Databases** under the run says where each database stands, such as "dev is at version 3" or "dev stopped in version 2 at Run fill-Color. Apply again to go on."
+
+- **A step failed or you stopped it.** Fix what the message names, such as a script, save, and choose **Apply** again. The run goes on from the step that stopped. The steps that passed do not run again.
+- **An index build or an area move** runs with `proutil` next to the database, online when the database is served. When the app cannot run `proutil` there, for example from a client on another computer, the step is **For you**: it shows the command with **Copy**. Run it where the database is, then choose **I did it**, or **Apply** again. The app reads the database, sees that the step is done, and goes on.
+- **A database several versions behind** gets the migration of each version in turn. The confirmation says how many versions, and a version in between with no saved migration runs only when its plan has no blocker and loses no data.
+
+Apply is for development and test databases. For production, export the migration and run it with your own process. See [Safe migrations](safe-migrations.md#run-it-on-production).

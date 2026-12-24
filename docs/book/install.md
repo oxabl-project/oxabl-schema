@@ -1,10 +1,10 @@
 ---
 title: Install
 summary: Install the app on Linux or Windows, and know which program opens the window and which runs the commands.
-order: 20
+order: 2
 ---
 
-Download the file for your system from the Releases page of the project on GitHub. Each file has a `.sha256` file next to it.
+Here you install the app and check the download. Download the file for your system from the Releases page of the project on GitHub. Each file has a `.sha256` file next to it.
 
 ## Linux
 

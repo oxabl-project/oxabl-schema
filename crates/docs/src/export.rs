@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::page::{Page, lines, pages};
+use crate::page::{Page, lines, pages, picture, source};
 
 /// The folder of the guide on the docs site.
 pub const SITE_PATH: &str = "/schema/";
@@ -56,7 +56,7 @@ pub fn check_markdown(text: &str) -> Result<(), String> {
 #[must_use]
 pub fn mdx(page: &Page) -> String {
     let (title, label) = if page.slug == "index" {
-        ("Schema", Some("Overview"))
+        ("oxabl schema", Some("Overview"))
     } else {
         (page.title, None)
     };
@@ -67,7 +67,61 @@ pub fn mdx(page: &Page) -> String {
         quote(page.summary),
         page.order,
     );
-    out.push_str(&site_links(&page.body.replace("\r\n", "\n")));
+    let body = source(page.slug).unwrap_or(page.body);
+    out.push_str(&site_pictures(&site_links(&body.replace("\r\n", "\n"))));
+    out
+}
+
+/// The folder of the pictures of the guide, in the source tree.
+#[must_use]
+pub fn pictures_folder() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/book/images")
+}
+
+/// The pictures that the pages name, each as `images/name.png`, and the dark
+/// twin `name-dark.png` of each `name-light.png` that has one.
+#[must_use]
+pub fn pictures() -> Vec<String> {
+    let mut found = Vec::new();
+    for page in pages() {
+        let body = source(page.slug).unwrap_or(page.body);
+        for (line, _) in lines(body) {
+            let Some((_, path)) = picture(line) else {
+                continue;
+            };
+            for path in [Some(path.to_owned()), dark_twin(path)]
+                .into_iter()
+                .flatten()
+            {
+                if !found.contains(&path) {
+                    found.push(path);
+                }
+            }
+        }
+    }
+    found
+}
+
+fn dark_twin(path: &str) -> Option<String> {
+    let twin = format!("{}-dark.png", path.strip_suffix("-light.png")?);
+    let file = twin.strip_prefix("images/")?;
+    pictures_folder().join(file).is_file().then_some(twin)
+}
+
+/// A picture as the docs site shows it: a light one and its dark twin, and
+/// the site shows the one of its theme.
+fn site_pictures(body: &str) -> String {
+    let mut out = String::with_capacity(body.len() + 256);
+    for line in body.split_inclusive('\n') {
+        let Some((text, path)) = picture(line) else {
+            out.push_str(line);
+            continue;
+        };
+        out.push_str(&format!("![{text}](./{path})\n"));
+        if let Some(twin) = dark_twin(path) {
+            out.push_str(&format!("![{text}](./{twin})\n"));
+        }
+    }
     out
 }
 
@@ -105,7 +159,8 @@ fn site_path(page: &Page, anchor: Option<&str>) -> String {
     path
 }
 
-/// Writes the guide as `.mdx` files, one for each page, in `directory`.
+/// Writes the guide as `.mdx` files, one for each page, in `directory`, and
+/// its pictures in `directory/images`.
 ///
 /// The page `index` is `index.mdx`. Files that are not pages stay as they are.
 ///
@@ -114,19 +169,23 @@ fn site_path(page: &Page, anchor: Option<&str>) -> String {
 /// A page that is not valid MDX, or the error of the file system.
 pub fn export(directory: &Path) -> io::Result<Vec<PathBuf>> {
     for page in pages() {
-        check_markdown(page.body).map_err(|fault| {
+        check_markdown(source(page.slug).unwrap_or(page.body)).map_err(|fault| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("{}: {fault}", page.slug),
             )
         })?;
     }
-    std::fs::create_dir_all(directory)?;
+    std::fs::create_dir_all(directory.join("images"))?;
     let mut written = Vec::with_capacity(pages().len());
     for page in pages() {
         let path = directory.join(format!("{}.mdx", page.slug));
         std::fs::write(&path, mdx(page))?;
         written.push(path);
+    }
+    for picture in pictures() {
+        let file = picture.strip_prefix("images/").unwrap_or(&picture);
+        std::fs::copy(pictures_folder().join(file), directory.join(&picture))?;
     }
     Ok(written)
 }

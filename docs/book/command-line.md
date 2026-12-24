@@ -1,10 +1,12 @@
 ---
 title: Command line
 summary: Start the app from a terminal, run the MCP server with no window, and check, compare or migrate schemas in a script.
-order: 15
+order: 21
 ---
 
-Start the app from a terminal:
+Here you run the app and its operations from a terminal or a build: open the window, run the MCP server alone, and check, compare or migrate schemas in a script.
+
+## Open the window
 
 ```sh
 oxabl-schema
@@ -16,7 +18,7 @@ oxabl-schema schema.df
 - With a `.oxs` file, the app opens that project.
 - With a `.df` file, the app makes a project next to the file, with the same name and the ending `.oxs`, and opens it.
 
-`oxabl-schema --help` prints every command.
+`oxabl-schema --help` prints every command, and `oxabl-schema --version` the version.
 
 On Windows, `oxabl-schema` opens the window, and `oxabl-schema-cli` runs every command on this page: type `oxabl-schema-cli serve project.oxs`, for example. See [Install](install.md).
 

@@ -1,29 +1,40 @@
 ---
 title: Settings
-summary: Choose the theme and the text size, and find where the app keeps its settings and your connections.
-order: 17
+summary: Choose the theme, the contrast and the text size, manage connections, run the server for AI assistants, and find where the app keeps its files.
+order: 15
 ---
 
-Open **Settings** in the rail, or press `Ctrl+,`.
+Here you set how the app looks, manage your connections and turn on the server for AI assistants. Open **Settings** in the rail, or press `Ctrl+,`.
+
+![The Settings screen](images/settings-light.png)
 
 ## Appearance
 
-- **Theme**: light, dark, or the theme of your system. The default follows the system. The command palette has an entry for each.
-- **Text size**: from 70 to 200 percent, in steps of 10. Make it larger or smaller with `Ctrl++` and `Ctrl+-`. `Ctrl+0` returns to 100.
+- **High contrast**: **System**, **High** or **Normal**. **System** follows the high contrast setting of your computer.
+- **Theme**: **System**, **Light** or **Dark**. **System** follows your computer. The command palette has an entry for each.
+- **Text size**: **Smaller**, **Larger** and **Default**, from 70 to 200 percent. `Ctrl++` and `Ctrl+-` do the same anywhere, and `Ctrl+0` returns to 100.
+
+## AI assistants
+
+- **Run the MCP server** turns the server on or off. The status bar says `MCP on` or `MCP off`; click it to come here.
+- **Address** is where the server listens, with **Copy**.
+- **Claude Code** is the command that adds the server to Claude Code. The token shows as dots; the eye shows it, and **Copy** copies the whole command with the token.
+- **Other clients** is the command of the bridge for clients that start a program: `oxabl-schema mcp-stdio --url ADDRESS`, or `oxabl-schema-cli` on Windows.
+- **Edit**, **Database** and **Rows** decide what an assistant may do besides reading.
+- **New token** makes a new token. Clients with the old one stop working.
+
+See [AI assistants](assistants.md).
 
 ## Connections
 
-The saved [connections](database.md).
-
-## MCP server
-
-Whether the server for [AI assistants](assistants.md) is on. The status bar says `MCP on` or `MCP off`.
+Each saved connection, with its access and whether it is connected. **Connect** or **Disconnect**, **Change** and **Remove** act on one connection; **Remove** is off while it is connected. **Add connection** opens the dialog. See [Database connection](database.md).
 
 ## Where things are kept
 
-Both files are in the `oxabl-schema` folder of your user configuration folder. That is `~/.config` on Linux and `%APPDATA%` on Windows.
+The files are in the `oxabl-schema` folder of your user configuration folder: `~/.config` on Linux and `%APPDATA%` on Windows.
 
-- `settings.json` holds the theme, the text size and the recent projects.
+- `settings.json` holds the look, the recent projects and the switches of the server.
 - `connections.json` holds the connections. It holds no passwords.
+- `mcp-token` holds the token of the server. Only you can read it.
 
-A project is the `.oxs` file where it was saved. See [Project files](files.md).
+A project is the `.oxs` file where you saved it. See [Project files](files.md).

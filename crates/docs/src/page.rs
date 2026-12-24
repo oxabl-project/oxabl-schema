@@ -23,8 +23,9 @@ pub struct Heading {
     pub anchor: String,
 }
 
-const SOURCES: [(&str, &str); 20] = [
+const SOURCES: [(&str, &str); 25] = [
     ("index", include_str!("../../../docs/book/index.md")),
+    ("install", include_str!("../../../docs/book/install.md")),
     (
         "quick-start",
         include_str!("../../../docs/book/quick-start.md"),
@@ -45,26 +46,45 @@ const SOURCES: [(&str, &str); 20] = [
     ("data", include_str!("../../../docs/book/data.md")),
     ("diagram", include_str!("../../../docs/book/diagram.md")),
     ("health", include_str!("../../../docs/book/health.md")),
-    ("codes", include_str!("../../../docs/book/codes.md")),
     (
         "assistants",
         include_str!("../../../docs/book/assistants.md"),
+    ),
+    ("settings", include_str!("../../../docs/book/settings.md")),
+    (
+        "storage-areas",
+        include_str!("../../../docs/book/storage-areas.md"),
+    ),
+    ("indexes", include_str!("../../../docs/book/indexes.md")),
+    (
+        "safe-migrations",
+        include_str!("../../../docs/book/safe-migrations.md"),
+    ),
+    (
+        "measurements",
+        include_str!("../../../docs/book/measurements.md"),
+    ),
+    (
+        "review-with-an-assistant",
+        include_str!("../../../docs/book/review-with-an-assistant.md"),
     ),
     (
         "command-line",
         include_str!("../../../docs/book/command-line.md"),
     ),
     ("shortcuts", include_str!("../../../docs/book/shortcuts.md")),
-    ("settings", include_str!("../../../docs/book/settings.md")),
+    ("codes", include_str!("../../../docs/book/codes.md")),
     ("files", include_str!("../../../docs/book/files.md")),
     (
         "troubleshooting",
         include_str!("../../../docs/book/troubleshooting.md"),
     ),
-    ("install", include_str!("../../../docs/book/install.md")),
 ];
 
 /// Every page, in reading order.
+///
+/// A body leaves out the pictures of the page: the app and the assistants
+/// read the text, and the docs site shows the pictures.
 ///
 /// # Panics
 ///
@@ -72,13 +92,57 @@ const SOURCES: [(&str, &str); 20] = [
 /// catches that before a release.
 #[must_use]
 pub fn pages() -> &'static [Page] {
+    static BODIES: OnceLock<Vec<String>> = OnceLock::new();
     static PAGES: OnceLock<Vec<Page>> = OnceLock::new();
+    let bodies = BODIES.get_or_init(|| {
+        SOURCES
+            .iter()
+            .map(|&(slug, text)| without_pictures(parse(slug, text).body))
+            .collect()
+    });
     PAGES.get_or_init(|| {
         SOURCES
             .iter()
-            .map(|&(slug, text)| parse(slug, text))
+            .zip(bodies)
+            .map(|(&(slug, text), body)| Page {
+                body: body.as_str(),
+                ..parse(slug, text)
+            })
             .collect()
     })
+}
+
+/// The body of a page with its pictures.
+pub(crate) fn source(slug: &str) -> Option<&'static str> {
+    SOURCES
+        .iter()
+        .find(|&&(name, _)| name == slug)
+        .map(|&(name, text)| parse(name, text).body)
+}
+
+/// The text and the path of a picture, a line that reads `![text](path)`.
+pub(crate) fn picture(line: &str) -> Option<(&str, &str)> {
+    let (text, path) = line.trim().strip_prefix("![")?.split_once("](")?;
+    let path = path.strip_suffix(')')?;
+    (!path.contains([' ', '(', ')'])).then_some((text, path))
+}
+
+fn without_pictures(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut skip_blank = false;
+    for line in body.split_inclusive('\n') {
+        if picture(line).is_some() {
+            skip_blank = true;
+            continue;
+        }
+        if skip_blank && line.trim().is_empty() {
+            skip_blank = false;
+            continue;
+        }
+        skip_blank = false;
+        out.push_str(line);
+    }
+    out
 }
 
 /// The page with this slug.

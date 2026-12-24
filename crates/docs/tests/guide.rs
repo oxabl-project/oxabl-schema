@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use oxabl_schema_docs::{LIMIT_MAX, check_markdown, export, page, pages, resolve, search};
+use oxabl_schema_docs::{
+    LIMIT_MAX, check_markdown, export, page, pages, pictures, pictures_folder, resolve, search,
+};
 
 fn links(body: &str) -> Vec<&str> {
     body.split("](")
@@ -155,4 +157,41 @@ fn search_is_bounded() {
     assert_eq!(search("the", 3).len(), 3);
     let long = "é".repeat(10_000);
     assert!(search(&long, 10).is_empty());
+}
+
+#[test]
+fn every_picture_is_there_and_small() {
+    let named = pictures();
+    assert!(!named.is_empty());
+    for picture in &named {
+        if let Some(name) = picture.strip_suffix("-light.png") {
+            let twin = format!("{name}-dark.png");
+            assert!(named.contains(&twin), "{picture} has no {twin}");
+        }
+        let file = picture.strip_prefix("images/").unwrap();
+        let bytes = std::fs::metadata(pictures_folder().join(file))
+            .unwrap_or_else(|error| panic!("{picture}: {error}"))
+            .len();
+        assert!(bytes <= 160_000, "{picture} has {bytes} bytes");
+    }
+    for entry in std::fs::read_dir(pictures_folder()).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        assert!(
+            named.contains(&format!("images/{name}")),
+            "no page shows images/{name}"
+        );
+    }
+    for page in pages() {
+        assert!(
+            !page.body.contains("!["),
+            "{}: a picture is left in the body",
+            page.slug
+        );
+    }
+    let directory = tempfile::tempdir().unwrap();
+    export(directory.path()).unwrap();
+    let welcome = std::fs::read_to_string(directory.path().join("index.mdx")).unwrap();
+    assert!(welcome.contains("](./images/schema-light.png)"));
+    assert!(welcome.contains("](./images/schema-dark.png)"));
+    assert!(directory.path().join("images/schema-dark.png").is_file());
 }

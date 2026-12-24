@@ -4,21 +4,24 @@ summary: Let an AI assistant read and change a schema through the MCP server of 
 order: 14
 ---
 
-The app runs an MCP server. An AI assistant that speaks MCP, such as Claude Code, can then use the app: read the schema, edit it, compare versions, plan migrations and read the health findings.
+Here you let an AI assistant work with the app. The app runs an MCP server. An assistant that speaks MCP, such as Claude Code, can then read the schema, edit it, compare versions, plan migrations and read the health findings.
 
 The assistant works on the project that is open in the app. You see its edits in the window as they happen, and you can undo them.
 
 ## Connect an assistant
 
-The server listens on your computer only, on port 7431 unless you pick another. Other computers cannot reach it. A client must send a token. The status bar shows the address of the server. **Settings** shows the address and the token, and lets you copy them.
+1. Open **Settings** and turn on **Run the MCP server**. The status bar says `MCP on`.
+2. Copy the line under **Claude Code**, or the **Address** for another client.
 
-For Claude Code, run this in a terminal. Use the address and the token that you copied:
+The server listens on your computer only, on port 7431, or on a free port when 7431 is taken. Other computers cannot reach it. A client must send a token.
+
+For Claude Code, paste the line that you copied into a terminal. It looks like this:
 
 ```sh
 claude mcp add --transport http oxabl-schema http://127.0.0.1:PORT/mcp --header "Authorization: Bearer TOKEN"
 ```
 
-Replace `PORT` and `TOKEN`. Start a new Claude Code session. Ask it `What can you do with oxabl-schema?` to check.
+Start a new Claude Code session. Ask it `What can you do with oxabl-schema?` to check.
 
 Any other client that supports MCP over HTTP with a bearer token works in the same way. A client that cannot send a header can put the token in the address instead: `http://127.0.0.1:PORT/mcp/TOKEN`.
 
@@ -35,16 +38,16 @@ To let an assistant work with no window, run the server alone. See [Command line
 
 ## What an assistant may do
 
-You decide what an assistant may do, with three switches. All three are off at first.
+You decide what an assistant may do, with the three switches **Edit**, **Database** and **Rows** in **Settings**, or the words `edit`, `database` and `rows` of `serve --allow`. All three are off at first.
 
 | Switch | What it allows |
 | --- | --- |
 | None | Read the schema, the versions, the findings, the migrations and this guide. |
-| `edit` | Change the working copy, undo, commit, tag, restore, import and export files, and save migrations. |
-| `database` | Connect, measure, read the schema of the database, simulate a migration, load a migration and run a script. |
-| `rows` | Read and search the rows of a connected database. |
+| Edit | Change the working copy, undo, commit, tag, restore, import and export files, and save migrations. |
+| Database | Connect, measure, read the schema of the database, simulate a migration, load a migration and run a script. |
+| Rows | Read and search the rows of a connected database. |
 
-Rows are a switch of their own because what an assistant reads leaves your computer when the assistant runs in the cloud. Turn on `rows` only when you agree to that.
+Rows are a switch of their own because what an assistant reads leaves your computer when the assistant runs in the cloud. Turn on **Rows** only when you agree to that.
 
 When a switch is off, the assistant gets an answer that names the switch, so it can tell you what to turn on.
 
@@ -56,9 +59,9 @@ An assistant can do what you can do in the app, except that it cannot do what a 
 
 - Read the schema, a table, the versions and the relations.
 - Search for a name, a label or a description.
-- Edit the working copy, undo and redo.
+- Edit the working copy, undo and redo, and discard one change.
 - Commit, tag and restore.
-- Compare two versions, a file or the database.
+- Compare two versions, a file or the database, and list the versions that changed one object.
 - Plan, save, export and simulate a migration, and see which migrations ran on each database.
 - Read findings and forecasts, and apply a fix.
 - Measure a connected database and read the measurements.
@@ -66,7 +69,7 @@ An assistant can do what you can do in the app, except that it cannot do what a 
 
 On a read-only connection it cannot load a migration or run a script. On a **Develop** connection it still has to give the name of the connection to do so, as you do.
 
-The assistant can also read this guide.
+The assistant can also read and search this guide. To have it review your work, see [Review with an assistant](review-with-an-assistant.md).
 
 ## Ready-made requests
 

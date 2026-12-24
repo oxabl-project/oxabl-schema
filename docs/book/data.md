@@ -1,24 +1,36 @@
 ---
 title: Data
-summary: Page through the rows of a table, in the order of an index, and search the data of the connected database.
-order: 10
+summary: Scroll through the rows of a table in the order of an index, copy them, and search the data of the connected database.
+order: 11
 ---
 
-Open **Data** to read the rows of the connected database. You need a [connection](database.md). Reading never locks a row.
+Here you read the rows of the connected database and search them. Open **Data** in the rail, or press `Ctrl+5`. You need a [connection](database.md). Reading never locks a row and never changes one.
 
-## Page through a table
+![The Data screen](images/data-light.png)
 
-1. Pick a table.
-2. Pick the fields to show. Without a pick, you see every field.
-3. Pick an index to set the order. Without a pick, the primary index sets it.
-4. Use **Next** and **Previous**.
+## Read a table
 
-A page has at most 500 rows. The pages follow the index from where you are, so a page far into a big table is as fast as the first. A table with no unique index works too.
+1. Pick a table in **Table**. Type to narrow the list.
+2. Pick the order in **Order by**: the primary index, or any other index that is not a word index.
+3. Choose **Columns** to pick the fields to show. At least one stays.
 
-How values look:
+Scroll, or use the arrow keys, `Page Up`, `Page Down`, `Home` and `End`. The app reads the rows a page at a time as you go, so a place far into a big table is as quick as the start. A table with no unique index works too.
 
-- An unknown value shows as `?`.
-- Dates show as `2024-12-31` and numbers use a point for decimals, whatever the language of your computer.
+- `Enter` shows the whole row beside the grid, with every field. `Esc` closes it.
+- `Ctrl+C` copies the cell, and `Ctrl+Shift+C` copies the row, with tabs between the values. The buttons at the bottom do the same.
+
+## Filter the rows
+
+Choose **Filter the rows** to keep only the rows that match. Each condition has a field, a comparison and a value: `=`, `begins`, `contains`, `>`, `<` or `is unknown`. Choose **Add a condition** for more, up to eight; a row must match every one. **Apply** runs the filter and **Clear** removes it.
+
+`Ctrl+Shift+F` adds a condition from the cell under the cursor: the field equals its value.
+
+Type values as the grid shows them, such as `2024-03-01`, `1.50` or `yes`. When no index answers the filter, the app reads the rows one by one and says so at the bottom of the grid.
+
+## How values look
+
+- An unknown value shows as `?` in italics. An empty text is empty.
+- Dates show as `2024-12-31`, and numbers use a point for decimals, whatever the language of your computer.
 - An array field shows as `name[1]`, `name[2]` and so on.
 - A large object shows its size.
 - A `RAW` field shows as hex, cut short.
@@ -26,13 +38,15 @@ How values look:
 
 ## Search the data
 
-Type your words in the search box and choose the tables, or leave them all.
+1. Type your words in **Search the data**.
+2. Choose **This table** or **All tables**.
+3. Choose **Search**, or press `Enter`.
 
-- A table that has a word index on a field is searched with it, which is fast.
-- Any other table has its text fields scanned up to a limit of records and of time.
+The hits are grouped by table. Each hit shows the key of its row, the field and the text, with the words marked. Pick a hit and press `Enter`, or click it, to open the table at that row with the cursor on the field.
 
-The result lists each hit with its table, field and row. It also says which tables used a word index and which were scanned. If a limit ended the search, the result says it is partial. Narrow the tables or the words, and search again.
+- A table with a word index on a field is searched through that index, which is quick.
+- Any other table has its text fields read up to a limit of rows and of time.
+
+The summary says how many hits there are, how long it took and how many tables had no word index. If a limit ended the search, it says **Partial**: narrow the tables or the words and search again. **Stop** ends a search that runs.
 
 Your words are searched as text. They are never run as part of a query.
-
-You can cancel a search while it runs.

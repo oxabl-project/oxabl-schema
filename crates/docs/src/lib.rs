@@ -8,6 +8,6 @@ mod export;
 mod page;
 mod search;
 
-pub use export::{SITE_PATH, check_markdown, export, mdx, resolve};
+pub use export::{SITE_PATH, check_markdown, export, mdx, pictures, pictures_folder, resolve};
 pub use page::{Heading, Page, page, pages};
 pub use search::{Hit, LIMIT_MAX, WORD_BYTES_MAX, WORDS_MAX, search};

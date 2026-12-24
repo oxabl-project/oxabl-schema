@@ -1,10 +1,10 @@
 ---
 title: Finding and risk codes
 summary: Every finding code of Health and every risk code of a migration, with its level and what to do.
-order: 13
+order: 23
 ---
 
-Codes never change. A code that is gone from the app is not reused.
+Here you look up a code that Health or a migration shows. Codes never change. A code that is gone from the app is not reused.
 
 ## Finding codes
 
@@ -52,7 +52,7 @@ These need no connection.
 
 ### From measurements
 
-These need [measurements](health.md#measurements) of a database. They are marked as measured.
+These need measurements of a live database. See [Read the measurements](measurements.md).
 
 | Code | Level | What it says | What to do |
 | --- | --- | --- | --- |

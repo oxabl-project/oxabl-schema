@@ -1,44 +1,75 @@
 ---
 title: Compare
-summary: See what differs between two versions, a file, the working copy or a database, and tell the app about renames.
-order: 7
+summary: See what differs between two versions, a file, the working copy or a database, tell the app about renames, discard a change and follow one object.
+order: 8
 ---
 
-Open **Changes** to compare the working copy with the newest version. Open **Versions** to pick any other pair.
+Here you see what changed between two schemas, decide which changes are renames, put back what you did not mean to change, and share the changes for a review. Open **Changes** in the rail, or press `Ctrl+2`. It starts with the newest version against the working copy.
 
-## What you can compare
+![The Changes screen](images/changes-light.png)
 
-Each side can be:
+## Pick the two sides
+
+**From** and **To** at the top can each be:
 
 - The working copy.
-- The newest version.
-- Any earlier version, or a tag.
-- A `.df` file.
+- The newest version, one of the 30 newest versions, or a tag.
 - The schema of the connected database.
 - An empty database.
+- A `.df` file.
+
+The swap button between them switches the sides. The comparison runs again on its own when the project changes.
 
 ## Read the result
 
-The list shows each table and sequence that was added, removed, renamed or changed. Open one to see its fields and indexes, and each attribute that changed, with the old value and the new value.
+The tree lists each table and sequence that was added, removed, renamed or changed, with its fields and indexes below it. A letter in a box marks each one: **A** added, **M** changed, **R** renamed, **D** removed. A change of storage only, such as the area of a table, is marked `storage`.
 
-For a changed table you can also see the old and the new `.df` text side by side.
+- Type in **Filter changes** to keep only the objects whose name holds the text.
+- `F8` and `Shift+F8` go to the next and the previous change, from any screen.
 
-A change of storage only, such as the area of a table, is marked as physical.
+Pick an object to read it:
+
+- **Fields** lists each attribute that changed, with the value before and after. A value that is not set shows as `none`.
+- **Text** shows the old and the new `.df` text. Choose **Side by side** or **Unified**.
+- **History** lists every version that changed this object. See [History of one object](compare.md#history-of-one-object).
 
 ## Renames
 
-A `.df` comparison cannot tell a rename from a drop and an add. A drop loses the data, so the difference matters.
+A `.df` file cannot tell a rename from a drop and an add. A drop loses the data, so the difference matters.
 
-The app suggests a rename when a removed object and an added object are almost the same. You decide. It never applies a rename by itself.
+When a removed object and an added object are almost the same, the app asks, for example "Same table? State → Province".
 
-1. Open the suggestion.
-2. Accept it to treat the pair as a rename.
-3. The comparison and any [migration](migrations.md) then use it.
+- Choose **Yes, renamed** to treat the pair as a rename. It moves to **Renames**.
+- Choose **No** to keep them as a drop and an add.
+- **Not a rename** on an accepted rename undoes your answer.
 
-A rename that names an object that is not there is listed as a problem.
+The comparison and any [migration](migrations.md) use your answers. The app never decides a rename on its own.
+
+## Discard a change
+
+When **To** is the working copy, **Discard** puts back the object as the newest version has it, in one undo step.
+
+- On a field or an index, only that field or index goes back. The other changes of its table stay.
+- On a table or a sequence, the whole object goes back.
+
+The app refuses a discard that would leave an index with a field that is not there. Discard the index first.
+
+## Share the changes
+
+- **Copy for review** puts the changes on the clipboard as Markdown, ready for a pull request or a chat.
+- **Copy the .df delta** puts the change as a `.df` file on the clipboard, in an order that loads, with your renames.
+- **Save for review** writes `changes.md` and a page `changes.html` beside it. The page has no script and follows the light or dark theme of the reader.
+
+## Plan a migration
+
+Choose **Plan migration** to open the [migration](migrations.md) between the same two sides, with your renames.
 
 ## Compare with the database
 
-Pick **Database** as one side to find out how a database differs from a version. This is how you check that a database is what you think it is before you [apply a migration](migrations.md).
+Pick **Database** as one side to see how a database differs from a version. This is how you check that a database is what you think it is before you apply a migration. You need a [connection](database.md).
 
-You need a [connection](database.md) for it.
+## History of one object
+
+The **History** tab lists the versions that changed the object you picked, newest first. Each entry has the version, the time, the message, the author and each attribute that changed. Choose **Older versions** to read further back.
+
+A table or a field that a saved migration renamed is followed under its old name. A rename that no migration saved ends the history there, and the object shows as added.
