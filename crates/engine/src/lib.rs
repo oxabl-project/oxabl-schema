@@ -61,6 +61,18 @@ pub struct Parts {
     pub dialer: Box<dyn Dialer>,
 }
 
+impl Parts {
+    /// The file system, project files on it and the ABL runtime.
+    #[must_use]
+    pub fn real() -> Parts {
+        Parts {
+            world: Box::new(RealWorld::new()),
+            shelf: Box::new(oxabl_schema_store::FileShelf::default()),
+            dialer: Box::new(oxabl_schema_link::AblDialer::new()),
+        }
+    }
+}
+
 /// What both threads of an engine read.
 pub(crate) struct Shared {
     world: Mutex<Box<dyn World>>,

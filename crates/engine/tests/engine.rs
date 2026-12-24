@@ -259,3 +259,42 @@ fn a_stuck_database_holds_no_schema_command_and_a_panic_is_a_failure() {
         Ok(Reply::ConnectionState(_))
     ));
 }
+
+#[test]
+fn saved_connections_are_private() {
+    let directory = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("connections");
+    let file = directory.join(format!("{}.json", std::process::id()));
+    let world = oxabl_schema_engine::RealWorld {
+        connections_file: Some(file.clone()),
+    };
+    let parts = Parts {
+        world: Box::new(world.clone()),
+        shelf: Box::new(MemoryShelf::new()),
+        dialer: Box::new(StuckDialer),
+    };
+    let client = Client::start(parts);
+    let connection = Connection {
+        name: "dev".into(),
+        command: vec!["_progres".into(), "-p".into(), "{program}".into()],
+        ..Connection::default()
+    };
+    call(
+        &client,
+        Command::SaveConnection {
+            connection: connection.clone(),
+        },
+    );
+    assert_eq!(
+        call(&client, Command::Connections),
+        Reply::Connections(vec![connection])
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    call(&client, Command::RemoveConnection { name: "dev".into() });
+    assert_eq!(world.connections().unwrap(), Vec::new());
+    std::fs::remove_file(&file).unwrap();
+}
