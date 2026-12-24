@@ -145,6 +145,17 @@ impl SchemaScreen {
             .update(cx, |inspector, cx| inspector.set_target(target, cx));
     }
 
+    fn set_tab(&mut self, tab: TableTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        let target = match tab {
+            TableTab::Fields => self.grid.read(cx).cursor_field(cx).map(Target::Field),
+            TableTab::Indexes => self.indexes.read(cx).cursor_index(cx).map(Target::Index),
+            TableTab::Triggers | TableTab::Text => None,
+        };
+        self.set_target(target.unwrap_or(Target::Table), cx);
+        cx.notify();
+    }
+
     fn session_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         let table = session.table.clone();
@@ -356,7 +367,7 @@ impl SchemaScreen {
             TableTab::Indexes => self
                 .indexes
                 .read(cx)
-                .cursor_index()
+                .cursor_index(cx)
                 .map(|i| df::index(&table, &i)),
             _ => Some(selected.object()),
         }
@@ -484,14 +495,18 @@ fn rename_dialog(session: Entity<Session>, object: ObjectName, window: &mut Wind
                 }
                 if name != object.name {
                     let then = match object.kind {
-                        ObjectKind::Sequence => Selected::Sequence(name.clone()),
-                        _ => Selected::Table(name.clone()),
+                        ObjectKind::Sequence => Some(Selected::Sequence(name.clone())),
+                        ObjectKind::Table => Some(Selected::Table(name.clone())),
+                        ObjectKind::Field | ObjectKind::Index => None,
                     };
                     let edits = vec![Edit::Rename {
                         object: object.clone(),
                         new_name: name,
                     }];
-                    session.update(cx, |s, cx| s.edit_and_select(edits, then, cx));
+                    session.update(cx, |s, cx| match then {
+                        Some(then) => s.edit_and_select(edits, then, cx),
+                        None => s.edit(edits, cx),
+                    });
                 }
                 true
             })
@@ -588,8 +603,7 @@ impl SchemaScreen {
                     Tab::new().label(label).aria_label(tab.title())
                 }))
                 .on_click(cx.listener(|this, at: &usize, _, cx| {
-                    this.tab = TABS[(*at).min(TABS.len() - 1)];
-                    cx.notify();
+                    this.set_tab(TABS[(*at).min(TABS.len() - 1)], cx);
                 })),
         )
     }
@@ -603,7 +617,7 @@ impl SchemaScreen {
             .id("triggers")
             .test_support()
             .role(Role::List)
-            .aria_label("Triggers")
+            .aria_label("Triggers of the table")
             .p(look.grid(4))
             .flex()
             .flex_col()

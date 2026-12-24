@@ -34,6 +34,8 @@ pub enum Column {
 
 /// The widest that the label column grows, in steps of the grid.
 const LABEL_MAX: u16 = 100;
+/// The narrowest that the label column shrinks, in steps of the grid.
+const LABEL_MIN: u16 = 30;
 /// The narrowest that the grid gets before it scrolls sideways, in steps.
 const GRID_MIN: u16 = 210;
 
@@ -542,6 +544,7 @@ fn header(cx: &App) -> impl IntoElement {
         .id("grid-header")
         .test_support()
         .role(Role::Row)
+        .aria_label("Columns")
         .flex_none()
         .h(look.grid(8))
         .flex()
@@ -558,7 +561,9 @@ fn header(cx: &App) -> impl IntoElement {
                 .truncate()
                 .when_some(column.width(), |this, w| this.w(look.grid(w)).flex_none())
                 .when(column.width().is_none(), |this| {
-                    this.flex_1().max_w(look.grid(LABEL_MAX))
+                    this.flex_basis(look.grid(LABEL_MAX))
+                        .flex_shrink(1.)
+                        .min_w(look.grid(LABEL_MIN))
                 })
                 .child(column.title())
         }))
@@ -634,7 +639,7 @@ impl Render for FieldGrid {
             .key_context(GRID)
             .track_focus(&self.focus)
             .role(Role::Grid)
-            .aria_label("Fields")
+            .aria_label("Fields of the table")
             .relative()
             .size_full()
             .flex()
@@ -718,7 +723,9 @@ impl FieldGrid {
                     .min_w_0()
                     .when_some(COLUMNS[index].width(), |d, w| d.w(look.grid(w)).flex_none())
                     .when(COLUMNS[index].width().is_none(), |d| {
-                        d.flex_1().max_w(look.grid(LABEL_MAX))
+                        d.flex_basis(look.grid(LABEL_MAX))
+                            .flex_shrink(1.)
+                            .min_w(look.grid(LABEL_MIN))
                     })
                     .child(self.cell(field, row, index, cx))
                     .on_click(move |event, window, cx| {

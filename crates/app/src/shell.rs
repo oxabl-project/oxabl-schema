@@ -40,6 +40,8 @@ pub struct Shell {
     screens: Screens,
     palette: Entity<Palette>,
     palette_open: bool,
+    /// The project that the window title names.
+    titled: Option<String>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -107,6 +109,7 @@ impl Shell {
             screens: Screens::default(),
             palette,
             palette_open: false,
+            titled: None,
             focus,
             _subscriptions: subscriptions,
         }
@@ -141,7 +144,7 @@ impl Shell {
             SessionEvent::Opened => {
                 self.screen = Screen::Schema;
             }
-            SessionEvent::Closed => window.set_window_title("oxabl-schema"),
+            SessionEvent::Closed => {}
             SessionEvent::Committed(id) => {
                 let text = format!("Version {} made.", id.0);
                 window.push_notification(Notification::success(text), cx);
@@ -212,12 +215,23 @@ impl Shell {
     }
 
     fn remember_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.session.read(cx).project.clone() else {
+        let path = self
+            .session
+            .read(cx)
+            .project
+            .as_ref()
+            .map(|p| (p.path.clone(), p.name.clone()));
+        if path.as_ref().map(|p| &p.0) == self.titled.as_ref() {
+            return;
+        }
+        self.titled = path.as_ref().map(|p| p.0.clone());
+        let Some((path, name)) = path else {
+            window.set_window_title("oxabl-schema");
             return;
         };
-        window.set_window_title(&format!("{} — oxabl-schema", project.name));
-        if self.settings.recent.first() != Some(&project.path) {
-            self.settings.remember(&project.path);
+        window.set_window_title(&format!("{name} — oxabl-schema"));
+        if self.settings.recent.first() != Some(&path) {
+            self.settings.remember(&path);
             self.save_settings();
         }
     }
@@ -600,14 +614,9 @@ impl Shell {
                         .accessibility_label(screen.name())
                         .tooltip(screen.name())
                         .aria_selected(selected)
-                        .when(selected, |button| button.bg(look.c(|p| p.selection))),
+                        .when(selected, |button| button.bg(look.c(|p| p.selection)))
+                        .on_click(cx.listener(move |this, _, w, cx| this.go(screen, w, cx))),
                     )
-                    .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, _| {})
-                    .id(SharedString::from(format!(
-                        "rail-{}",
-                        screen.name().to_lowercase()
-                    )))
-                    .on_click(cx.listener(move |this, _, w, cx| this.go(screen, w, cx)))
             }))
     }
 

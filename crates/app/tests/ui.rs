@@ -16,6 +16,10 @@ const SP2K: &str = include_str!("../../image/tests/fixtures/sp2k.df");
 const WAIT: Duration = Duration::from_secs(5);
 
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
+    open_with(cx, Some("/work/sp2k.df"))
+}
+
+fn open_with(cx: &mut TestAppContext, file: Option<&str>) -> (AnyWindowHandle, Entity<Shell>) {
     cx.update(|cx| {
         oxabl_schema_app::init(cx);
         cx.set_reduce_motion(true);
@@ -24,7 +28,7 @@ fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
     world.put("/work/sp2k.df", SP2K.as_bytes());
     let client = Client::start(memory_parts(&world, &MemoryShelf::new()));
     let mut options = Options::ephemeral();
-    options.file = Some("/work/sp2k.df".into());
+    options.file = file.map(Into::into);
     let mut shell = None;
     let handle = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
         let view = cx.new(|cx| Shell::new(client, options, window, cx));
@@ -129,6 +133,10 @@ fn edits_a_field_then_undoes_redoes_and_commits(cx: &mut TestAppContext) {
         cell_label(window, 3, 1) == "Label Client name"
     });
 
+    let head_before = cx.update(|cx| {
+        let project = shell.read(cx).session().read(cx).project.clone();
+        project.and_then(|p| p.head)
+    });
     cx.update_window(handle, |_, window, cx| window.press("ctrl-s", cx))
         .ok();
     wait_until(cx, handle, "a step", |window, _| {
@@ -141,33 +149,77 @@ fn edits_a_field_then_undoes_redoes_and_commits(cx: &mut TestAppContext) {
     })
     .ok();
     let session = cx.update(|cx| shell.read(cx).session().clone());
-    wait_until(cx, handle, "a step", move |_, cx| {
-        session
-            .read(cx)
-            .project
-            .as_ref()
-            .is_some_and(|p| p.head.is_some() && p.changed_objects == 0)
+    wait_until(cx, handle, "the commit", move |_, cx| {
+        let project = session.read(cx).project.clone();
+        project.is_some_and(|p| p.head != head_before && p.changed_objects == 0)
     });
+}
+
+fn check(cx: &mut TestAppContext, handle: AnyWindowHandle, place: &str) {
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert_named(window, place);
+    })
+    .unwrap_or_else(|error| panic!("the window is open: {error}"));
+}
+
+fn act(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    f: impl FnOnce(&mut Window, &mut gpui_kit::App),
+) {
+    cx.update_window(handle, |_, window, cx| f(window, cx))
+        .unwrap_or_else(|error| panic!("the window is open: {error}"));
 }
 
 #[gpui_kit::test]
 fn every_focusable_control_has_a_name(cx: &mut TestAppContext) {
-    let (handle, _) = open(cx);
+    let (handle, shell) = open_with(cx, None);
+    check(cx, handle, "Start");
+    act(cx, handle, |window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_path(std::path::Path::new("/work/sp2k.df"), window, cx);
+        });
+    });
     wait_label(cx, handle, "Customer");
-    for screen in Screen::ALL {
-        let id = format!("go-{}", screen.name().to_lowercase());
-        cx.update_window(handle, |_, window, cx| {
-            window.click(gpui_kit::SharedString::from(id), cx)
-        })
-        .ok();
-        cx.run_until_parked();
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.render_frame(cx);
-            assert_named(window, screen.name());
-        })
-        .ok();
+    act(cx, handle, |window, cx| click_label(window, "Customer", cx));
+    wait_until(cx, handle, "the table", |window, _| {
+        !cell_label(window, 3, 1).is_empty()
+    });
+    for tab in ["Indexes", "Triggers", "Text", "Fields"] {
+        act(cx, handle, |window, cx| click_label(window, tab, cx));
+        check(cx, handle, tab);
     }
+    act(cx, handle, |window, cx| {
+        window.click(cell(3, 1), cx);
+        window.click(cell(3, 1), cx);
+    });
+    check(cx, handle, "Editing a cell");
+    act(cx, handle, |window, cx| {
+        window.press("escape", cx);
+        window.click(cell(1, 1), cx);
+        window.press("enter", cx);
+    });
+    check(cx, handle, "The type menu");
+    act(cx, handle, |window, cx| {
+        window.press("escape", cx);
+        window.press("ctrl-k", cx);
+    });
+    check(cx, handle, "The palette");
+    act(cx, handle, |window, cx| window.press("escape", cx));
+    for screen in Screen::ALL {
+        let id = gpui_kit::SharedString::from(format!("go-{}", screen.name().to_lowercase()));
+        act(cx, handle, |window, cx| window.click(id, cx));
+        check(cx, handle, screen.name());
+    }
+}
+
+/// A part of a kit component, whose containers without a role are not shown
+/// to a screen reader.
+fn is_kit_part(id: &ElementId) -> bool {
+    matches!(id, ElementId::Name(name) if name.starts_with("gpui_component::") || name.starts_with("gpui_base::"))
 }
 
 fn assert_named(window: &Window, place: &str) {
@@ -184,7 +236,9 @@ fn assert_named(window: &Window, place: &str) {
     ];
     for element in window.elements() {
         let focusable = !matches!(element.try_focused(), Ok(None));
-        let needs = focusable || element.role().is_some_and(|r| NAMED.contains(&r));
+        let kit_container = element.role().is_none() && element.path().iter().any(is_kit_part);
+        let needs =
+            (focusable && !kit_container) || element.role().is_some_and(|r| NAMED.contains(&r));
         if !needs || !element.visible() {
             continue;
         }

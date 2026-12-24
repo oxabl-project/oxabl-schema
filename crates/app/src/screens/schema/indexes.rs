@@ -86,9 +86,13 @@ impl IndexPanel {
         Some((table, at))
     }
 
+    /// The index under the cursor: the selected one, or the first.
     #[must_use]
-    pub fn cursor_index(&self) -> Option<String> {
-        self.selected.clone()
+    pub fn cursor_index(&self, cx: &App) -> Option<String> {
+        self.selected.clone().or_else(|| {
+            let table = self.table(cx)?;
+            table.indexes.first().map(|i| i.name.clone())
+        })
     }
 
     pub fn go_to(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -239,7 +243,7 @@ impl IndexPanel {
             .key_context(GRID)
             .track_focus(&self.focus)
             .role(Role::List)
-            .aria_label("Indexes")
+            .aria_label("Indexes of the table")
             .w(look.grid(64))
             .flex_none()
             .h_full()

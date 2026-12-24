@@ -147,7 +147,10 @@ fn main() {
         gpui_kit::platform::current_headless_renderer,
     );
     let mut run = Run { cx, directory };
-    run.cx.update(oxabl_schema_app::init);
+    run.cx.update(|cx| {
+        oxabl_schema_app::init(cx);
+        cx.set_reduce_motion(true);
+    });
     let started = Instant::now();
     states(&mut run);
     println!("done in {} ms", started.elapsed().as_millis());
