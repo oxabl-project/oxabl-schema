@@ -30,6 +30,9 @@ oxabl_schema_store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 oxabl_schema_engine = { workspace = true, features = ["test-support"] }
