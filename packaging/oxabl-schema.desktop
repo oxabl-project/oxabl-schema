@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=oxabl-schema
+GenericName=Database Schema Editor
+Comment=Browse, edit and migrate OpenEdge database schemas
+Exec=oxabl-schema %F
+Icon=oxabl-schema
+Terminal=false
+Categories=Development;Database;
+Keywords=OpenEdge;Progress;schema;database;df;
+StartupWMClass=oxabl-schema

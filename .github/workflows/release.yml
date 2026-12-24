@@ -1,0 +1,133 @@
+name: Release
+
+# A push to master whose workspace version has no tag `v<version>` yet builds the app for Linux
+# and Windows from that exact commit, then makes the tag and the GitHub release. The release
+# notes are the version's section of CHANGELOG.md (`cargo xtask version` writes it).
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# One release at a time; a running one is never cancelled.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-rust
+      - id: version
+        run: |
+          set -euo pipefail
+          version=$(cargo xtask version --print)
+          release=true
+          if git rev-parse --quiet --verify "refs/tags/v$version" >/dev/null; then release=false; fi
+          echo "version $version, release $release"
+          {
+            echo "version=$version"
+            echo "release=$release"
+          } >>"$GITHUB_OUTPUT"
+      # A version of 1.0.0 or higher is refused until the owner clears it; the versions of the
+      # packages agree; the changelog has the section.
+      - if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo xtask version --check
+          cargo xtask changelog "$VERSION" >notes.md
+          cat notes.md
+      - if: steps.version.outputs.release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
+          retention-days: 7
+          if-no-files-found: error
+
+  linux:
+    name: Linux build
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    # The oldest supported Ubuntu, so the binary needs no newer glibc than it has.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-rust
+        with:
+          linux-packages: "true"
+      - run: cargo xtask package --deb --out dist
+      - run: ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  windows:
+    name: Windows build
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-rust
+      - run: cargo xtask package --out dist
+        shell: bash
+      - run: ls -la dist
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [plan, linux, windows]
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The only job that writes: it makes the tag and the release.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          (cd dist && sha256sum -c ./*.sha256)
+          gh release create "v$VERSION" \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --notes-file dist/notes.md \
+            dist/*.tar.gz dist/*.deb dist/*.zip dist/*.sha256

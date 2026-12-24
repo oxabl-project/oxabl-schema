@@ -1,0 +1,144 @@
+name: Set up Rust
+description: >-
+  Install the toolchain of rust-toolchain.toml with the runner's own rustup,
+  restore cargo's registry, and install pinned cargo binaries. It uses no
+  third-party action.
+
+inputs:
+  toolchain:
+    description: A toolchain other than the one of rust-toolchain.toml (nightly).
+    default: ""
+  components:
+    description: Comma-separated rustup components (clippy, rustfmt).
+    default: ""
+  targets:
+    description: Comma-separated rustup targets (x86_64-pc-windows-msvc).
+    default: ""
+  bins:
+    description: >-
+      Comma-separated cargo binaries, each pinned as name@version
+      (cargo-nextest@0.9.100). Built once with `cargo install --locked`, then
+      restored from the cache.
+    default: ""
+  linux-packages:
+    description: Install the system packages that the GUI builds and runs with (Linux only).
+    default: "false"
+
+# Caches are saved on master only, which every branch can read. A pull request
+# only restores. Only the registry and the binaries are cached, never a target
+# directory: one is several GB and would evict the others.
+runs:
+  using: composite
+  steps:
+    - name: Install the toolchain
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        set -euo pipefail
+        toolchain="$TOOLCHAIN"
+        if [ -z "$toolchain" ]; then
+          toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+        fi
+        args=(--profile minimal --no-self-update)
+        IFS=', ' read -ra list <<<"$COMPONENTS"
+        for c in "${list[@]}"; do [ -n "$c" ] || continue; args+=(--component "$c"); done
+        IFS=', ' read -ra list <<<"$TARGETS"
+        for t in "${list[@]}"; do [ -n "$t" ] || continue; args+=(--target "$t"); done
+        timeout 300 rustup toolchain install "$toolchain" "${args[@]}"
+        if [ -n "$TOOLCHAIN" ]; then rustup default "$toolchain"; fi
+        echo "CARGO_INCREMENTAL=0" >>"$GITHUB_ENV"
+        echo "CARGO_TERM_COLOR=always" >>"$GITHUB_ENV"
+        rustc --version --verbose
+
+    - name: Install the system packages
+      if: inputs.linux-packages == 'true' && runner.os == 'Linux'
+      shell: bash
+      run: timeout 600 ./scripts/install-linux-packages.sh
+
+    - name: Restore the cargo registry
+      id: registry
+      uses: actions/cache/restore@v6
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "3"
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'fuzz/Cargo.lock') }}
+        restore-keys: cargo-registry-${{ runner.os }}-
+
+    - name: Fetch every dependency
+      if: github.ref == 'refs/heads/master' && steps.registry.outputs.cache-hit != 'true'
+      shell: bash
+      run: timeout 600 cargo fetch --locked
+
+    - name: Save the cargo registry
+      if: github.ref == 'refs/heads/master' && steps.registry.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: ${{ steps.registry.outputs.cache-primary-key }}
+
+    - name: Name the cargo binaries
+      id: bins
+      if: inputs.bins != ''
+      shell: bash
+      env:
+        BINS: ${{ inputs.bins }}
+      run: |
+        set -euo pipefail
+        IFS=', ' read -ra list <<<"$BINS"
+        names=()
+        paths=()
+        for b in "${list[@]}"; do
+          [ -n "$b" ] || continue
+          case "$b" in
+            ?*@?*) ;;
+            *) echo "::error::bin '$b' is not written as name@version" >&2; exit 1 ;;
+          esac
+          names+=("$b")
+          paths+=("$HOME/.cargo/bin/${b%@*}")
+        done
+        {
+          echo "key=cargo-bins-${{ runner.os }}-${{ runner.arch }}-${ImageOS:-unknown}-$(printf '%s\n' "${names[@]}" | sort | tr '\n' '+')"
+          echo "paths<<EOF"
+          printf '%s\n' "${paths[@]}"
+          echo "EOF"
+        } >>"$GITHUB_OUTPUT"
+
+    - name: Restore the cargo binaries
+      id: bins-cache
+      if: inputs.bins != ''
+      uses: actions/cache/restore@v6
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "3"
+      with:
+        path: ${{ steps.bins.outputs.paths }}
+        key: ${{ steps.bins.outputs.key }}
+
+    - name: Install the cargo binaries
+      if: inputs.bins != '' && steps.bins-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        BINS: ${{ inputs.bins }}
+      run: |
+        set -euo pipefail
+        IFS=', ' read -ra list <<<"$BINS"
+        for b in "${list[@]}"; do
+          [ -n "$b" ] || continue
+          timeout 1200 cargo install --locked "$b"
+        done
+
+    - name: Save the cargo binaries
+      if: inputs.bins != '' && github.ref == 'refs/heads/master' && steps.bins-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.bins.outputs.paths }}
+        key: ${{ steps.bins.outputs.key }}

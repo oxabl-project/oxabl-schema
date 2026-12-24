@@ -1,0 +1,240 @@
+name: CI
+
+# A pull request runs the jobs that `cargo xtask ci --changed --list` selects for its changed
+# paths, each on the crates of the change. The merge queue (`merge_group`) and a manual run run
+# every job on the whole workspace, `e2e` on Linux and Windows. A push to master only saves the
+# registry cache: every master commit passed the merge queue. The job `CI` is the one required
+# check. The steps of each job are in xtask/src/jobs.rs.
+on:
+  workflow_dispatch:
+  merge_group:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  push:
+    branches: [master]
+
+# A new push to a pull request cancels the run of the earlier push, and `closed` cancels the
+# run of a closed pull request. A run on master or in the merge queue is never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  SCOPED: ${{ github.event_name == 'pull_request' }}
+  BASE: origin/${{ github.base_ref }}
+
+jobs:
+  changes:
+    name: Changes
+    if: github.event_name != 'push' && github.event.action != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      jobs: ${{ steps.select.outputs.jobs }}
+      e2e_runners: ${{ steps.select.outputs.e2e_runners }}
+    steps:
+      # The merge base of the branch needs the whole history.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-rust
+      - id: select
+        run: |
+          set -euo pipefail
+          if [ "$SCOPED" = true ]; then
+            list=$(cargo xtask ci --changed --base "$BASE" --list)
+            e2e_runners='["ubuntu-24.04"]'
+          else
+            list=$(cargo xtask ci --list)
+            e2e_runners='["ubuntu-24.04", "windows-2025"]'
+          fi
+          echo "$list"
+          {
+            echo "jobs=$(jq -Rsc 'split("\n") | map(select(length > 0))' <<<"$list")"
+            echo "e2e_runners=$e2e_runners"
+          } >>"$GITHUB_OUTPUT"
+
+  check:
+    name: Check
+    needs: changes
+    if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'check')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A pull request needs the merge base; 0 is falsy, so the test is the other way round.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          linux-packages: "true"
+      - run: ./scripts/xtask-ci.sh check
+
+  fmt:
+    name: Format
+    needs: changes
+    if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'fmt')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A pull request needs the merge base; 0 is falsy, so the test is the other way round.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          components: rustfmt
+      - run: ./scripts/xtask-ci.sh fmt
+
+  clippy:
+    name: Clippy
+    needs: changes
+    if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'clippy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A pull request needs the merge base; 0 is falsy, so the test is the other way round.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          components: clippy
+          linux-packages: "true"
+      - run: ./scripts/xtask-ci.sh clippy
+
+  test:
+    name: Test
+    needs: changes
+    if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'test')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A pull request needs the merge base; 0 is falsy, so the test is the other way round.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          bins: cargo-nextest@0.9.152
+      - run: ./scripts/xtask-ci.sh test
+
+  e2e:
+    name: End to end (${{ matrix.runner }})
+    needs: changes
+    if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'e2e')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(needs.changes.outputs.e2e_runners) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A pull request needs the merge base; 0 is falsy, so the test is the other way round.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          linux-packages: "true"
+      # On Linux the app runs under Xvfb with Mesa's software Vulkan.
+      - run: ./scripts/xtask-ci.sh e2e
+        shell: bash
+
+  simulation:
+    name: Simulation
+    needs: changes
+    if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'simulation')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A pull request needs the merge base; 0 is falsy, so the test is the other way round.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - uses: ./.github/actions/setup-rust
+      - run: ./scripts/xtask-ci.sh simulation
+
+  docs:
+    name: Guide
+    needs: changes
+    if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'docs')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A pull request needs the merge base; 0 is falsy, so the test is the other way round.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - uses: ./.github/actions/setup-rust
+      - run: ./scripts/xtask-ci.sh docs
+
+  windows:
+    name: Windows
+    needs: changes
+    if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'windows')
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A pull request needs the merge base; 0 is falsy, so the test is the other way round.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: x86_64-pc-windows-msvc
+      - run: ./scripts/xtask-ci.sh windows
+        shell: bash
+
+  audit:
+    name: Audit
+    needs: changes
+    if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'audit')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # A pull request needs the merge base; 0 is falsy, so the test is the other way round.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          bins: cargo-audit@0.23.0
+      - run: ./scripts/xtask-ci.sh audit
+
+  cache:
+    name: Cache
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      # On master the action fetches every dependency and saves the registry.
+      - uses: ./.github/actions/setup-rust
+
+  ci:
+    name: CI
+    if: always() && github.event_name != 'push' && github.event.action != 'closed'
+    needs: [changes, check, fmt, clippy, test, e2e, simulation, docs, windows, audit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Passes when the selection ran and each selected job passed. A selected job that failed,
+      # was cancelled or was skipped fails it; so does any job that did not pass or skip.
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          SELECTED: ${{ needs.changes.outputs.jobs }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e --argjson selected "${SELECTED:-null}" '
+            . as $needs
+            | .changes.result == "success"
+            and ($selected | type) == "array"
+            and ([to_entries[] | .value.result] | all(test("^(success|skipped)$")))
+            and all($selected[]; . as $job | $needs[$job].result == "success")
+          ' <<<"$NEEDS" >/dev/null

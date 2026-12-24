@@ -1,0 +1,11 @@
+Package: oxabl-schema
+Version: @VERSION@
+Section: devel
+Priority: optional
+Architecture: amd64
+Maintainer: oxabl-schema developers <https://github.com/oxabl-project/oxabl-schema/issues>
+Depends: libc6 (>= 2.35), libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, mesa-vulkan-drivers | vulkan-icd
+Homepage: https://github.com/oxabl-project/oxabl-schema
+Description: Desktop app for OpenEdge database schemas
+ Browse, search, edit, version and compare OpenEdge database schemas,
+ and plan migrations between them.
