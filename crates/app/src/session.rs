@@ -5,13 +5,13 @@
 
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task};
 use oxabl_schema_api::{
     Command, Connection, ConnectionState, Edit, Event, Failure, FailureKind, ObjectKind,
-    ObjectName, Project, RenameHint, Reply, SchemaSummary, SearchMatch, TableView, VersionId,
-    VersionRef,
+    ObjectName, Project, RenameHint, Reply, SchemaSummary, SearchMatch, SimulationStep, TableView,
+    VersionId, VersionRef,
 };
 use oxabl_schema_engine::Client;
 use oxabl_schema_link::Cancel;
@@ -22,6 +22,16 @@ use crate::mcp::Mcp;
 const EVENT_POLL: Duration = Duration::from_millis(250);
 /// The most events that one poll reads.
 const EVENTS_PER_POLL: usize = 64;
+/// The most ended steps of a run that the session keeps.
+const RUN_STEPS_MAX: usize = 1_000;
+
+/// The steps of a simulation or an apply, as the engine tells them while it runs.
+#[derive(Debug, Clone, Default)]
+pub struct Running {
+    /// The step that runs now, and when it started.
+    pub current: Option<(String, Instant)>,
+    pub ended: Vec<SimulationStep>,
+}
 
 /// The table or sequence in view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +105,8 @@ pub struct Session {
     pub mcp: Entity<Mcp>,
     /// The saved connections, as the engine read them last.
     pub connections: Vec<Connection>,
+    /// The steps of the simulation or apply that runs or ran last.
+    pub running: Running,
     busy: u32,
     events: Option<Receiver<Event>>,
     _poll: Option<Task<()>>,
@@ -130,6 +142,7 @@ impl Session {
             mcp_url: None,
             mcp,
             connections: Vec::new(),
+            running: Running::default(),
             busy: 0,
             events,
             _poll: Some(poll),
@@ -426,7 +439,18 @@ impl Session {
                     project |= known != Some(revision);
                 }
                 Ok(Event::ConnectionChanged) => connection = true,
-                Ok(Event::Measured | Event::StepStarted { .. } | Event::StepEnded { .. }) => {}
+                Ok(Event::Measured) => {}
+                Ok(Event::StepStarted { name, .. }) => {
+                    self.running.current = Some((name, Instant::now()));
+                    cx.notify();
+                }
+                Ok(Event::StepEnded { step }) => {
+                    self.running.current = None;
+                    if self.running.ended.len() < RUN_STEPS_MAX {
+                        self.running.ended.push(step);
+                    }
+                    cx.notify();
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.events = None;
