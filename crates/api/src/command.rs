@@ -65,6 +65,15 @@ pub enum Command {
         tag: Option<String>,
     },
     Versions,
+    /// The versions where one table, sequence, field or index changed,
+    /// newest first, following the renames that saved migrations record.
+    /// `object` is named as in `before`, or the newest version. A page ends at
+    /// `limit` entries; ask again with `before` set to the page's `next`.
+    ObjectHistory {
+        object: crate::ObjectName,
+        before: Option<VersionId>,
+        limit: u32,
+    },
     Tag {
         version: VersionId,
         tag: String,
@@ -162,6 +171,7 @@ pub enum Reply {
     Relations(Vec<Relation>),
     Committed(VersionId),
     Versions(Vec<VersionInfo>),
+    ObjectHistory(crate::ObjectHistory),
     Changes(SchemaChanges),
     Migration(Box<Migration>),
     Files(Vec<String>),

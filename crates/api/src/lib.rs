@@ -24,4 +24,6 @@ pub use schema::{
     ObjectChange, ObjectKind, ObjectName, Relation, RenameHint, SchemaChanges, SchemaSummary,
     SearchMatch, SequenceView, TableSummary, TableView, TriggerView,
 };
-pub use version::{Origin, Project, StoreStats, VersionId, VersionInfo, VersionRef};
+pub use version::{
+    ObjectHistory, ObjectVersion, Origin, Project, StoreStats, VersionId, VersionInfo, VersionRef,
+};

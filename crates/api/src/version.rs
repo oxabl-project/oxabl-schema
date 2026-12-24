@@ -72,3 +72,26 @@ pub struct Project {
     /// Grows with every change of the project.
     pub revision: u64,
 }
+
+/// One version where an object changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectVersion {
+    pub version: VersionId,
+    /// Milliseconds since 1970 in UTC.
+    pub created_ms: i64,
+    pub author: String,
+    pub message: String,
+    /// The change of the object from the version before, with the attributes
+    /// that changed. For a table, `members` holds its fields and indexes.
+    pub change: crate::ObjectChange,
+}
+
+/// A page of the history of one object, newest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectHistory {
+    pub entries: Vec<ObjectVersion>,
+    /// Where the next page starts, when there is one.
+    pub next: Option<VersionId>,
+    /// The object as it is named before `next`, after a rename.
+    pub next_object: Option<crate::ObjectName>,
+}
