@@ -186,9 +186,10 @@ fn a_tail_cut_anywhere_in_the_last_write_loses_only_that_write() {
 }
 
 #[test]
-fn a_file_of_many_drafts_stays_small() {
+fn a_file_of_many_drafts_compacts_when_its_garbage_is_due() {
+    let garbage = 4 * 1024;
     let limits = Limits {
-        garbage_bytes: 4 * 1024,
+        garbage_bytes: garbage,
         ..Limits::default()
     };
     let (_directory, mut store, path) = project(limits);
@@ -196,13 +197,28 @@ fn a_file_of_many_drafts_stays_small() {
         .commit(&image("base"), &version("base", None))
         .must("a commit");
     let base = store.stats().file_bytes;
-    let mut largest = 0;
-    for round in 0..300 {
+    store
+        .save_draft(Some(&image("draft number 0")))
+        .must("a draft");
+    let draft = store.stats().file_bytes - base;
+    let (mut largest, mut shrunk) = (0, 0);
+    for round in 1..300 {
+        let before = store.stats().file_bytes;
         let draft = image(&format!("draft number {round}"));
         store.save_draft(Some(&draft)).must("a draft");
-        largest = largest.max(store.stats().file_bytes);
+        let after = store.stats().file_bytes;
+        largest = largest.max(after);
+        shrunk += u32::from(after < before);
     }
-    assert!(largest < base + 16 * 1024, "{largest} bytes after {base}");
+    assert!(shrunk > 10, "{shrunk} compactions");
+    assert!(
+        largest >= base + garbage,
+        "{largest} bytes: it compacted before its garbage was due"
+    );
+    assert!(
+        largest <= base + garbage + 3 * draft,
+        "{largest} bytes after {base}"
+    );
     let last = store.draft().must("the draft");
     drop(store);
     let mut again = FileShelf { limits }.open(&path).must("the project opens");
@@ -237,4 +253,127 @@ fn the_texts_of_a_version_have_a_limit() {
         store.commit(&schema, &fits).must("a text at the limit");
     }
     assert_eq!(store.versions().len(), 3);
+}
+
+#[test]
+fn a_draft_like_the_last_one_or_the_head_writes_nothing() {
+    let (_directory, mut store, _path) = project(Limits::default());
+    store
+        .commit(&image("base"), &version("base", None))
+        .must("a commit");
+    let base = store.stats().file_bytes;
+    store.save_draft(None).must("no draft");
+    store
+        .save_draft(Some(&image("base")))
+        .must("the head as a draft");
+    assert_eq!(store.stats().file_bytes, base);
+    assert_eq!(store.draft().must("the draft"), None);
+    store.save_draft(Some(&image("draft"))).must("a draft");
+    let drafted = store.stats().file_bytes;
+    assert!(drafted > base);
+    store
+        .save_draft(Some(&image("draft")))
+        .must("the same draft");
+    assert_eq!(store.stats().file_bytes, drafted);
+    store.save_draft(None).must("no draft");
+    assert_eq!(store.draft().must("the draft"), None);
+}
+
+#[test]
+fn tags_and_connections_have_limits() {
+    let (_directory, mut store, path) = project(Limits::default());
+    store
+        .commit(&image("one"), &version("one", None))
+        .must("a commit");
+    let one = VersionId(1);
+    assert_eq!(store.tag(one, ""), Err(StoreError::Limit("tag")));
+    assert_eq!(
+        store.tag(one, &"t".repeat(257)),
+        Err(StoreError::Limit("tag"))
+    );
+    store.tag(one, &"t".repeat(256)).must("a tag at the limit");
+    assert_eq!(
+        store.tag(VersionId(9), "nine"),
+        Err(StoreError::NoVersion(VersionId(9)))
+    );
+    let migration = StoredMigration::default();
+    assert_eq!(
+        store.save_migration(VersionId(9), &migration),
+        Err(StoreError::NoVersion(VersionId(9)))
+    );
+    let named = |connection: String| AppliedMigration {
+        connection,
+        ..applied()
+    };
+    assert_eq!(
+        store.record_applied(&named(String::new())),
+        Err(StoreError::Limit("connection name"))
+    );
+    let long = named("c".repeat(64 * 1024 + 1));
+    assert_eq!(
+        store.record_applied(&long),
+        Err(StoreError::Limit("connection name"))
+    );
+    store
+        .record_applied(&named("c".repeat(64 * 1024)))
+        .must("a name at the limit");
+    for at in 1..1024 {
+        store
+            .record_applied(&named(format!("dev{at}")))
+            .must("a connection");
+    }
+    let refused = store.record_applied(&named("one more".into()));
+    assert_eq!(refused, Err(StoreError::Limit("connections")));
+    store
+        .record_applied(&named("dev1".into()))
+        .must("a known connection");
+    assert_eq!(store.applied().must("the records").len(), 1024);
+    FileShelf::default()
+        .discard(&path, store)
+        .must("the file goes");
+    assert!(!path.exists());
+}
+
+#[test]
+fn damage_before_a_large_record_is_found() {
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut noise = |length: usize| -> String {
+        (0..length)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                char::from(
+                    b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+                        [(state % 62) as usize],
+                )
+            })
+            .collect()
+    };
+    let mut text = String::from("ADD TABLE \"big\"\n\n");
+    for field in 0..45 {
+        let label = noise(50_000);
+        text.push_str(&format!(
+            "ADD FIELD \"f{field}\" OF \"big\" AS character\n  FORMAT \"x(8)\"\n  LABEL \"{label}\"\n\n"
+        ));
+    }
+    let big = Image::from_df(&text).must("the schema loads").image;
+    let (_directory, mut store, path) = project(Limits::default());
+    store
+        .commit(&image("small"), &version("small", None))
+        .must("a commit");
+    let start = store.stats().file_bytes;
+    store.commit(&big, &version("big", None)).must("a commit");
+    store
+        .commit(&image("after"), &version("after", None))
+        .must("a commit");
+    drop(store);
+    let mut bytes = std::fs::read(&path).must("the file");
+    assert!(bytes.len() > 3 * 1024 * 1024 / 2, "{} bytes", bytes.len());
+    let at = usize::try_from(start).must("a small file") + 40;
+    bytes[at] ^= 0x20;
+    assert!(matches!(
+        read_bytes(&bytes).err(),
+        Some(StoreError::Damaged(_))
+    ));
 }
