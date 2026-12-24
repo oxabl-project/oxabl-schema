@@ -1,11 +1,44 @@
 //! The project file: versions of a schema as layers.
 
+mod codec;
+mod disk;
+mod file;
+mod format;
+mod frame;
+mod ops;
+mod scan;
+mod state;
+
 use std::path::Path;
 
 use oxabl_schema_api::{
     MigrationScript, Origin, RenameHint, StoreStats, Telemetry, VersionId, VersionInfo,
 };
 use oxabl_schema_image::Image;
+
+pub use disk::{Disk, FileDisk, MemoryDisk};
+pub use file::{FileShelf, FileStore, read_bytes};
+
+/// How much a project file keeps of what grows without end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The most measurements; the oldest go first.
+    pub telemetry_samples: u32,
+    /// The most bytes of measurements in the file.
+    pub telemetry_bytes: u64,
+    /// The file is compacted when it holds this much garbage, and more garbage than data.
+    pub garbage_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            telemetry_samples: 20_000,
+            telemetry_bytes: 64 * 1024 * 1024,
+            garbage_bytes: 8 * 1024 * 1024,
+        }
+    }
+}
 
 /// What a new version records besides its schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +69,25 @@ pub enum StoreError {
     Locked,
     Limit(&'static str),
 }
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreError::Io(message) | StoreError::Damaged(message) => formatter.write_str(message),
+            StoreError::NotAProject => formatter.write_str("The file is not a schema project."),
+            StoreError::TooNew => {
+                formatter.write_str("A newer version of the app wrote the project. Update the app.")
+            }
+            StoreError::NoVersion(version) => {
+                write!(formatter, "There is no version {}.", version.0)
+            }
+            StoreError::Locked => formatter.write_str("The project is open in another window."),
+            StoreError::Limit(what) => write!(formatter, "The project passes a limit: {what}."),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
 
 /// One open project file.
 pub trait Store: Send {

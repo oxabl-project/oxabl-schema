@@ -1,0 +1,430 @@
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::Arc;
+
+use oxabl_schema_api::{StoreStats, Telemetry, VersionId, VersionInfo};
+use oxabl_schema_image::{Digest, Image, OBJECTS_MAX, Object, ObjectKey};
+
+use crate::disk::{Disk, FileDisk, MemoryDisk};
+use crate::format::{self, Delta, Loc, Map, Ref};
+use crate::frame::{self, BODY_BYTES_MAX, Kind};
+use crate::scan::{self, damaged, read_record};
+use crate::state::{Span, State};
+use crate::{Limits, Shelf, StoreError};
+
+const CACHE_OBJECTS_MAX: usize = 4 * OBJECTS_MAX;
+
+/// Opens and makes project files on the file system.
+#[derive(Debug, Clone, Default)]
+pub struct FileShelf {
+    pub limits: Limits,
+}
+
+impl Shelf for FileShelf {
+    fn create(&self, path: &Path) -> Result<Box<dyn crate::Store>, StoreError> {
+        let disk = FileDisk::create(path)?;
+        Ok(Box::new(FileStore::create(Box::new(disk), self.limits)?))
+    }
+
+    fn open(&self, path: &Path) -> Result<Box<dyn crate::Store>, StoreError> {
+        let disk = FileDisk::open(path)?;
+        Ok(Box::new(FileStore::open(Box::new(disk), self.limits)?))
+    }
+}
+
+/// Opens the bytes of a project file in memory, such as the input of a fuzzer.
+///
+/// # Errors
+///
+/// [`StoreError`] when the bytes are not a whole project file.
+pub fn read_bytes(bytes: &[u8]) -> Result<FileStore, StoreError> {
+    FileStore::open(Box::new(MemoryDisk::new(bytes.to_vec())), Limits::default())
+}
+
+/// A project file: an append-only log of records.
+pub struct FileStore {
+    pub(crate) disk: Box<dyn Disk>,
+    pub(crate) limits: Limits,
+    pub(crate) state: State,
+    cache: HashMap<Digest, Arc<Object>>,
+    pub(crate) broken: bool,
+}
+
+impl FileStore {
+    /// Writes the header of a new project on an empty disk.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] when the disk is not empty or refuses.
+    pub fn create(mut disk: Box<dyn Disk>, limits: Limits) -> Result<FileStore, StoreError> {
+        disk.lock()?;
+        if disk.size() != 0 {
+            return Err(StoreError::Io("The file is not empty.".to_string()));
+        }
+        disk.append(&scan::header())?;
+        disk.sync()?;
+        FileStore::open(disk, limits)
+    }
+
+    /// # Errors
+    ///
+    /// [`StoreError`] when the disk is locked, refuses, or holds no whole project.
+    pub fn open(mut disk: Box<dyn Disk>, limits: Limits) -> Result<FileStore, StoreError> {
+        disk.lock()?;
+        let state = scan::scan(&mut *disk, &limits)?;
+        Ok(FileStore {
+            disk,
+            limits,
+            state,
+            cache: HashMap::new(),
+            broken: false,
+        })
+    }
+
+    pub(crate) fn usable(&self) -> Result<(), StoreError> {
+        if self.broken {
+            return Err(StoreError::Io(
+                "A write to the project file failed. Open the project again.".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn known(&self, version: VersionId) -> Result<(), StoreError> {
+        match self.state.version(version.0) {
+            Some(_) => Ok(()),
+            None => Err(StoreError::NoVersion(version)),
+        }
+    }
+
+    /// Appends records and makes them durable. Returns where each one went.
+    pub(crate) fn write(&mut self, records: &[Vec<u8>]) -> Result<Vec<Span>, StoreError> {
+        self.usable()?;
+        let start = self.state.end;
+        let mut bytes = Vec::with_capacity(records.iter().map(Vec::len).sum());
+        let mut spans = Vec::with_capacity(records.len());
+        for record in records {
+            let at = start + bytes.len() as u64;
+            spans.push(Span {
+                at,
+                len: record.len() as u64,
+            });
+            bytes.extend_from_slice(record);
+        }
+        if let Err(error) = self.disk.append(&bytes) {
+            let undone = self.disk.truncate(start).and_then(|()| self.disk.sync());
+            self.broken = undone.is_err();
+            return Err(error);
+        }
+        if let Err(error) = self.disk.sync() {
+            self.broken = true;
+            return Err(error);
+        }
+        self.state.end = start + bytes.len() as u64;
+        Ok(spans)
+    }
+
+    /// The body of a record that the state points at.
+    pub(crate) fn read_body(&mut self, span: Span, kind: Kind) -> Result<Vec<u8>, StoreError> {
+        let Some((head, payload)) = read_record(&mut *self.disk, span.at)? else {
+            return Err(damaged(span.at));
+        };
+        if head.kind != kind {
+            return Err(damaged(span.at));
+        }
+        frame::body(&payload, kind).ok_or_else(|| damaged(span.at))
+    }
+
+    pub(crate) fn map_of(&mut self, version: u32) -> Result<Map, StoreError> {
+        if version == self.state.head() {
+            return Ok(self.state.head_map.clone());
+        }
+        let manifest = self
+            .state
+            .manifests
+            .range(..=version)
+            .next_back()
+            .map(|(id, span)| (*id, *span));
+        let (start, mut map) = match manifest {
+            Some((id, span)) => {
+                let body = self.read_body(span, Kind::Manifest)?;
+                (id, format::decode_map(&body).map_err(|_| damaged(span.at))?)
+            }
+            None => (0, Map::new()),
+        };
+        for id in start + 1..=version {
+            if let Some(layer) = self.state.version(id) {
+                layer.delta.apply(&mut map);
+            }
+        }
+        Ok(map)
+    }
+
+    /// The image of a map, checked against the digest that was stored with it.
+    pub(crate) fn build(&mut self, map: &Map, delta: &Delta) -> Result<Image, StoreError> {
+        let mut wanted: BTreeMap<u32, Vec<(u32, &ObjectKey, Digest)>> = BTreeMap::new();
+        for (key, reference) in map {
+            let cached = self.cache.get(&reference.digest);
+            if cached.is_none_or(|object| object.key() != key) {
+                let Ref { digest, loc } = *reference;
+                wanted
+                    .entry(loc.blob)
+                    .or_default()
+                    .push((loc.index, key, digest));
+            }
+        }
+        let mut found = HashMap::new();
+        for (blob, objects) in wanted {
+            self.read_objects(blob, &objects, &mut found)?;
+        }
+        let mut objects = Vec::with_capacity(map.len());
+        for reference in map.values() {
+            let object = found
+                .get(&reference.digest)
+                .or_else(|| self.cache.get(&reference.digest));
+            let Some(object) = object else {
+                return Err(StoreError::Damaged(
+                    "An object of the project is missing.".into(),
+                ));
+            };
+            objects.push(Arc::clone(object));
+        }
+        self.remember(found.into_values());
+        let image = Image::from_objects(objects, delta.codepage.clone())
+            .map_err(|_| StoreError::Damaged("A version has too many objects.".into()))?;
+        if image.digest() != delta.digest {
+            return Err(StoreError::Damaged(
+                "A version does not match its checksum.".into(),
+            ));
+        }
+        Ok(image)
+    }
+
+    fn read_objects(
+        &mut self,
+        blob: u32,
+        objects: &[(u32, &ObjectKey, Digest)],
+        found: &mut HashMap<Digest, Arc<Object>>,
+    ) -> Result<(), StoreError> {
+        let Some(span) = self.state.blobs.get(&blob).map(|blob| blob.span) else {
+            return Err(StoreError::Damaged(
+                "An object of the project is missing.".into(),
+            ));
+        };
+        let body = self.read_body(span, Kind::Objects)?;
+        let texts = format::decode_texts(&body).map_err(|_| damaged(span.at))?;
+        for (index, key, digest) in objects {
+            let text = usize::try_from(*index)
+                .ok()
+                .and_then(|index| texts.get(index));
+            let Some(text) = text.filter(|text| text.starts_with("ADD ")) else {
+                return Err(damaged(span.at));
+            };
+            let object = Object::new((*key).clone(), (*text).to_string());
+            if object.digest() != digest {
+                return Err(damaged(span.at));
+            }
+            found.insert(*digest, Arc::new(object));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn remember(&mut self, objects: impl Iterator<Item = Arc<Object>>) {
+        for object in objects {
+            if self.cache.len() >= CACHE_OBJECTS_MAX {
+                self.cache.clear();
+            }
+            self.cache.insert(*object.digest(), object);
+        }
+    }
+
+    /// The delta of `image` over `base`, with records for the texts that the file lacks.
+    pub(crate) fn plan(&self, base: &Map, image: &Image) -> Result<Plan, StoreError> {
+        if !format::codepage_fits(image.codepage()) {
+            return Err(StoreError::Limit("code page"));
+        }
+        let mut plan = Plan::new(self.state.next_blob);
+        for object in image.objects() {
+            let reference = base.get(object.key());
+            match reference {
+                Some(reference) if reference.digest == *object.digest() => continue,
+                Some(_) => plan.changed += 1,
+                None => plan.added += 1,
+            }
+            let known = self.state.index.get(object.digest()).map(|known| known.loc);
+            let loc = match known {
+                Some(loc) => loc,
+                None => plan.keep(object)?,
+            };
+            let digest = *object.digest();
+            plan.entries
+                .push((object.key().clone(), Ref { digest, loc }));
+        }
+        let removed: Vec<ObjectKey> = base
+            .keys()
+            .filter(|key| image.object(key).is_none())
+            .cloned()
+            .collect();
+        plan.removed = removed;
+        plan.df_bytes = image
+            .objects()
+            .map(|object| object.text().len() as u64)
+            .sum();
+        Ok(plan)
+    }
+
+    pub(crate) fn plan_records(&self, plan: &Plan) -> Result<Vec<Vec<u8>>, StoreError> {
+        let mut records = Vec::with_capacity(plan.blobs.len() + 2);
+        for (offset, objects) in plan.blobs.iter().enumerate() {
+            let id = plan.first_blob + u32::try_from(offset).unwrap_or(u32::MAX);
+            let body = format::encode_texts(objects.iter().map(|object| object.text()));
+            records.push(frame::encode(Kind::Objects, id, &body)?);
+        }
+        Ok(records)
+    }
+
+    pub(crate) fn add_blobs(&mut self, plan: &Plan, spans: &[Span]) {
+        for (offset, span) in spans.iter().take(plan.blobs.len()).enumerate() {
+            let id = plan.first_blob + u32::try_from(offset).unwrap_or(u32::MAX);
+            let added = self.state.add_blob(id, *span);
+            assert!(added.is_ok(), "a new blob has a new id");
+        }
+        self.remember(plan.blobs.iter().flatten().cloned());
+    }
+
+    /// Rewrites the file without garbage when there is enough of it.
+    pub(crate) fn compact_if_due(&mut self) -> Result<(), StoreError> {
+        let garbage = self.state.garbage_bytes();
+        if garbage < self.limits.garbage_bytes || garbage < self.state.end / 2 {
+            return Ok(());
+        }
+        let mut bytes = scan::header();
+        for span in self.state.live_spans() {
+            let start = bytes.len();
+            bytes.resize(start + usize::try_from(span.len).unwrap_or(0), 0);
+            self.disk.read_at(span.at, &mut bytes[start..])?;
+        }
+        if let Err(error) = self.disk.replace(&bytes) {
+            self.broken = true;
+            return Err(error);
+        }
+        match scan::scan(&mut *self.disk, &self.limits) {
+            Ok(state) => {
+                self.state = state;
+                Ok(())
+            }
+            Err(error) => {
+                self.broken = true;
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) fn info(&self, id: u32) -> Option<VersionInfo> {
+        let version = self.state.version(id)?;
+        let facts = &version.facts;
+        Some(VersionInfo {
+            id: VersionId(id),
+            parent: (facts.parent != 0).then_some(VersionId(facts.parent)),
+            created_ms: facts.created_ms,
+            author: facts.author.clone(),
+            message: facts.message.clone(),
+            tags: Vec::new(),
+            origin: facts.origin.clone(),
+            added: facts.added,
+            changed: facts.changed,
+            removed: facts.removed,
+            layer_bytes: version.layer_bytes,
+            has_migration: self.state.migrations.contains_key(&id),
+        })
+    }
+
+    pub(crate) fn stats(&self) -> StoreStats {
+        StoreStats {
+            file_bytes: self.state.end,
+            full_bytes: self.state.full_bytes,
+            versions: self.state.head(),
+            objects: self.state.version_objects,
+        }
+    }
+
+    pub(crate) fn decode_telemetry(&mut self, span: Span) -> Result<Telemetry, StoreError> {
+        let body = self.read_body(span, Kind::Telemetry)?;
+        serde_json::from_slice(&body).map_err(|_| damaged(span.at))
+    }
+}
+
+/// The records that a delta needs.
+pub(crate) struct Plan {
+    pub(crate) first_blob: u32,
+    pub(crate) blobs: Vec<Vec<Arc<Object>>>,
+    blob_bytes: usize,
+    kept: HashMap<Digest, Loc>,
+    pub(crate) entries: Vec<(ObjectKey, Ref)>,
+    pub(crate) removed: Vec<ObjectKey>,
+    pub(crate) added: u32,
+    pub(crate) changed: u32,
+    pub(crate) df_bytes: u64,
+}
+
+const BLOB_BYTES_TARGET: usize = 1024 * 1024;
+
+impl Plan {
+    fn new(first_blob: u32) -> Plan {
+        Plan {
+            first_blob,
+            blobs: Vec::new(),
+            blob_bytes: 0,
+            kept: HashMap::new(),
+            entries: Vec::new(),
+            removed: Vec::new(),
+            added: 0,
+            changed: 0,
+            df_bytes: 0,
+        }
+    }
+
+    fn keep(&mut self, object: &Arc<Object>) -> Result<Loc, StoreError> {
+        if let Some(loc) = self.kept.get(object.digest()) {
+            return Ok(*loc);
+        }
+        let bytes = object.text().len() + 4;
+        if bytes + 4 > BODY_BYTES_MAX {
+            return Err(StoreError::Limit("table"));
+        }
+        let full = self.blob_bytes + bytes > BLOB_BYTES_TARGET;
+        if self
+            .blobs
+            .last()
+            .is_none_or(|blob| full && !blob.is_empty())
+        {
+            self.blobs.push(Vec::new());
+            self.blob_bytes = 0;
+        }
+        let offset = u32::try_from(self.blobs.len() - 1).unwrap_or(u32::MAX);
+        let blob = self
+            .first_blob
+            .checked_add(offset)
+            .filter(|blob| *blob < u32::MAX)
+            .ok_or(StoreError::Limit("objects"))?;
+        let Some(last) = self.blobs.last_mut() else {
+            panic!("a blob was pushed")
+        };
+        let index = u32::try_from(last.len()).unwrap_or(u32::MAX);
+        last.push(Arc::clone(object));
+        self.blob_bytes += bytes;
+        let loc = Loc { blob, index };
+        self.kept.insert(*object.digest(), loc);
+        Ok(loc)
+    }
+
+    pub(crate) fn delta(&self, image: &Image) -> Delta {
+        Delta {
+            codepage: image.codepage().map(str::to_string),
+            digest: image.digest(),
+            df_bytes: self.df_bytes,
+            entries: self.entries.clone(),
+            removed: self.removed.clone(),
+        }
+    }
+}

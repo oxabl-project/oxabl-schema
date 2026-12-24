@@ -5193,28 +5193,18 @@ dependencies = [
 [[package]]
 name = "oxabl_schema_docs"
 version = "0.1.0"
-dependencies = [
- "oxabl_schema_advise",
- "oxabl_schema_api",
- "oxabl_schema_migrate",
- "tempfile",
-]
 
 [[package]]
 name = "oxabl_schema_engine"
 version = "0.1.0"
 dependencies = [
- "encoding_rs",
- "oxabl_common",
  "oxabl_schema",
  "oxabl_schema_advise",
  "oxabl_schema_api",
- "oxabl_schema_engine",
  "oxabl_schema_image",
  "oxabl_schema_link",
  "oxabl_schema_migrate",
  "oxabl_schema_store",
- "serde_json",
 ]
 
 [[package]]
@@ -5247,19 +5237,22 @@ dependencies = [
 name = "oxabl_schema_migrate"
 version = "0.1.0"
 dependencies = [
- "oxabl_parser",
  "oxabl_schema",
  "oxabl_schema_api",
  "oxabl_schema_image",
- "serde_json",
 ]
 
 [[package]]
 name = "oxabl_schema_store"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "oxabl_schema",
  "oxabl_schema_api",
  "oxabl_schema_image",
+ "serde_json",
+ "tempfile",
+ "zstd",
 ]
 
 [[package]]
@@ -9082,14 +9075,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
-name = "xtask"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "xxhash-rust"
 version = "0.8.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9573,6 +9558,34 @@ dependencies = [
  "tracing",
  "windows-sys 0.61.2",
  "zocket",
+]
+
+[[package]]
+name = "zstd"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.1+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
+dependencies = [
+ "cc",
+ "pkg-config",
 ]
 
 [[package]]
