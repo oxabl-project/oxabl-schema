@@ -10,8 +10,8 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, Role, ScrollHandle, SharedString, Subscription,
-    Window, div,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, Role, ScrollHandle, SharedString,
+    Subscription, Window, div,
 };
 use oxabl_schema_docs::{Hit, Page, page, pages, resolve};
 
@@ -24,6 +24,12 @@ use crate::widgets::{caption, icon_button, quiet};
 const HISTORY_MAX: usize = 64;
 /// The most search hits that the list shows.
 const HITS_MAX: usize = 30;
+/// Where the focus handles of pages, hits and headings start in `stops`.
+const PAGES_AT: usize = 0;
+const HITS_AT: usize = 40;
+const HEADINGS_AT: usize = HITS_AT + HITS_MAX;
+/// The most focus handles of the guide: pages, hits and headings.
+const STOPS_MAX: usize = 160;
 
 /// A part of a page, from one heading to the next.
 struct Section {
@@ -39,6 +45,7 @@ pub struct GuideScreen {
     hits: Vec<Hit>,
     scroll: ScrollHandle,
     compact: bool,
+    stops: Vec<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -75,6 +82,9 @@ impl GuideScreen {
             hits: Vec::new(),
             scroll: ScrollHandle::new(),
             compact: false,
+            stops: (0..STOPS_MAX)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
             _subscriptions: vec![subscription],
         }
     }
@@ -122,6 +132,11 @@ impl GuideScreen {
             self.scroll.scroll_to_top_of_item(0);
             cx.notify();
         }
+    }
+
+    /// The focus handle of the stop at `index`; the last one when there are more.
+    fn stop(&self, index: usize) -> &FocusHandle {
+        &self.stops[index.min(STOPS_MAX - 1)]
     }
 
     pub fn set_compact(&mut self, compact: bool) {
@@ -261,9 +276,15 @@ impl GuideScreen {
     fn page_row(&self, index: usize, page: &'static Page, cx: &mut Context<Self>) -> AnyElement {
         let selected = page.slug == self.slug.as_ref();
         let slug = page.slug;
-        row(("guide-page", index), page.title, None, selected, cx)
-            .on_click(cx.listener(move |this, _, w, cx| this.show(slug, w, cx)))
-            .into_any_element()
+        row(
+            ("guide-page", index, self.stop(PAGES_AT + index)),
+            page.title,
+            None,
+            selected,
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, w, cx| this.show(slug, w, cx)))
+        .into_any_element()
     }
 
     fn hit_row(&self, index: usize, hit: &Hit, cx: &mut Context<Self>) -> AnyElement {
@@ -272,9 +293,15 @@ impl GuideScreen {
             Some(heading) => format!("{} › {heading}", hit.page_title),
             None => hit.page_title.to_string(),
         };
-        row(("guide-hit", index), &title, Some(&hit.snippet), false, cx)
-            .on_click(cx.listener(move |this, _, w, cx| this.show(&target, w, cx)))
-            .into_any_element()
+        row(
+            ("guide-hit", index, self.stop(HITS_AT + index)),
+            &title,
+            Some(&hit.snippet),
+            false,
+            cx,
+        )
+        .on_click(cx.listener(move |this, _, w, cx| this.show(&target, w, cx)))
+        .into_any_element()
     }
 
     fn toolbar(&self, page: &'static Page, cx: &mut Context<Self>) -> impl IntoElement {
@@ -322,8 +349,7 @@ impl GuideScreen {
                     .test_support()
                     .role(Role::Link)
                     .aria_label(SharedString::from(h.text))
-                    .focusable()
-                    .tab_stop(true)
+                    .track_focus(self.stop(HEADINGS_AT + i))
                     .when(h.level == 3, |this| this.pl(look.grid(3)))
                     .py(look.grid(1))
                     .text_xs()
@@ -416,7 +442,7 @@ impl GuideScreen {
 }
 
 fn row(
-    (id, index): (&'static str, usize),
+    (id, index, stop): (&'static str, usize, &FocusHandle),
     title: &str,
     detail: Option<&str>,
     selected: bool,
@@ -429,8 +455,7 @@ fn row(
         .role(Role::ListItem)
         .aria_label(SharedString::from(title.to_string()))
         .aria_selected(selected)
-        .focusable()
-        .tab_stop(true)
+        .track_focus(stop)
         .w_full()
         .px(look.grid(2))
         .py(look.grid(1))

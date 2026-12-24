@@ -1,0 +1,256 @@
+//! The whole window with the keyboard only, and what a screen reader reads.
+
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext, Window, base::Root,
+    px, size,
+};
+use oxabl_schema_app::screens::Screen;
+use oxabl_schema_app::{Options, Shell};
+use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
+use oxabl_schema_engine::{Client, MemoryShelf};
+
+const SP2K: &str = include_str!("../../image/tests/fixtures/sp2k.df");
+const WAIT: Duration = Duration::from_secs(10);
+/// The most Tab presses of one walk. A screen has fewer stops than this.
+const PRESSES_MAX: usize = 120;
+
+fn open(cx: &mut TestAppContext, file: bool) -> (AnyWindowHandle, Entity<Shell>) {
+    cx.update(|cx| {
+        oxabl_schema_app::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let world = MemoryWorld::new();
+    world.put("/work/sp2k.df", SP2K.as_bytes());
+    let client = Client::start(memory_parts(&world, &MemoryShelf::new()));
+    let mut options = Options::ephemeral();
+    options.file = file.then(|| "/work/sp2k.df".into());
+    let mut shell = None;
+    let handle = cx.open_window(size(px(1440.), px(900.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(client, options, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap_or_else(|| panic!("the window ran its builder"));
+    (handle.into(), shell)
+}
+
+fn wait_until(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    what: &str,
+    mut ready: impl FnMut(&mut Window, &mut App) -> bool,
+) {
+    let started = Instant::now();
+    loop {
+        cx.run_until_parked();
+        let done = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                ready(window, cx)
+            })
+            .unwrap_or_else(|error| panic!("the window is open: {error}"));
+        if done {
+            return;
+        }
+        assert!(started.elapsed() < WAIT, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn act<R>(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    f: impl FnOnce(&mut Window, &mut App) -> R,
+) -> R {
+    let result = cx
+        .update_window(handle, |_, window, cx| f(window, cx))
+        .unwrap_or_else(|error| panic!("the window is open: {error}"));
+    cx.run_until_parked();
+    result
+}
+
+/// The innermost element that holds the focus.
+fn focused(window: &Window) -> Option<Vec<ElementId>> {
+    window
+        .elements()
+        .into_iter()
+        .filter(|e| matches!(e.try_focused(), Ok(Some(true))))
+        .max_by_key(|e| e.path().len())
+        .map(|e| e.path().to_vec())
+}
+
+/// The ids of a path, from the window down, as one text.
+fn last(path: &[ElementId]) -> String {
+    path.iter()
+        .map(|id| format!("{id:?}"))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Presses `key` until the focus comes back to where it started.
+fn walk(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str, place: &str) -> Vec<String> {
+    let mut seen: Vec<(gpui_kit::FocusHandle, String)> = Vec::new();
+    let names = |seen: &[(gpui_kit::FocusHandle, String)]| {
+        seen.iter()
+            .map(|(_, name)| name.clone())
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..PRESSES_MAX {
+        let now = act(cx, handle, |window, cx| {
+            window.press(key, cx);
+            window.render_frame(cx);
+            let path = focused(window).unwrap_or_default();
+            window.focused(cx).map(|focus| (focus, last(&path)))
+        });
+        let Some((focus, name)) = now else {
+            panic!(
+                "{place}: {key} left nothing focused after {:?}",
+                names(&seen)
+            );
+        };
+        if seen.first().is_some_and(|(first, _)| *first == focus) {
+            return names(&seen);
+        }
+        assert!(
+            !seen.iter().any(|(f, _)| *f == focus),
+            "{place}: {key} is stuck in a loop at {name} after {:?}",
+            names(&seen)
+        );
+        seen.push((focus, name));
+    }
+    panic!("{place}: {key} never came back to the start");
+}
+
+fn ids(names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| format!("{:?}", ElementId::Name((*name).into())))
+        .collect()
+}
+
+fn assert_reaches(stops: &[String], wanted: &[&str], place: &str) {
+    for want in ids(wanted) {
+        let short: Vec<_> = stops
+            .iter()
+            .map(|s| s.rsplit('/').next().unwrap_or_default())
+            .collect();
+        assert!(
+            stops
+                .iter()
+                .any(|stop| stop.split('/').any(|part| part == want)),
+            "{place}: Tab never reaches {want}; it reaches {short:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn the_keyboard_walks_the_start_screen(cx: &mut TestAppContext) {
+    let (handle, _) = open(cx, false);
+    act(cx, handle, |window, cx| window.render_frame(cx));
+    let start = walk(cx, handle, "tab", "Start");
+    assert_reaches(
+        &start,
+        &[
+            "start-open",
+            "start-new",
+            "start-database",
+            "start-connect",
+            "help",
+        ],
+        "Start",
+    );
+    let back = walk(cx, handle, "shift-tab", "Start");
+    assert_eq!(
+        back.len(),
+        start.len(),
+        "Start: Shift+Tab stops {back:?}, Tab stops {start:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_keyboard_works_the_schema_and_every_screen(cx: &mut TestAppContext) {
+    let (handle, _) = open(cx, true);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Customer").is_some()
+    });
+    let schema = walk(cx, handle, "tab", "Schema");
+    assert_reaches(
+        &schema,
+        &[
+            "find",
+            "help",
+            "object-filter",
+            "object-list",
+            "add-table",
+            "add-sequence",
+        ],
+        "Schema",
+    );
+    act(cx, handle, |window, cx| {
+        window.click("object-list", cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    wait_until(cx, handle, "the table", |window, _| {
+        focused(window).is_some_and(|p| p.last() == Some(&ElementId::Name("fields".into())))
+    });
+    act(cx, handle, |window, cx| {
+        window.press("right", cx);
+        window.press("down", cx);
+        let cell = window.find(ElementId::NamedInteger("cell-1".into(), 1));
+        assert_eq!(cell.selected(), Some(true));
+        window.press("enter", cx);
+        window.press("escape", cx);
+    });
+    let table = walk(cx, handle, "tab", "Table");
+    assert_reaches(
+        &table,
+        &["fields", "inspect-description", "table-add-field"],
+        "Table",
+    );
+
+    walk_every_screen(cx, handle);
+}
+
+fn walk_every_screen(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    let mut report = Vec::new();
+    for screen in Screen::ALL {
+        let id = gpui_kit::SharedString::from(format!("go-{}", screen.name().to_lowercase()));
+        act(cx, handle, |window, cx| window.click(id, cx));
+        wait_until(cx, handle, screen.name(), |_, _| true);
+        let stops = walk(cx, handle, "tab", screen.name());
+        let back = walk(cx, handle, "shift-tab", screen.name());
+        let wanted: &[&str] = match screen {
+            Screen::Settings => &[
+                "theme-dark",
+                "contrast-high",
+                "text-larger",
+                "mcp-on",
+                "connection-add",
+            ],
+            Screen::Guide => &["guide-search"],
+            _ => &["find", "help"],
+        };
+        assert!(
+            stops.len() >= Screen::ALL.len() + 2,
+            "{}: Tab reaches only {stops:?}",
+            screen.name()
+        );
+        assert_reaches(&stops, wanted, screen.name());
+        let stops: BTreeSet<_> = stops.into_iter().collect();
+        let back: BTreeSet<_> = back.into_iter().collect();
+        assert_eq!(
+            stops,
+            back,
+            "{}: Tab and Shift+Tab reach different controls",
+            screen.name()
+        );
+        report.push(format!("{}: {} stops", screen.name(), stops.len()));
+    }
+    println!("{}", report.join("\n"));
+}

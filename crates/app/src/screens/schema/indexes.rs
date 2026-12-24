@@ -67,7 +67,7 @@ impl IndexPanel {
         ];
         IndexPanel {
             session,
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             selected: None,
             add,
             choices: Vec::new(),

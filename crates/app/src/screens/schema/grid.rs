@@ -155,7 +155,7 @@ impl FieldGrid {
             ];
         FieldGrid {
             session,
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
             row: 0,
             column: 0,

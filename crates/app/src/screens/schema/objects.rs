@@ -77,7 +77,7 @@ impl ObjectList {
             filter_text: String::new(),
             source: None,
             items: Rc::new(Vec::new()),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }

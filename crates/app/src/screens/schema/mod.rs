@@ -85,6 +85,8 @@ pub struct SchemaScreen {
     float_inspector: bool,
     pending: Option<Pending>,
     crowded: bool,
+    /// Whether the table takes the focus when it arrives.
+    focus_on_load: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -138,6 +140,7 @@ impl SchemaScreen {
             float_inspector: false,
             pending: None,
             crowded: false,
+            focus_on_load: false,
             _subscriptions: subscriptions,
         }
     }
@@ -189,6 +192,9 @@ impl SchemaScreen {
             }
         }
         self.resolve_pending(&table, window, cx);
+        if std::mem::take(&mut self.focus_on_load) {
+            self.focus_table(window, cx);
+        }
         cx.notify();
     }
 
@@ -222,6 +228,10 @@ impl SchemaScreen {
 
     fn focus_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.float_objects = false;
+        if self.session.read(cx).table.is_none() {
+            self.focus_on_load = true;
+            return;
+        }
         match self.tab {
             TableTab::Indexes => self.indexes.focus_handle(cx).focus(window, cx),
             _ => self.grid.focus_handle(cx).focus(window, cx),

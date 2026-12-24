@@ -46,6 +46,8 @@ pub struct Shell {
     /// Whether the guide shows beside the screen.
     guide_open: bool,
     announcement: SharedString,
+    find_focus: FocusHandle,
+    start_stops: Vec<FocusHandle>,
     alert: SharedString,
     said: u64,
     connection_seen: Option<String>,
@@ -130,6 +132,10 @@ impl Shell {
             palette_open: false,
             guide_open: false,
             announcement: SharedString::default(),
+            find_focus: cx.focus_handle().tab_stop(true),
+            start_stops: (0..start::STOPS)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
             alert: SharedString::default(),
             said: 0,
             connection_seen: None,
@@ -356,6 +362,9 @@ impl Shell {
     }
 
     fn go(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screen != screen {
+            window.focus(&self.focus, cx);
+        }
         self.screen = screen;
         if screen == Screen::Guide {
             self.guide_open = false;
@@ -552,7 +561,7 @@ impl Shell {
                     .ok();
             });
             let recent = Prefs::get(cx).recent.clone();
-            return start::render(&recent, &on_recent, cx);
+            return start::render(&recent, &on_recent, &self.start_stops, cx);
         }
         self.ensure_screen(window, cx);
         let s = &self.screens;
@@ -725,7 +734,9 @@ impl Shell {
             )
             .when(changed > 0, |this| this.child(changed_badge(changed, cx)))
             .child(div().flex_1())
-            .when(project.is_some(), |this| this.child(find_button(cx)))
+            .when(project.is_some(), |this| {
+                this.child(find_button(&self.find_focus, cx))
+            })
             .child(div().flex_1())
             .when(project.is_some(), |this| {
                 this.child(
@@ -901,7 +912,7 @@ fn changed_badge(changed: u32, cx: &App) -> impl IntoElement {
         .child(text)
 }
 
-fn find_button(cx: &App) -> impl IntoElement {
+fn find_button(stop: &FocusHandle, cx: &App) -> impl IntoElement {
     let look = *Look::global(cx);
     div()
         .id("find")
@@ -909,8 +920,7 @@ fn find_button(cx: &App) -> impl IntoElement {
         .role(Role::Button)
         .aria_label("Find")
         .aria_keyshortcuts("Control+K")
-        .focusable()
-        .tab_stop(true)
+        .track_focus(stop)
         .w_full()
         .max_w(look.grid(90))
         .h(look.grid(7))

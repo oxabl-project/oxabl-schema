@@ -6,9 +6,10 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
-use gpui_kit::{Action, AnyElement, App, ElementId, Role, SharedString, Window, div};
+use gpui_kit::{Action, AnyElement, App, ElementId, FocusHandle, Role, SharedString, Window, div};
 
 use crate::actions::{NewFromDatabase, NewProject, OpenConnect, OpenProject};
+use crate::settings::RECENT_MAX;
 use crate::theme::Look;
 use crate::widgets::caption;
 
@@ -54,13 +55,23 @@ const CHOICES: [Choice; 4] = [
     },
 ];
 
-pub fn render(recent: &[String], on_recent: &OnRecent, cx: &App) -> AnyElement {
+/// The focus handles that the screen needs: one for each choice and each recent project.
+pub const STOPS: usize = CHOICES.len() + RECENT_MAX;
+
+pub fn render(
+    recent: &[String],
+    on_recent: &OnRecent,
+    stops: &[FocusHandle],
+    cx: &App,
+) -> AnyElement {
+    assert_eq!(stops.len(), STOPS);
     let look = *Look::global(cx);
-    let choices = div()
-        .flex()
-        .flex_wrap()
-        .gap(look.grid(3))
-        .children(CHOICES.iter().map(|c| choice(c, cx)));
+    let choices = div().flex().flex_wrap().gap(look.grid(3)).children(
+        CHOICES
+            .iter()
+            .zip(stops)
+            .map(|(c, stop)| choice(c, stop, cx)),
+    );
     div()
         .id("start")
         .test_support()
@@ -83,7 +94,7 @@ pub fn render(recent: &[String], on_recent: &OnRecent, cx: &App) -> AnyElement {
                 .child(heading(cx))
                 .child(choices)
                 .when(!recent.is_empty(), |this| {
-                    this.child(recent_list(recent, on_recent, cx))
+                    this.child(recent_list(recent, on_recent, &stops[CHOICES.len()..], cx))
                 })
                 .child(
                     div()
@@ -115,7 +126,12 @@ fn heading(cx: &App) -> impl IntoElement {
         )
 }
 
-fn recent_list(recent: &[String], on_recent: &OnRecent, cx: &App) -> impl IntoElement {
+fn recent_list(
+    recent: &[String],
+    on_recent: &OnRecent,
+    stops: &[FocusHandle],
+    cx: &App,
+) -> impl IntoElement {
     let look = *Look::global(cx);
     div()
         .flex()
@@ -134,12 +150,15 @@ fn recent_list(recent: &[String], on_recent: &OnRecent, cx: &App) -> impl IntoEl
                     recent
                         .iter()
                         .enumerate()
-                        .map(|(index, path)| recent_row(index, path, on_recent.clone(), cx)),
+                        .zip(stops)
+                        .map(|((index, path), stop)| {
+                            recent_row((index, stop), path, on_recent.clone(), cx)
+                        }),
                 ),
         )
 }
 
-fn choice(choice: &Choice, cx: &App) -> impl IntoElement {
+fn choice(choice: &Choice, stop: &FocusHandle, cx: &App) -> impl IntoElement {
     let look = *Look::global(cx);
     let action = choice.action;
     div()
@@ -150,8 +169,7 @@ fn choice(choice: &Choice, cx: &App) -> impl IntoElement {
         .when(!choice.keys.is_empty(), |this| {
             this.aria_keyshortcuts(choice.keys)
         })
-        .focusable()
-        .tab_stop(true)
+        .track_focus(stop)
         .w(look.grid(44))
         .p(look.grid(4))
         .flex()
@@ -178,7 +196,12 @@ fn choice(choice: &Choice, cx: &App) -> impl IntoElement {
         .on_click(move |_, window, cx| window.dispatch_action(action(), cx))
 }
 
-fn recent_row(index: usize, path: &str, on_recent: OnRecent, cx: &App) -> impl IntoElement {
+fn recent_row(
+    (index, stop): (usize, &FocusHandle),
+    path: &str,
+    on_recent: OnRecent,
+    cx: &App,
+) -> impl IntoElement {
     let look = *Look::global(cx);
     let name = Path::new(path)
         .file_stem()
@@ -189,8 +212,7 @@ fn recent_row(index: usize, path: &str, on_recent: OnRecent, cx: &App) -> impl I
         .test_support()
         .role(Role::ListItem)
         .aria_label(SharedString::from(name.clone()))
-        .focusable()
-        .tab_stop(true)
+        .track_focus(stop)
         .px(look.grid(3))
         .py(look.grid(2))
         .rounded(look.grid(1))
