@@ -1,0 +1,849 @@
+//! Every case of `tests/cases` against a real OpenEdge runtime, with rows.
+//! It runs only when asked, with
+//! `cargo test -p oxabl_schema_migrate --test openedge -- --ignored`, and needs:
+//!
+//! - `OXS_OPENEDGE_EXEC`: a JSON array of words that run a command where
+//!   OpenEdge is, with `DLC` set, such as a `docker exec -i` of a container;
+//! - `OXS_OPENEDGE_SCRATCH`: a folder there that the test may fill and empty;
+//! - `OXS_OPENEDGE_DLC`: the OpenEdge install there.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::Command;
+
+use oxabl_schema::{SchemaType, Table};
+use oxabl_schema_api::{
+    Access, ChangeKind, Connection, Migration, ObjectChange, ObjectKind, ObjectName, RenameHint,
+    RowQuery, ScriptPhase, SectionKind, VersionRef,
+};
+use oxabl_schema_image::Image;
+use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link};
+use oxabl_schema_migrate::{Side, changes, plan};
+
+fn load(text: &str) -> Image {
+    let Ok(loaded) = Image::from_df(text) else {
+        panic!("the text is in the limits");
+    };
+    assert_eq!(loaded.problems, Vec::<String>::new(), "{text}");
+    loaded.image
+}
+
+fn plan_of(from: &Image, to: &Image, renames: &[RenameHint]) -> Migration {
+    let (a, b) = (VersionRef::Head, VersionRef::Draft);
+    plan(
+        Side {
+            name: &a,
+            image: from,
+        },
+        Side {
+            name: &b,
+            image: to,
+        },
+        renames,
+        &[],
+    )
+}
+
+fn rename(kind: ObjectKind, table: Option<&str>, old: &str, new: &str) -> RenameHint {
+    RenameHint {
+        object: ObjectName {
+            kind,
+            table: table.map(str::to_string),
+            name: old.to_string(),
+        },
+        new_name: new.to_string(),
+    }
+}
+
+struct Place {
+    exec: Vec<String>,
+    scratch: String,
+    dlc: String,
+}
+
+fn place() -> Place {
+    let read = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let exec: Vec<String> = serde_json::from_str(&read("OXS_OPENEDGE_EXEC"))
+        .unwrap_or_else(|e| panic!("OXS_OPENEDGE_EXEC is not a JSON array of words: {e}"));
+    assert!(!exec.is_empty());
+    Place {
+        exec,
+        scratch: read("OXS_OPENEDGE_SCRATCH"),
+        dlc: read("OXS_OPENEDGE_DLC"),
+    }
+}
+
+/// The storage areas of the cases, as a structure file.
+const STRUCTURE: &str = "b .\nd \"Schema Area\":6,32;1 .\nd \"Data\":7,32;8 .\nd \"Index\":8,32;8 .\nd \"Notes\":9,32;8 .\n";
+
+impl Place {
+    fn shell(&self, script: &str) -> Result<String, String> {
+        let mut words = self.exec.clone();
+        words.extend(["sh".into(), "-c".into(), script.into()]);
+        let output = Command::new(&words[0])
+            .args(&words[1..])
+            .output()
+            .map_err(|e| format!("{script}: {e}"))?;
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        if output.status.success() {
+            Ok(text)
+        } else {
+            Err(format!(
+                "{script}:\n{text}{}",
+                String::from_utf8_lossy(&output.stderr)
+            ))
+        }
+    }
+
+    fn folder(&self, name: &str) -> String {
+        format!("{}/{name}", self.scratch)
+    }
+
+    /// Makes an empty database with the areas of the cases, and gives its path.
+    fn create(&self, name: &str) -> Result<String, String> {
+        let folder = self.folder(name);
+        self.shell(&format!(
+            "rm -rf {folder} && mkdir -p {folder} && cd {folder} && printf '{}' > db.st && {d}/bin/prostrct create db db.st -blocksize 8192 >/dev/null && {d}/bin/procopy {d}/empty8 db >/dev/null",
+            STRUCTURE.replace('\n', "\\n"),
+            d = self.dlc
+        ))?;
+        Ok(format!("{folder}/db"))
+    }
+
+    fn remove(&self, name: &str) {
+        let folder = self.folder(name);
+        self.shell(&format!("rm -rf {folder}")).ok();
+    }
+
+    /// Runs a `proutil` line of the plan with the database offline.
+    fn proutil(&self, database: &str, line: &str) -> Result<String, String> {
+        let (folder, name) = database.rsplit_once('/').unwrap_or((".", database));
+        let line = line.replacen(
+            "proutil <db>",
+            &format!("{}/bin/proutil {name}", self.dlc),
+            1,
+        );
+        self.shell(&format!("cd {folder} && {line} 2>&1"))
+    }
+
+    fn runtime(&self, options: &str, folder: &str) -> Vec<String> {
+        let mut words = self.exec.clone();
+        let script = format!(
+            "cd {folder} && F={{program}}; head -c {{program_bytes}} > \"$F\" && {dlc}/bin/_progres -b {options} -p \"$F\"; rm -f \"$F\"",
+            dlc = self.dlc,
+        );
+        words.extend(["sh".into(), "-c".into(), script]);
+        words
+    }
+
+    fn open(&self, database: &str, access: Access) -> Result<Box<dyn Link>, String> {
+        self.open_with(database, "-1", access)
+    }
+
+    /// Starts a server for the database.
+    fn serve(&self, database: &str) -> Result<String, String> {
+        let (folder, name) = database.rsplit_once('/').unwrap_or((".", database));
+        self.shell(&format!(
+            "cd {folder} && {}/bin/proserve {name} 2>&1",
+            self.dlc
+        ))
+    }
+
+    /// Stops the server. The broker of a container with no init process
+    /// stays a zombie, so the stop has a time limit.
+    fn stop(&self, database: &str) {
+        let (folder, name) = database.rsplit_once('/').unwrap_or((".", database));
+        let stop = format!(
+            "cd {folder} && timeout 20 {}/bin/proshut {name} -by >/dev/null 2>&1; true",
+            self.dlc
+        );
+        self.shell(&stop).ok();
+    }
+
+    fn open_with(
+        &self,
+        database: &str,
+        mode: &str,
+        access: Access,
+    ) -> Result<Box<dyn Link>, String> {
+        let folder = database.rsplit_once('/').map_or(".", |(folder, _)| folder);
+        let connection = Connection {
+            name: "proof".into(),
+            command: self.runtime(&format!("-db {database} {mode}"), folder),
+            directory: None,
+            runtime_directory: Some(folder.to_string()),
+            access,
+            scratch_command: Vec::new(),
+        };
+        AblDialer::new()
+            .dial(&connection, &Cancel::default())
+            .map_err(|e| format!("connect: {e}"))
+    }
+}
+
+/// Fills each table with four rows by type. The fourth row leaves every
+/// field that is outside the primary index and not mandatory unknown.
+const DATA: &str = r#"
+DEFINE VARIABLE hBuf AS HANDLE NO-UNDO.
+DEFINE VARIABLE hFld AS HANDLE NO-UNDO.
+DEFINE VARIABLE cKeys AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cInfo AS CHARACTER NO-UNDO.
+DEFINE VARIABLE i AS INTEGER NO-UNDO.
+DEFINE VARIABLE j AS INTEGER NO-UNDO.
+DEFINE VARIABLE k AS INTEGER NO-UNDO.
+DEFINE VARIABLE e AS INTEGER NO-UNDO.
+FOR EACH _File NO-LOCK WHERE _File._File-Number > 0 AND _File._File-Number < 32768:
+    CREATE BUFFER hBuf FOR TABLE _File._File-Name.
+    cKeys = "".
+    DO k = 1 TO 100:
+        cInfo = hBuf:INDEX-INFORMATION(k).
+        IF cInfo = ? THEN LEAVE.
+        IF ENTRY(3, cInfo) = "1" THEN
+            DO j = 5 TO NUM-ENTRIES(cInfo) BY 2:
+                cKeys = cKeys + "," + ENTRY(j, cInfo).
+            END.
+    END.
+    DO i = 1 TO 4 TRANSACTION:
+        hBuf:BUFFER-CREATE().
+        DO j = 1 TO hBuf:NUM-FIELDS:
+            hFld = hBuf:BUFFER-FIELD(j).
+            DO e = (IF hFld:EXTENT = 0 THEN 0 ELSE 1) TO hFld:EXTENT:
+                IF i = 4 AND NOT hFld:MANDATORY AND LOOKUP(hFld:NAME, cKeys) = 0 THEN
+                    hFld:BUFFER-VALUE(e) = ?.
+                ELSE CASE hFld:DATA-TYPE:
+                    WHEN "CHARACTER" THEN hFld:BUFFER-VALUE(e) = "v" + STRING(i * 10 + e).
+                    WHEN "INTEGER" OR WHEN "INT64" THEN hFld:BUFFER-VALUE(e) = i * 10 + e.
+                    WHEN "DECIMAL" THEN hFld:BUFFER-VALUE(e) = i + 0.25.
+                    WHEN "LOGICAL" THEN hFld:BUFFER-VALUE(e) = (i MODULO 2 = 0).
+                    WHEN "DATE" THEN hFld:BUFFER-VALUE(e) = DATE(1, 1, 2024) + i.
+                END CASE.
+            END.
+        END.
+        hBuf:BUFFER-RELEASE().
+    END.
+    DELETE OBJECT hBuf.
+END.
+"#;
+
+/// Rows by table, then by row id, then by column.
+type Rows = BTreeMap<String, BTreeMap<String, BTreeMap<String, Option<String>>>>;
+
+fn rows(link: &mut dyn Link, image: &Image) -> Result<Rows, String> {
+    let mut all = Rows::new();
+    for (_, table) in image.schema().tables() {
+        let query = RowQuery {
+            table: table.display_name.clone(),
+            limit: 500,
+            ..RowQuery::default()
+        };
+        let page = link
+            .rows(&query, &Cancel::default())
+            .map_err(|e| format!("rows of {}: {e}", table.display_name))?;
+        let table_rows = all.entry(table.display_name.to_lowercase()).or_default();
+        for row in page.rows {
+            let values = (page.fields.iter())
+                .map(|f| f.to_lowercase())
+                .zip(row.values)
+                .collect();
+            table_rows.insert(row.rowid, values);
+        }
+    }
+    Ok(all)
+}
+
+fn renamed<'n>(
+    renames: &'n [RenameHint],
+    kind: ObjectKind,
+    table: Option<&str>,
+    new: &str,
+) -> Option<&'n str> {
+    (renames.iter())
+        .find(|r| {
+            r.object.kind == kind
+                && r.new_name.eq_ignore_ascii_case(new)
+                && r.object.table.as_deref().map(str::to_lowercase) == table.map(str::to_lowercase)
+        })
+        .map(|r| r.object.name.as_str())
+}
+
+fn numeric(text: &str) -> Option<f64> {
+    text.parse().ok()
+}
+
+fn same_value(before: Option<&String>, after: Option<&String>) -> bool {
+    match (before, after) {
+        (Some(a), Some(b)) => a == b || numeric(a).zip(numeric(b)).is_some_and(|(x, y)| x == y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// What a row of a column must hold after the migration.
+fn initial_of(table: &Table, column: &str) -> Option<Option<String>> {
+    let name = column.split('[').next().unwrap_or(column);
+    let field = table.field(name)?;
+    if field.initial_is_unknown() {
+        return Some(None);
+    }
+    let text = field
+        .initial
+        .as_deref()
+        .unwrap_or("")
+        .trim_matches('"')
+        .to_string();
+    Some(Some(match field.data_type {
+        SchemaType::Logical => text.to_lowercase(),
+        _ => text,
+    }))
+}
+
+/// The fields of the primary index, in lower case.
+fn primary_key(table: Option<&Table>) -> Vec<String> {
+    let index = table.and_then(|t| t.indexes.iter().find(|i| i.primary));
+    index.map_or_else(Vec::new, |i| {
+        i.fields
+            .iter()
+            .map(|f| f.display_name.to_lowercase())
+            .collect()
+    })
+}
+
+/// The rows by the values of `keys`, because a `tablemove` gives the rows
+/// new row ids.
+fn by_key(
+    rows: &BTreeMap<String, BTreeMap<String, Option<String>>>,
+    keys: &[String],
+) -> BTreeMap<String, BTreeMap<String, Option<String>>> {
+    (rows.iter())
+        .map(|(rowid, values)| {
+            let key: Vec<String> = (keys.iter())
+                .map(|k| format!("{:?}", values.get(k).cloned().flatten()))
+                .collect();
+            let key = if keys.is_empty() {
+                rowid.clone()
+            } else {
+                key.join("|")
+            };
+            (key, values.clone())
+        })
+        .collect()
+}
+
+/// One row of a table that is in both schemas.
+struct Row<'r> {
+    table: &'r Table,
+    from_table: Option<&'r Table>,
+    old_table: &'r str,
+    renames: &'r [RenameHint],
+    old: &'r BTreeMap<String, Option<String>>,
+}
+
+impl Row<'_> {
+    /// What is wrong with the value of `column` after the migration.
+    fn check(&self, column: &str, value: Option<&String>) -> Option<String> {
+        let (name, element) = column.split_once('[').map_or((column, ""), |(n, e)| (n, e));
+        let old_name =
+            renamed(self.renames, ObjectKind::Field, Some(self.old_table), name).unwrap_or(name);
+        let old_column = if element.is_empty() {
+            old_name.to_lowercase()
+        } else {
+            format!("{}[{element}", old_name.to_lowercase())
+        };
+        let mandatory = self.table.field(name).is_some_and(|f| f.mandatory);
+        let kept = self.from_table.is_some_and(|t| t.field(old_name).is_some());
+        let before = self.old.get(&old_column).filter(|_| kept);
+        if mandatory && before.is_none_or(Option::is_none) {
+            return value.is_none().then(|| "is unknown".to_string());
+        }
+        let expected = match before {
+            Some(old_value) => old_value.clone(),
+            None => initial_of(self.table, column).flatten(),
+        };
+        (!same_value(expected.as_ref(), value)).then(|| format!("{expected:?} became {value:?}"))
+    }
+}
+
+/// Checks that each row survived with its values: a kept field keeps its
+/// value, a new one holds its initial value, a mandatory one is known.
+fn check_rows(
+    before: &Rows,
+    after: &Rows,
+    from: &Image,
+    to: &Image,
+    renames: &[RenameHint],
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (_, table) in to.schema().tables() {
+        let old_table = renamed(renames, ObjectKind::Table, None, &table.display_name)
+            .unwrap_or(&table.display_name);
+        let Some(old_rows) = before.get(&old_table.to_lowercase()) else {
+            continue;
+        };
+        let from_schema = from.schema();
+        let from_table = from_schema.table(old_table);
+        let keys = primary_key(from_table);
+        let new_keys: Vec<String> = (keys.iter())
+            .map(|key| {
+                (renames.iter())
+                    .find(|r| {
+                        r.object.kind == ObjectKind::Field
+                            && r.object.name.eq_ignore_ascii_case(key)
+                    })
+                    .map_or(key.clone(), |r| r.new_name.to_lowercase())
+            })
+            .collect();
+        let old_rows = by_key(old_rows, &keys);
+        let new_rows = by_key(
+            &after
+                .get(&table.display_name.to_lowercase())
+                .cloned()
+                .unwrap_or_default(),
+            &new_keys,
+        );
+        for (rowid, old) in &old_rows {
+            let Some(new) = new_rows.get(rowid) else {
+                problems.push(format!("{} {rowid} is gone", table.display_name));
+                continue;
+            };
+            for (column, value) in new {
+                let row = Row {
+                    table,
+                    from_table,
+                    old_table,
+                    renames,
+                    old,
+                };
+                if let Some(problem) = row.check(column, value.as_ref()) {
+                    problems.push(format!(
+                        "{}.{column} {rowid}: {problem}",
+                        table.display_name
+                    ));
+                }
+            }
+        }
+    }
+    problems
+}
+
+/// Whether `keyword` of a field is one that the `.df` text of `raw` leaves
+/// to OpenEdge.
+fn unset(raw: &Image, table: &str, field: &str, keyword: &str) -> bool {
+    let schema = raw.schema();
+    let Some(field) = schema.table(table).and_then(|t| t.field(field)) else {
+        return false;
+    };
+    keyword == "MAX-WIDTH" && field.max_width.is_none()
+}
+
+fn moved(migration: &Migration, table: Option<&str>, name: &str) -> bool {
+    (migration.risks.iter()).any(|r| {
+        r.code == "MG025"
+            && r.title.contains("proutil")
+            && r.object.name.eq_ignore_ascii_case(name)
+            && r.object.table.as_deref().map(str::to_lowercase) == table.map(str::to_lowercase)
+    })
+}
+
+/// The differences that a risk of the plan does not name. `raw` is the
+/// text of the wanted side before OpenEdge kept it.
+fn unnamed(wanted: &Image, got: &Image, raw: &Image, migration: &Migration) -> Vec<String> {
+    let found = changes(wanted, got, &[]);
+    let mut left = Vec::new();
+    for object in &found.objects {
+        let table = object.object.name.as_str();
+        let own = (object.attributes.iter())
+            .all(|a| a.keyword == "AREA" && moved(migration, None, table));
+        if !own || matches!(object.kind, Some(k) if k != ChangeKind::Changed) {
+            left.push(describe(object, None));
+        }
+        for member in &object.members {
+            let name = member.object.name.as_str();
+            let allowed = member.kind == Some(ChangeKind::Changed)
+                && member.attributes.iter().all(|a| match a.keyword.as_str() {
+                    "POSITION" => (migration.risks.iter()).any(|r| {
+                        ["MG015", "MG018"].contains(&r.code.as_str())
+                            && r.object.name.eq_ignore_ascii_case(name)
+                    }),
+                    "AREA" => moved(migration, Some(table), name),
+                    keyword => unset(raw, table, name, keyword),
+                });
+            if !allowed {
+                left.push(describe(member, Some(table)));
+            }
+        }
+    }
+    left
+}
+
+fn describe(change: &ObjectChange, table: Option<&str>) -> String {
+    let name = table.map_or(change.object.name.clone(), |t| {
+        format!("{t}.{}", change.object.name)
+    });
+    let attributes: Vec<String> = (change.attributes.iter())
+        .map(|a| format!("{} {:?} -> {:?}", a.keyword, a.old, a.new))
+        .collect();
+    format!("{name} {:?} {attributes:?}", change.kind)
+}
+
+fn dumped(link: &mut dyn Link) -> Result<Image, String> {
+    let text = link
+        .dump(&Cancel::default())
+        .map_err(|e| format!("dump: {e}"))?;
+    Image::from_df(&text)
+        .map(|l| l.image)
+        .map_err(|e| e.to_string())
+}
+
+fn read(name: &str) -> Option<String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/cases")
+        .join(name);
+    std::fs::read_to_string(path).ok()
+}
+
+fn renames_of(name: &str) -> Vec<RenameHint> {
+    match name {
+        "rename-field" => vec![rename(ObjectKind::Field, Some("Item"), "Code", "Sku")],
+        "rename-table" => vec![rename(ObjectKind::Table, None, "Note", "Memo")],
+        _ => Vec::new(),
+    }
+}
+
+fn section(migration: &Migration, kind: SectionKind) -> Option<&str> {
+    (migration.sections.iter())
+        .find(|s| s.kind == kind)
+        .map(|s| s.df.as_str())
+}
+
+fn load_section(
+    link: &mut dyn Link,
+    migration: &Migration,
+    kind: SectionKind,
+) -> Result<(), String> {
+    match section(migration, kind) {
+        Some(df) => link
+            .load(df, &Cancel::default())
+            .map_err(|e| format!("{kind:?}: {e}\n{df}")),
+        None => Ok(()),
+    }
+}
+
+fn run_scripts(
+    link: &mut dyn Link,
+    migration: &Migration,
+    phase: ScriptPhase,
+) -> Result<(), String> {
+    for script in migration.scripts.iter().filter(|s| s.phase == phase) {
+        let run = link
+            .run(&script.abl, &Cancel::default())
+            .map_err(|e| format!("{}: {e}", script.name))?;
+        if !run.passed {
+            return Err(format!(
+                "{} failed:\n{}\n{}",
+                script.name, run.output, script.abl
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The `proutil` lines of the risks with `code`.
+fn proutil_lines(migration: &Migration, code: &str) -> Vec<String> {
+    (migration.risks.iter())
+        .filter(|r| r.code == code)
+        .filter_map(|r| {
+            let at = r.title.find("proutil <db>")?;
+            let line = r.title[at..].split(". ").next()?;
+            Some(line.trim_end_matches('.').to_string())
+        })
+        .collect()
+}
+
+/// Runs `lines` with the database offline, and connects again.
+fn offline(
+    place: &Place,
+    database: &str,
+    link: Box<dyn Link>,
+    lines: &[String],
+    done: &str,
+) -> Result<Box<dyn Link>, String> {
+    if lines.is_empty() {
+        return Ok(link);
+    }
+    drop(link);
+    for line in lines {
+        let said = place.proutil(database, line)?;
+        println!(
+            "  {line}: {}",
+            said.lines()
+                .filter(|l| l.contains(done))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        if !said.contains(done) {
+            return Err(format!("{line}:\n{said}"));
+        }
+    }
+    place.open(database, Access::Develop)
+}
+
+/// Runs the plan in the order of the bundle and gives the link back.
+fn migrate(
+    place: &Place,
+    database: &str,
+    link: Box<dyn Link>,
+    migration: &Migration,
+) -> Result<Box<dyn Link>, String> {
+    let mut link = link;
+    load_section(link.as_mut(), migration, SectionKind::PreDeploy)?;
+    run_scripts(link.as_mut(), migration, ScriptPhase::Before)?;
+    load_section(link.as_mut(), migration, SectionKind::Trigger)?;
+    load_section(link.as_mut(), migration, SectionKind::PostDeploy)?;
+    let mut link = offline(
+        place,
+        database,
+        link,
+        &proutil_lines(migration, "MG005"),
+        "has been activated",
+    )?;
+    load_section(link.as_mut(), migration, SectionKind::Offline)?;
+    let mut link = offline(
+        place,
+        database,
+        link,
+        &proutil_lines(migration, "MG025"),
+        "has been moved",
+    )?;
+    run_scripts(link.as_mut(), migration, ScriptPhase::After)?;
+    Ok(link)
+}
+
+/// An `int64` field takes a value that an `integer` cannot hold.
+fn check_int64(link: &mut dyn Link, migration: &Migration, to: &Image) -> Result<(), String> {
+    let schema = to.schema();
+    for risk in migration.risks.iter().filter(|r| r.code == "MG017") {
+        let table = risk.object.table.as_deref().unwrap_or_default();
+        let extent = (schema.table(table).and_then(|t| t.field(&risk.object.name)))
+            .is_some_and(|f| f.extent.is_some_and(|e| e > 0));
+        let field = format!("{}{}", risk.object.name, if extent { "[1]" } else { "" });
+        let abl = format!(
+            "FIND FIRST {table} EXCLUSIVE-LOCK.\n{table}.{field} = 3000000000.\nIF {table}.{field} <> 3000000000 THEN RETURN ERROR.\n"
+        );
+        let run = link
+            .run(&abl, &Cancel::default())
+            .map_err(|e| e.to_string())?;
+        if !run.passed {
+            return Err(format!(
+                "{table}.{field} does not hold an int64: {}",
+                run.output
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Gives the schema before and after, as OpenEdge dumps them.
+fn prove_up(
+    place: &Place,
+    name: &str,
+    from_text: &str,
+    migration: &Migration,
+    to: &Image,
+) -> Result<(Image, Image), String> {
+    let database = place.create(&format!("{name}-up"))?;
+    let mut link = place.open(&database, Access::Develop)?;
+    link.load(from_text, &Cancel::default())
+        .map_err(|e| format!("from: {e}"))?;
+    let run = link
+        .run(DATA, &Cancel::default())
+        .map_err(|e| e.to_string())?;
+    if !run.passed {
+        return Err(format!("the rows: {}", run.output));
+    }
+    let start = dumped(link.as_mut())?;
+    let before = rows(link.as_mut(), &start)?;
+    let mut link = migrate(place, &database, link, migration)?;
+    let end = dumped(link.as_mut())?;
+    let after = rows(link.as_mut(), &end)?;
+    let problems = check_rows(&before, &after, &start, to, &migration.renames);
+    if !problems.is_empty() {
+        return Err(format!("rows: {problems:#?}"));
+    }
+    check_int64(link.as_mut(), migration, to)?;
+    Ok((start, end))
+}
+
+/// Loads the target and `down` into a second database: the target as
+/// OpenEdge keeps it, and what `down` leaves.
+fn prove_down(
+    place: &Place,
+    name: &str,
+    to_text: &str,
+    migration: &Migration,
+) -> Result<(Image, Image), String> {
+    let database = place.create(&format!("{name}-down"))?;
+    let mut link = place.open(&database, Access::Develop)?;
+    link.load(to_text, &Cancel::default())
+        .map_err(|e| format!("to: {e}"))?;
+    let target = dumped(link.as_mut())?;
+    let down = migration.down.as_deref().ok_or("no down")?;
+    link.load(down, &Cancel::default())
+        .map_err(|e| format!("down: {e}\n{down}"))?;
+    let back = dumped(link.as_mut())?;
+    Ok((target, back))
+}
+
+fn prove(place: &Place, name: &str) -> Result<(), String> {
+    let base = read("base.df").ok_or("no base")?;
+    let from_text = read(&format!("{name}.from.df")).unwrap_or(base);
+    let to_text = read(&format!("{name}.df")).ok_or("no case")?;
+    let (from, to) = (load(&from_text), load(&to_text));
+    let migration = plan_of(&from, &to, &renames_of(name));
+    let (start, got) = prove_up(place, name, &from_text, &migration, &to)?;
+    let (target, back) = prove_down(place, name, &to_text, &migration)?;
+    let left = unnamed(&target, &got, &to, &migration);
+    if !left.is_empty() {
+        return Err(format!("up leaves {left:#?}\nup:\n{}", migration.up));
+    }
+    let left = unnamed(&start, &back, &from, &migration);
+    if !left.is_empty() {
+        return Err(format!("down leaves {left:#?}"));
+    }
+    Ok(())
+}
+
+fn prove_all(names: &[&str]) {
+    let place = place();
+    let mut failed = Vec::new();
+    for name in names {
+        let result = prove(&place, name);
+        for side in ["up", "down"] {
+            place.remove(&format!("{name}-{side}"));
+        }
+        match result {
+            Ok(()) => println!("{name}: ok"),
+            Err(why) => {
+                println!("{name}: FAILED\n{why}\n");
+                failed.push(*name);
+            }
+        }
+    }
+    assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn new_objects_and_attributes() {
+    prove_all(&[
+        "add-table",
+        "add-field",
+        "add-mandatory-field",
+        "add-unique-index",
+        "add-inactive-index",
+        "sequences",
+        "label",
+        "trigger",
+        "validation",
+        "activate",
+    ]);
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn changes_of_data() {
+    prove_all(&[
+        "type-change",
+        "type-change-primary",
+        "int64",
+        "int64-extent",
+        "extent",
+        "extent-mandatory",
+        "becomes-mandatory",
+        "narrower",
+        "narrower-number",
+    ]);
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn drops_renames_and_offline_changes() {
+    prove_all(&[
+        "drop-field",
+        "drop-table",
+        "drop-index",
+        "case-insensitive",
+        "new-primary",
+        "reshape-index",
+        "rename-field",
+        "rename-table",
+        "move-area",
+    ]);
+}
+
+/// Loads the post-deploy rename of a field while another session reads
+/// the table, then reads it again under the new name in both sessions.
+fn rename_while_connected(place: &Place, database: &str) -> Result<(), String> {
+    let from_text = read("base.df").ok_or("no base")?;
+    let to_text = read("rename-field.df").ok_or("no case")?;
+    let migration = plan_of(
+        &load(&from_text),
+        &load(&to_text),
+        &renames_of("rename-field"),
+    );
+    let mut setup = place.open(database, Access::Develop)?;
+    setup
+        .load(&from_text, &Cancel::default())
+        .map_err(|e| e.to_string())?;
+    setup
+        .run(DATA, &Cancel::default())
+        .map_err(|e| e.to_string())?;
+    drop(setup);
+    println!(
+        "  proserve: {}",
+        place.serve(database)?.lines().last().unwrap_or_default()
+    );
+    let mut reader = place.open_with(database, "", Access::ReadOnly)?;
+    let codes = |link: &mut dyn Link, field: &str| {
+        let query = RowQuery {
+            table: "Item".into(),
+            fields: vec![field.into()],
+            limit: 2,
+            ..RowQuery::default()
+        };
+        link.rows(&query, &Cancel::default())
+            .map(|page| page.rows.len())
+            .map_err(|e| e.to_string())
+    };
+    println!(
+        "  the reader reads Code: {:?}",
+        codes(reader.as_mut(), "Code")
+    );
+    let mut writer = place.open_with(database, "", Access::Develop)?;
+    let post = section(&migration, SectionKind::PostDeploy).ok_or("no post-deploy section")?;
+    writer
+        .load(post, &Cancel::default())
+        .map_err(|e| format!("the rename with a reader connected: {e}"))?;
+    println!("  the rename loaded while the reader was connected");
+    let after = codes(reader.as_mut(), "Sku");
+    println!("  the reader reads Sku: {after:?}");
+    println!(
+        "  a new session reads Sku: {:?}",
+        codes(writer.as_mut(), "Sku")
+    );
+    after.map(|_| ())
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_field_rename_loads_while_another_session_reads() {
+    let place = place();
+    let result = place.create("rename-online").and_then(|database| {
+        let result = rename_while_connected(&place, &database);
+        place.stop(&database);
+        result
+    });
+    place.remove("rename-online");
+    if let Err(why) = result {
+        panic!("{why}");
+    }
+}

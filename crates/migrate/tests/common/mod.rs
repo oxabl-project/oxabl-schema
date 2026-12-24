@@ -43,7 +43,11 @@ pub fn rename(kind: ObjectKind, table: Option<&str>, old: &str, new: &str) -> Re
 fn without_int64(text: &str) -> String {
     text.split_inclusive("\n\n")
         .filter(|part| {
-            !(part.starts_with("UPDATE FIELD ") && part.trim_end().ends_with(" AS int64"))
+            !(part.starts_with("UPDATE FIELD ")
+                && part
+                    .lines()
+                    .next()
+                    .is_some_and(|l| l.ends_with(" AS int64")))
         })
         .collect()
 }
@@ -58,6 +62,24 @@ fn has_risk(migration: &Migration, codes: &[&str], table: &str, name: &str) -> b
                 .is_some_and(|t| t.eq_ignore_ascii_case(table))
             && risk.object.name.eq_ignore_ascii_case(name)
     })
+}
+
+/// Whether every change is of `AREA` and a risk moves the object with `proutil`.
+fn moved(
+    migration: &Migration,
+    changes: &[oxabl_schema::AttrChange],
+    table: Option<&str>,
+    name: &str,
+) -> bool {
+    changes.iter().all(|c| c.keyword == "AREA")
+        && (changes.is_empty()
+            || migration.risks.iter().any(|risk| {
+                risk.code == "MG025"
+                    && risk.title.contains("proutil")
+                    && risk.object.name.eq_ignore_ascii_case(name)
+                    && risk.object.table.as_deref().map(str::to_lowercase)
+                        == table.map(str::to_lowercase)
+            }))
 }
 
 /// Loads the sections over `from` and compares the result with `to`. The
@@ -81,7 +103,11 @@ pub fn check_sections(from: &Image, to: &Image, migration: &Migration) -> Result
     let diff = image.compare(to, &RenameHints::default()).diff;
     let mut left = Vec::new();
     for table in &diff.tables {
-        if !table.attributes.is_empty() || table.change != oxabl_schema::ObjectChange::Same {
+        let same = table.attributes.is_empty() && table.change == oxabl_schema::ObjectChange::Same;
+        let only_moved = !table.attributes.is_empty()
+            && moved(migration, &table.attributes, None, &table.name)
+            && table.change == oxabl_schema::ObjectChange::Changed;
+        if !(same || only_moved) {
             left.push(format!("table {}", table.name));
         }
         for field in &table.fields {
@@ -106,12 +132,14 @@ pub fn check_sections(from: &Image, to: &Image, migration: &Migration) -> Result
             }
         }
         for index in &table.indexes {
-            let allowed = index.change == oxabl_schema::ObjectChange::Changed
-                && index
-                    .attributes
-                    .iter()
-                    .all(|c| c.keyword == "INACTIVE" && c.old.as_deref() == Some("yes"))
+            let activated = index
+                .attributes
+                .iter()
+                .all(|c| c.keyword == "INACTIVE" && c.old.as_deref() == Some("yes"))
                 && has_risk(migration, &["MG005"], &table.name, &index.name);
+            let allowed = index.change == oxabl_schema::ObjectChange::Changed
+                && (activated
+                    || moved(migration, &index.attributes, Some(&table.name), &index.name));
             if !allowed {
                 left.push(format!("index {}.{}", table.name, index.name));
             }
@@ -141,7 +169,15 @@ pub fn check_down(from: &Image, to: &Image, migration: &Migration) -> Result<(),
         return Err(format!("down: {:?}\n{down}", loaded.problems));
     }
     let diff = loaded.image.compare(from, &RenameHints::default()).diff;
-    if diff.is_empty() {
+    let only_moves = diff.sequences.is_empty()
+        && diff.tables.iter().all(|table| {
+            table.fields.is_empty()
+                && moved(migration, &table.attributes, None, &table.name)
+                && (table.indexes.iter()).all(|index| {
+                    moved(migration, &index.attributes, Some(&table.name), &index.name)
+                })
+        });
+    if diff.is_empty() || only_moves {
         Ok(())
     } else {
         Err(format!("down leaves:\n{}\n{down}", diff.to_text()))

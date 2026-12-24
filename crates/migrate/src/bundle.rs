@@ -102,6 +102,11 @@ fn readme(migration: &Migration, before: &[BundleFile], after: &[BundleFile]) ->
     if has(SectionKind::Offline) {
         steps.push(format!("Stop the clients. {}", load(SectionKind::Offline)));
     }
+    for risk in migration.risks.iter().filter(|r| r.code == "MG025") {
+        if risk.title.contains("proutil") {
+            steps.push(risk.title.clone());
+        }
+    }
     for file in after {
         steps.push(format!("Run `{}`.", file.path));
     }

@@ -293,12 +293,39 @@ impl<'a> TablePlan<'a> {
         table
     }
 
+    /// The fields that take their new name in the post-deploy section, old
+    /// name first. Programs compiled with either name read the field.
+    pub fn post_renames(&self) -> Vec<(&'a str, &'a str)> {
+        (self.fields.iter())
+            .filter(|p| matches!(p.way, FieldWay::Normal | FieldWay::Int64))
+            .filter(|p| p.from.display_name != p.to.display_name)
+            .filter(|p| {
+                !(self.from.fields.iter()).any(|other| {
+                    !std::ptr::eq(other, p.from)
+                        && fold(&other.display_name) == fold(&p.to.display_name)
+                })
+            })
+            .map(|p| (p.from.display_name.as_str(), p.to.display_name.as_str()))
+            .collect()
+    }
+
     fn fields_at(&self, level: Level) -> Vec<Field> {
         let mut out = Vec::with_capacity(self.from.fields.len() + self.new_fields.len());
+        let renames = if level >= Level::Post {
+            self.post_renames()
+        } else {
+            Vec::new()
+        };
         for from in &self.from.fields {
             out.push(match self.pair_of_from(from) {
                 Some(pair) if matches!(pair.way, FieldWay::Normal | FieldWay::Int64) => {
-                    paired_field(pair, level)
+                    let mut field = paired_field(pair, level);
+                    if let Some((_, new)) =
+                        renames.iter().find(|(old, _)| *old == from.display_name)
+                    {
+                        rename_field(&mut field, new);
+                    }
+                    field
                 }
                 _ => from.clone(),
             });
@@ -345,6 +372,18 @@ impl<'a> TablePlan<'a> {
         for new in &self.new_indexes {
             if let Some(names) = &new.early {
                 out.push(early_index(new.index, names));
+            }
+        }
+        if level >= Level::Post {
+            let renames = self.post_renames();
+            for part in out.iter_mut().flat_map(|index| index.fields.iter_mut()) {
+                if let Some((_, new)) = renames
+                    .iter()
+                    .find(|(old, _)| fold(old) == part.name.as_str())
+                {
+                    part.name = fold_atom(new);
+                    part.display_name = (*new).to_string();
+                }
             }
         }
         out

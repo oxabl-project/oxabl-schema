@@ -7,6 +7,7 @@ use oxabl_schema::{
 use oxabl_schema_api::SectionKind;
 use oxabl_schema_image::{Compared, Image, ObjectKey};
 
+use crate::hints::member_hint;
 use crate::names::fold;
 use crate::table::{Level, TablePlan};
 
@@ -69,6 +70,8 @@ struct Levels {
     temp: Option<Texts>,
     target: Texts,
     temp_hints: RenameHints,
+    /// The field renames of the post-deploy section.
+    post_hints: RenameHints,
     /// Renames of the user that the temporary form makes void.
     void: Vec<(String, String)>,
 }
@@ -89,6 +92,7 @@ pub(crate) fn stages(
         temp: None,
         target: Texts::of(to),
         temp_hints: RenameHints::default(),
+        post_hints: RenameHints::default(),
         void: Vec::new(),
     };
     for diff in &compared.diff.tables {
@@ -131,6 +135,9 @@ impl Levels {
         }
         let target = plan.target();
         self.target.put_table(&target);
+        for (old, new) in plan.post_renames() {
+            (self.post_hints.fields).push(member_hint(&plan.from.display_name, old, new));
+        }
         let Some(form) = plan.temp_form() else {
             return;
         };
@@ -190,12 +197,18 @@ impl Levels {
         ];
         let mut steps = Vec::with_capacity(5);
         for (texts, kind) in self.before.iter().zip(kinds) {
+            let hints = if kind == SectionKind::PostDeploy {
+                self.post_hints.clone()
+            } else {
+                RenameHints::default()
+            };
             steps.push(Step {
                 kind,
                 image: texts.image()?,
-                hints: RenameHints::default(),
+                hints,
             });
         }
+        let hints = &after_post(hints, &self.post_hints);
         let target = self.target.image()?;
         if let Some(temp) = &self.temp {
             let mut texts = self.target.clone();
@@ -224,6 +237,29 @@ fn table_of<'s>(schema: &'s Schema, name: &str) -> Result<&'s Table, Vec<String>
     schema
         .table(name)
         .ok_or_else(|| vec![format!("The table {name} is not there.")])
+}
+
+/// `hints` less the field renames that the post-deploy section made.
+fn after_post(hints: &RenameHints, post: &RenameHints) -> RenameHints {
+    let done = |hint: &NameHint| {
+        (post.fields.iter()).any(|p| {
+            fold(&p.old) == fold(&hint.old)
+                && fold(&p.new) == fold(&hint.new)
+                && hint.table.as_deref().is_some_and(|t| {
+                    fold(t) == fold(p.table.as_deref().unwrap_or_default())
+                        || (hints.tables.iter()).any(|r| {
+                            fold(&r.new) == fold(t)
+                                && fold(&r.old) == fold(p.table.as_deref().unwrap_or_default())
+                        })
+                })
+        })
+    };
+    RenameHints {
+        tables: hints.tables.clone(),
+        fields: hints.fields.iter().filter(|h| !done(h)).cloned().collect(),
+        indexes: hints.indexes.clone(),
+        sequences: hints.sequences.clone(),
+    }
 }
 
 /// `hints` less the field and index renames whose new name the temporary

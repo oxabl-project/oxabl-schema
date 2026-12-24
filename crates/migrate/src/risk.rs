@@ -5,6 +5,7 @@ use oxabl_schema_api::RiskLevel::{Caution, DataLoss, Safe};
 use oxabl_schema_api::{ObjectKind, ObjectName, Risk, RiskLevel};
 
 use crate::names::fold;
+use crate::storage;
 use crate::table::{FieldWay, TablePlan};
 
 /// A rule of [`RISKS`], by its place.
@@ -229,7 +230,7 @@ pub const RISKS: &[RiskRule] = &[
         Caution,
         false,
         false,
-        "The storage of an object changes, such as its area. A `.df` file may not move the data. `proutil tablemove` or `proutil idxmove` does.",
+        "A `.df` file does not move an existing table or index to another area. The plan gives the `proutil tablemove` or `proutil idxmove` line to run.",
     ),
     rule(
         "MG026",
@@ -367,7 +368,7 @@ fn attribute_risks(out: &mut Vec<Risk>, object: &ObjectName, changes: &[AttrChan
         out.push(risk(
             Code::Storage,
             object.clone(),
-            "The storage changes. A .df may not move the data: proutil tablemove or idxmove does.",
+            storage_title(object, changes),
         ));
     }
     let shared = [
@@ -486,14 +487,24 @@ fn shape_risk(
     };
     let change = format!("{} to {}", shape(from), shape(to));
     match &pair.way {
-        FieldWay::Int64 if staged => out.push(risk(Code::Int64, object.clone(), "Integer to int64 runs online. The app cannot check this UPDATE line with its own loader.")),
+        FieldWay::Int64 if staged => out.push(risk(
+            Code::Int64,
+            object.clone(),
+            "Integer to int64 runs online and keeps the values.",
+        )),
         FieldWay::Int64 => {
             let title = format!("{change}. The field is dropped and added, and its data is lost.");
             out.push(risk(Code::LoseData, object.clone(), title));
         }
         FieldWay::Staged { temp, .. } if staged => {
-            let code = if from.data_type == to.data_type { Code::CopyExtent } else { Code::CopyType };
-            let title = format!("{change}. The data moves through the new field {temp}; run the copy script between the steps.");
+            let code = if from.data_type == to.data_type {
+                Code::CopyExtent
+            } else {
+                Code::CopyType
+            };
+            let title = format!(
+                "{change}. The data moves through the new field {temp}; run the copy script between the steps."
+            );
             out.push(risk(code, object.clone(), title));
         }
         FieldWay::Staged { .. } | FieldWay::Late if crate::convert::needs_new_field(from, to) => {
@@ -648,6 +659,29 @@ fn activation(plan: &TablePlan<'_>, index: &str, object: ObjectName) -> Risk {
         plan.from.display_name
     );
     risk(Code::ActivateIndex, object, title)
+}
+
+/// The `proutil` line that moves an existing table or index to its new
+/// area, which a `.df` cannot do.
+fn storage_title(object: &ObjectName, changes: &[AttrChange]) -> String {
+    let area = (changes.iter())
+        .find(|c| c.keyword == "AREA")
+        .and_then(|c| c.new.as_deref());
+    let line = match (object.kind, area) {
+        (ObjectKind::Table, Some(area)) => Some(storage::command(&object.name, None, area)),
+        (ObjectKind::Index, Some(area)) => object
+            .table
+            .as_deref()
+            .map(|table| storage::command(table, Some(&object.name), area)),
+        _ => None,
+    };
+    match line {
+        Some(line) => format!("Move it after the offline step: {line}. A .df does not move data."),
+        None => {
+            "The storage changes. A .df does not move the data: proutil tablemove or idxmove does."
+                .to_string()
+        }
+    }
 }
 
 fn sequence_risks(out: &mut Vec<Risk>, diff: &SequenceDiff) {

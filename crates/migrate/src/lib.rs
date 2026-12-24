@@ -14,6 +14,7 @@ mod risk;
 mod script;
 mod sections;
 mod stage;
+mod storage;
 mod table;
 
 use oxabl_schema::{LineEnd, trailer, trailer_count};
@@ -66,9 +67,19 @@ pub fn plan(
     let hints = rename_hints(renames);
     let compared = from.image.compare(to.image, &hints);
     let plans = table_plans(&compared);
-    let stages = stage::stages(from.image, to.image, &compared, &plans, &hints).ok();
-    let extra = int64_lines(&plans);
-    let outcome = sections::outcome(from.image, to.image, &hints, stages.as_ref(), &extra);
+    let moved = storage::kept(to.image, &storage::moves(&compared));
+    let target = moved.as_ref().unwrap_or(to.image);
+    let kept = moved
+        .as_ref()
+        .map(|image| from.image.compare(image, &hints));
+    let kept_plans = kept.as_ref().map(table_plans);
+    let (steps, step_plans) = match (&kept, &kept_plans) {
+        (Some(kept), Some(plans)) => (kept, plans),
+        _ => (&compared, &plans),
+    };
+    let stages = stage::stages(from.image, target, steps, step_plans, &hints).ok();
+    let extra = int64_lines(step_plans);
+    let outcome = sections::outcome(from.image, target, &hints, stages.as_ref(), &extra);
     let mut risks = risk::risks(&compared.diff, &plans, outcome.staged);
     if !outcome.staged && !outcome.sections.is_empty() {
         let title = "The changes do not load as steps, so they all run offline.";
@@ -77,10 +88,10 @@ pub fn plan(
             risk::risk(risk::Code::AllOffline, first_object(&compared), title),
         );
     }
-    let generated = script::scripts(&compared, &plans, outcome.staged);
+    let generated = script::scripts(steps, step_plans, outcome.staged);
     let codepage = to.image.codepage().or(from.image.codepage());
     let up: String = outcome.sections.iter().map(|s| s.df.as_str()).collect();
-    let down = sections::delta(to.image, from.image, &hints.reversed(), outcome.physical).ok();
+    let down = sections::delta(target, from.image, &hints.reversed(), outcome.physical).ok();
     let mut sections = outcome.sections;
     for section in &mut sections {
         section.df = with_trailer(&section.df, codepage);
@@ -104,15 +115,23 @@ pub fn bundle(migration: &Migration) -> Vec<BundleFile> {
     bundle::bundle(migration)
 }
 
+/// The `MAX-WIDTH` of an `int64` field with no extent, as
+/// `prodict/dump_inc.p` writes it. An extent keeps its width.
+const INT64_BYTES: u32 = 8;
+
 /// The `UPDATE FIELD` lines that widen `integer` fields to `int64` in place.
 fn int64_lines(plans: &[TablePlan<'_>]) -> String {
     let mut text = String::new();
     for plan in plans {
         for pair in plan.fields.iter().filter(|p| p.way == FieldWay::Int64) {
             text.push_str(&format!(
-                "UPDATE FIELD \"{}\" OF \"{}\" AS int64\n\n",
+                "UPDATE FIELD \"{}\" OF \"{}\" AS int64\n",
                 pair.from.display_name, plan.from.display_name
             ));
+            if pair.to.extent.is_none_or(|extent| extent == 0) {
+                text.push_str(&format!("  MAX-WIDTH {INT64_BYTES}\n"));
+            }
+            text.push('\n');
         }
     }
     text

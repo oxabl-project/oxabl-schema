@@ -104,7 +104,7 @@ A risk belongs to one change in a [migration](migrations.md). **Online** says th
 | `MG022` | Caution | Yes | No | A new primary index. |
 | `MG023` | Caution | No | No | A new active index on a table that has rows, or an index that becomes active. It is built offline. |
 | `MG024` | Caution | Yes | No | An index becomes inactive. Programs that use it fail until it is built again. |
-| `MG025` | Caution | No | No | The storage of an object changes, such as its area. A `.df` file may not move the data. `proutil tablemove` or `proutil idxmove` does. |
+| `MG025` | Caution | No | No | A `.df` file does not move an existing table or index to another area. The plan gives the `proutil tablemove` or `proutil idxmove` line to run. |
 | `MG026` | Caution | Yes | No | The format or the width of a field gets narrower. A script lists the values that do not fit. |
 | `MG027` | Safe | Yes | No | Attributes of a table change. This takes a short schema lock. |
 | `MG028` | Safe | Yes | No | Attributes of a sequence change. This takes a short schema lock. |

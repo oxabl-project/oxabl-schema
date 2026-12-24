@@ -68,7 +68,7 @@ ADD FIELD "NoteNum" OF "Note" AS integer
   POSITION 2
   ORDER 10
 
-ADD FIELD "Text" OF "Note" AS character
+ADD FIELD "Body" OF "Note" AS character
   FORMAT "x(60)"
   INITIAL ""
   POSITION 3

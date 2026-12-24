@@ -51,6 +51,7 @@ const CASES: &[Case] = &[
         &["copy-item-itemnum", "check-item-itemnum"],
     ),
     ("int64", &[PreDeploy], &["MG017"], &[]),
+    ("int64-extent", &[PreDeploy], &["MG017"], &[]),
     ("drop-field", &[Offline], &["MG011"], &["export-item-code"]),
     ("drop-table", &[PostDeploy], &["MG012"], &["export-note"]),
     (
@@ -85,9 +86,9 @@ const CASES: &[Case] = &[
     ("validation", &[PostDeploy], &["MG007"], &[]),
     ("drop-index", &[PostDeploy], &["MG013"], &[]),
     ("reshape-index", &[Offline], &["MG021"], &[]),
-    ("rename-field", &[Offline], &["MG009"], &[]),
+    ("rename-field", &[PostDeploy], &["MG009"], &[]),
     ("rename-table", &[Offline], &["MG010"], &[]),
-    ("move-area", &[Offline], &["MG025"], &[]),
+    ("move-area", &[], &["MG025"], &[]),
     (
         "narrower-number",
         &[PreDeploy],
