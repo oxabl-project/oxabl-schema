@@ -131,7 +131,12 @@ impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
         let has_project = self.session.read(cx).project.is_some();
-        let searching = !self.state.read(cx).query(cx).trim().is_empty();
+        let query = self.state.read(cx).query(cx).trim().to_lowercase();
+        let searching = !query.is_empty();
+        let wanted = |label: &str| {
+            let label = label.to_lowercase();
+            query.split_whitespace().all(|word| label.contains(word))
+        };
         let objects = CommandGroup::new()
             .label(if searching { "Objects" } else { "Recent" })
             .items(self.matches.iter().map(|m| {
@@ -144,6 +149,7 @@ impl Render for Palette {
             PALETTE
                 .iter()
                 .filter(|entry| has_project || !entry.project)
+                .filter(|entry| wanted(entry.label))
                 .map(|entry| {
                     CommandItem::new()
                         .label(entry.label)
@@ -167,6 +173,7 @@ impl Render for Palette {
             .border_color(look.c(|p| p.border_strong))
             .child(
                 Command::new(&self.state)
+                    .filterable(false)
                     .group(objects)
                     .group(commands)
                     .placeholder("Find a table, a field or an action")

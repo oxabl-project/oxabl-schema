@@ -74,7 +74,7 @@ fn wait_label(cx: &mut TestAppContext, handle: AnyWindowHandle, label: &str) {
 }
 
 fn cell(column: usize, row: u64) -> ElementId {
-    ElementId::NamedInteger(format!("hit-{column}").into(), row)
+    ElementId::NamedInteger(format!("cell-{column}").into(), row)
 }
 
 fn cell_label(window: &Window, column: usize, row: u64) -> String {

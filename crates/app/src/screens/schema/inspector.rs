@@ -5,7 +5,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Role, SharedString, Subscription, Window, div};
+use gpui_kit::{Context, Entity, Focusable as _, Role, SharedString, Subscription, Window, div};
 use oxabl_schema_api::{
     AttributeEdit, Edit, FieldView, IndexView, ObjectKind, ObjectName, SequenceView, TableView,
 };
@@ -52,6 +52,8 @@ pub struct Inspector {
     target: Target,
     object: Option<ObjectName>,
     attributes: Vec<Attribute>,
+    /// The inputs of text attributes, kept from one object to the next.
+    inputs: Vec<Entity<InputState>>,
     facts: Vec<(&'static str, String)>,
     /// What the attributes were read from, to know when to read them again.
     source: Option<String>,
@@ -66,6 +68,7 @@ impl Inspector {
             target: Target::None,
             object: None,
             attributes: Vec::new(),
+            inputs: Vec::new(),
             facts: Vec::new(),
             source: None,
             _subscriptions: vec![observe],
@@ -117,23 +120,67 @@ impl Inspector {
         self.source = Some(key);
         self.object = Some(object);
         self.facts = facts;
+        let mut slot = 0;
         self.attributes = values
             .into_iter()
             .take(ATTRIBUTES_MAX)
-            .map(|spec| self.attribute(spec, window, cx))
+            .map(|spec| self.attribute(spec, &mut slot, window, cx))
             .collect();
     }
 
-    fn attribute(&mut self, spec: Spec, window: &mut Window, cx: &mut Context<Self>) -> Attribute {
+    /// The input of a slot, made the first time and kept after that.
+    fn slot(
+        &mut self,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        assert!(at < ATTRIBUTES_MAX);
+        while self.inputs.len() <= at {
+            let index = self.inputs.len();
+            let input = cx.new(|cx| InputState::new(window, cx));
+            let subscription =
+                cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.commit_slot(index, cx);
+                    }
+                });
+            self._subscriptions.push(subscription);
+            self.inputs.push(input);
+        }
+        self.inputs[at].clone()
+    }
+
+    fn commit_slot(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(input) = self.inputs.get(index).cloned() else {
+            return;
+        };
+        let keyword = self
+            .attributes
+            .iter()
+            .find(|a| a.input.as_ref() == Some(&input))
+            .map(|a| a.keyword);
+        if let Some(keyword) = keyword {
+            self.commit(keyword, cx);
+        }
+    }
+
+    fn attribute(
+        &mut self,
+        spec: Spec,
+        slot: &mut usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Attribute {
         let (keyword, title, kind, value) = spec;
         let input = matches!(kind, Kind::Text | Kind::Number).then(|| {
-            let input = cx.new(|cx| InputState::new(window, cx).default_value(value.clone()));
-            cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                    this.commit(keyword, cx);
-                }
-            })
-            .detach();
+            let input = self.slot(*slot, window, cx);
+            *slot += 1;
+            let typing = input.read(cx).focus_handle(cx).is_focused(window);
+            if !typing && input.read(cx).value() != value.as_str() {
+                let value = value.clone();
+                input.update(cx, |input, cx| input.set_value(value, window, cx));
+            }
             input
         });
         Attribute {

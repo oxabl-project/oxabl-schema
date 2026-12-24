@@ -481,8 +481,15 @@ fn text_edits(table: &str, view: &FieldView, column: Column, value: &str) -> Vec
 }
 
 impl FieldGrid {
-    fn cell(&self, field: &FieldView, row: usize, index: usize, cx: &App) -> gpui_kit::AnyElement {
+    fn cell(
+        &self,
+        field: &FieldView,
+        (row, index): (usize, usize),
+        this: &Entity<FieldGrid>,
+        cx: &App,
+    ) -> gpui_kit::AnyElement {
         let focused = self.focused;
+        let this = this.clone();
         let look = *Look::global(cx);
         let column = COLUMNS[index];
         let at_cursor = row == self.row && index == self.column;
@@ -505,11 +512,17 @@ impl FieldGrid {
             .aria_selected(at_cursor)
             .aria_row_index(row + 2)
             .aria_column_index(index + 1)
-            .size_full()
+            .h_full()
             .px(look.grid(2))
             .flex()
             .items_center()
             .min_w_0()
+            .map(|d| sized(d, column, &look))
+            .on_click(move |event, window, cx| {
+                this.update(cx, |grid, cx| {
+                    grid.clicked((row, index), event.click_count(), window, cx)
+                });
+            })
             .when(at_cursor && focused, |this| {
                 this.border_1()
                     .border_color(look.c(|p| p.accent))
@@ -542,16 +555,33 @@ impl FieldGrid {
                 .relative()
                 .into_any_element();
         }
-        cell.child(cell_text(column, field, text, cx))
-            .into_any_element()
+        styled_text(cell, column, field, text, cx).into_any_element()
     }
 }
 
-fn cell_text(column: Column, field: &FieldView, text: String, cx: &App) -> gpui_kit::Div {
+/// The element with the width of its column.
+fn sized<E: Styled>(element: E, column: Column, look: &Look) -> E {
+    match column.width() {
+        Some(width) => element.w(look.grid(width)).flex_none(),
+        None => element
+            .flex_basis(look.grid(LABEL_MAX))
+            .flex_shrink(1.)
+            .min_w(look.grid(LABEL_MIN)),
+    }
+}
+
+/// The cell with its text, in the style of its column.
+fn styled_text<E: Styled + ParentElement>(
+    cell: E,
+    column: Column,
+    field: &FieldView,
+    text: String,
+    cx: &App,
+) -> E {
     let look = *Look::global(cx);
     match column {
-        Column::Mandatory => div().child(if field.mandatory { "✓" } else { "" }),
-        Column::Type | Column::Format | Column::Initial => div()
+        Column::Mandatory => cell.child(if field.mandatory { "✓" } else { "" }),
+        Column::Type | Column::Format | Column::Initial => cell
             .font_family(
                 gpui_kit::component::Theme::global(cx)
                     .mono_font_family
@@ -561,7 +591,7 @@ fn cell_text(column: Column, field: &FieldView, text: String, cx: &App) -> gpui_
             .text_color(look.c(|p| p.text_muted))
             .truncate()
             .child(SharedString::from(text)),
-        _ => div().truncate().child(SharedString::from(text)),
+        _ => cell.truncate().child(SharedString::from(text)),
     }
 }
 
@@ -748,29 +778,7 @@ impl FieldGrid {
             .border_color(look.c(|p| p.border))
             .when(selected, |this| this.bg(look.c(|p| p.selection)))
             .when(!selected, |this| this.hover(|s| s.bg(look.c(|p| p.hover))))
-            .children((0..COLUMNS.len()).map(|index| {
-                let this = this.clone();
-                div()
-                    .id(ElementId::NamedInteger(
-                        SharedString::from(format!("hit-{index}")),
-                        row as u64,
-                    ))
-                    .test_support()
-                    .h_full()
-                    .min_w_0()
-                    .when_some(COLUMNS[index].width(), |d, w| d.w(look.grid(w)).flex_none())
-                    .when(COLUMNS[index].width().is_none(), |d| {
-                        d.flex_basis(look.grid(LABEL_MAX))
-                            .flex_shrink(1.)
-                            .min_w(look.grid(LABEL_MIN))
-                    })
-                    .child(self.cell(field, row, index, cx))
-                    .on_click(move |event, window, cx| {
-                        this.update(cx, |grid, cx| {
-                            grid.clicked((row, index), event.click_count(), window, cx)
-                        });
-                    })
-            }))
+            .children((0..COLUMNS.len()).map(|index| self.cell(field, (row, index), this, cx)))
             .child(div().flex_1())
             .into_any_element()
     }

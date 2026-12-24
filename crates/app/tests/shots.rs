@@ -186,8 +186,8 @@ fn states(run: &mut Run) {
     run.shot(handle, "schema-customer-light");
     run.cx
         .update_window(handle, |_, window, cx| {
-            window.click(gpui_kit::ElementId::NamedInteger("hit-3".into(), 2), cx);
-            window.click(gpui_kit::ElementId::NamedInteger("hit-3".into(), 2), cx);
+            window.click(gpui_kit::ElementId::NamedInteger("cell-3".into(), 2), cx);
+            window.click(gpui_kit::ElementId::NamedInteger("cell-3".into(), 2), cx);
         })
         .ok();
     run.shot(handle, "schema-editing-light");

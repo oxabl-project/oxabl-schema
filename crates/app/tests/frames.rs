@@ -125,24 +125,32 @@ fn main() {
         run.cx
             .update(|cx| run.shell.read(cx).session().read(cx).table.is_some())
     });
-    let idle = (0..FRAMES)
+    redraws(&mut run);
+    moves(&mut run);
+    typing(&mut run);
+}
+
+fn idle(run: &mut Run, name: &str) {
+    let times = (0..FRAMES)
         .map(|_| run.frame(|window, _| window.refresh()))
         .collect();
-    percentiles("draw the schema screen again", idle);
+    percentiles(name, times);
+}
+
+fn redraws(run: &mut Run) {
+    idle(run, "draw the schema screen again");
     run.frame(|window, cx| press(window, "ctrl-i", cx));
-    let idle = (0..FRAMES).map(|_| run.frame(|window, _| window.refresh())).collect();
-    percentiles("  without the details", idle);
+    idle(run, "  without the details");
     run.frame(|window, cx| press(window, "ctrl-b", cx));
-    let idle = (0..FRAMES).map(|_| run.frame(|window, _| window.refresh())).collect();
-    percentiles("  without the details and the tables", idle);
+    idle(run, "  without the details and the tables");
     run.frame(|window, cx| press(window, "ctrl-i", cx));
     run.frame(|window, cx| press(window, "ctrl-b", cx));
     run.frame(|window, cx| window.click("go-settings", cx));
-    let idle = (0..FRAMES)
-        .map(|_| run.frame(|window, _| window.refresh()))
-        .collect();
-    percentiles("draw the settings screen again", idle);
+    idle(run, "draw the settings screen again");
     run.frame(|window, cx| window.click("go-schema", cx));
+}
+
+fn moves(run: &mut Run) {
     let list = run
         .cx
         .update_window(run.handle, |_, window, _| {
@@ -178,6 +186,9 @@ fn main() {
         times.push(run.frame(|_, _| {}));
     }
     percentiles("open the next table (key and answer frames)", times);
+}
+
+fn typing(run: &mut Run) {
     run.frame(|window, cx| press(window, "ctrl-k", cx));
     let text = "tab01234 fld003 ";
     let mut times = Vec::with_capacity(FRAMES);
@@ -204,5 +215,8 @@ fn main() {
     }
     percentiles("type in Find: the key", keys);
     percentiles("type in Find: the answer", times);
-    percentiles("  wait for the engine's answer (not on the window's thread)", waits);
+    percentiles(
+        "  wait for the engine's answer (not on the window's thread)",
+        waits,
+    );
 }

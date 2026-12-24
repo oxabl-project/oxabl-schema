@@ -89,6 +89,8 @@ pub struct SchemaScreen {
     float_inspector: bool,
     pending: Option<Pending>,
     crowded: bool,
+    /// Whether the editor of the Text tab still shows an older table.
+    text_stale: bool,
     /// Whether the table takes the focus when it arrives.
     focus_on_load: bool,
     _subscriptions: Vec<Subscription>,
@@ -144,6 +146,7 @@ impl SchemaScreen {
             float_inspector: false,
             pending: None,
             crowded: false,
+            text_stale: false,
             focus_on_load: false,
             _subscriptions: subscriptions,
         }
@@ -187,9 +190,7 @@ impl SchemaScreen {
                 .as_ref()
                 .is_some_and(|t| t.name == table.name);
             self.text_source = Some(table.clone());
-            let df = table.df.clone();
-            self.text
-                .update(cx, |text, cx| text.set_value(df, window, cx));
+            self.text_stale = true;
             if !same_table {
                 let field = self.grid.read(cx).cursor_field(cx);
                 self.set_target(field.map_or(Target::Table, Target::Field), cx);
@@ -761,6 +762,19 @@ impl SchemaScreen {
             .into_any_element()
     }
 
+    /// Puts the text of the table in the editor, which it does only while the tab shows.
+    fn sync_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab != TableTab::Text || !self.text_stale {
+            return;
+        }
+        self.text_stale = false;
+        if let Some(table) = self.text_source.clone() {
+            let df = table.df.clone();
+            self.text
+                .update(cx, |text, cx| text.set_value(df, window, cx));
+        }
+    }
+
     fn text_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = *Look::global(cx);
         let changed = self
@@ -909,6 +923,7 @@ fn panel(
 
 impl Render for SchemaScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_text(window, cx);
         let narrow_objects = self.is_narrow_objects(window, cx);
         let narrow_inspector = self.is_narrow_inspector(window, cx);
         let is_table = matches!(self.session.read(cx).selected, Some(Selected::Table(_)));
