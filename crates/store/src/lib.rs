@@ -5,17 +5,19 @@ mod disk;
 mod file;
 mod format;
 mod frame;
+mod history;
 mod ops;
 mod scan;
 mod state;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use oxabl_schema_api::{
     AppliedMigration, MigrationScript, Origin, RenameHint, StoreStats, Telemetry, VersionId,
     VersionInfo,
 };
-use oxabl_schema_image::Image;
+use oxabl_schema_image::{Image, Object, ObjectKey};
 
 pub use disk::{Disk, FileDisk, MemoryDisk};
 pub use file::{FileShelf, FileStore, read_bytes};
@@ -40,6 +42,10 @@ impl Default for Limits {
         }
     }
 }
+
+/// Versions where an object changed, newest first, each with the object as
+/// that version has it, or `None` where the version removes it.
+pub type Touches = Vec<(VersionId, Option<Arc<Object>>)>;
 
 /// What a new version records besides its schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +123,21 @@ pub trait Store: Send {
     fn record_applied(&mut self, applied: &AppliedMigration) -> Result<(), StoreError>;
     /// The newest record of each connection, in the order of names.
     fn applied(&mut self) -> Result<Vec<AppliedMigration>, StoreError>;
+
+    /// The versions from `at` down whose layer adds, changes or removes the
+    /// object of `key`, newest first, at most `limit`, each with the object as
+    /// that version has it (`None` when the version removes it).
+    ///
+    /// This default reads whole images; a store that keeps layers reads only
+    /// the layers and the objects that it returns.
+    fn object_history(
+        &mut self,
+        key: &ObjectKey,
+        at: VersionId,
+        limit: usize,
+    ) -> Result<Touches, StoreError> {
+        history::by_images(self, key, at, limit)
+    }
 }
 
 /// Where project files are.

@@ -207,7 +207,7 @@ impl FileStore {
         Ok(image)
     }
 
-    fn read_objects(
+    pub(crate) fn read_objects(
         &mut self,
         blob: u32,
         objects: &[(u32, &ObjectKey, Digest)],

@@ -3,14 +3,14 @@ use std::collections::BTreeMap;
 use oxabl_schema_api::{
     AppliedMigration, MigrationScript, RenameHint, StoreStats, Telemetry, VersionId, VersionInfo,
 };
-use oxabl_schema_image::Image;
+use oxabl_schema_image::{Image, ObjectKey};
 
 use crate::file::FileStore;
 use crate::format::{self, Facts, TEXT_BYTES_MAX};
 use crate::frame::{self, Kind};
 use crate::scan::damaged;
 use crate::state::{APPLIED_MAX, TAGS_MAX, VERSIONS_MAX};
-use crate::{NewVersion, Store, StoreError, StoredMigration};
+use crate::{NewVersion, Store, StoreError, StoredMigration, Touches};
 
 /// A flat list of every object every this many versions.
 const MANIFEST_EVERY: u32 = 16;
@@ -239,6 +239,15 @@ impl Store for FileStore {
         let added = self.state.add_applied(&applied.connection, spans[0]);
         assert!(added.is_ok(), "the connection was checked");
         self.compact_if_due()
+    }
+
+    fn object_history(
+        &mut self,
+        key: &ObjectKey,
+        at: VersionId,
+        limit: usize,
+    ) -> Result<Touches, StoreError> {
+        self.history_of(key, at, limit)
     }
 
     fn applied(&mut self) -> Result<Vec<AppliedMigration>, StoreError> {
