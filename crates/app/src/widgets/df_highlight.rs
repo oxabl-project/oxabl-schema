@@ -1,4 +1,4 @@
-//! Highlighting of `.df` text in the editor.
+//! Highlighting of `.df` and ABL text in the editor.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -11,6 +11,11 @@ use gpui_kit::{Context, HighlightStyle, SharedString, Window};
 
 /// The language name that the editor knows the highlighter by.
 pub const LANGUAGE: &str = "df";
+/// The language name of ABL programs.
+pub const ABL: &str = "abl";
+
+/// The tokens of a text, in order and apart, with their style names.
+pub type Tokens = Vec<(Range<usize>, &'static str)>;
 
 /// The most bytes that the highlighter reads. Text past it stays plain.
 const TEXT_BYTES_MAX: usize = 4 * 1024 * 1024;
@@ -33,23 +38,33 @@ const TYPES: &[&str] = &[
     "com-handle",
 ];
 
-/// Makes a highlighter for the `.df` language.
+/// Makes a highlighter for the `.df` and ABL languages.
 #[must_use]
 pub fn factory() -> InputHighlighterFactory {
     Rc::new(|language: &str| {
-        (language == LANGUAGE)
-            .then(|| Box::new(DfHighlighter::default()) as Box<dyn InputHighlighter>)
+        let tokenize: fn(&str) -> Tokens = match language {
+            LANGUAGE => tokens,
+            ABL => super::abl::tokens,
+            _ => return None,
+        };
+        let highlighter = DfHighlighter {
+            language: if language == ABL { ABL } else { LANGUAGE },
+            tokenize,
+            tokens: Vec::new(),
+        };
+        Some(Box::new(highlighter) as Box<dyn InputHighlighter>)
     })
 }
 
-#[derive(Default)]
 struct DfHighlighter {
-    tokens: Vec<(Range<usize>, &'static str)>,
+    language: &'static str,
+    tokenize: fn(&str) -> Tokens,
+    tokens: Tokens,
 }
 
 impl InputHighlighter for DfHighlighter {
     fn language(&self) -> SharedString {
-        LANGUAGE.into()
+        self.language.into()
     }
 
     fn update(
@@ -62,7 +77,7 @@ impl InputHighlighter for DfHighlighter {
     ) {
         let text = text.to_string();
         let end = floor_boundary(&text, TEXT_BYTES_MAX);
-        self.tokens = tokens(&text[..end]);
+        self.tokens = (self.tokenize)(&text[..end]);
     }
 
     fn styles(
@@ -100,7 +115,9 @@ impl InputHighlighter for DfHighlighter {
     }
 }
 
-fn floor_boundary(text: &str, at: usize) -> usize {
+/// The longest prefix of `text` that is at most `at` bytes.
+#[must_use]
+pub fn floor_boundary(text: &str, at: usize) -> usize {
     let mut at = at.min(text.len());
     while !text.is_char_boundary(at) {
         at -= 1;
@@ -108,8 +125,9 @@ fn floor_boundary(text: &str, at: usize) -> usize {
     at
 }
 
-/// The tokens of the text, in order and apart.
-fn tokens(text: &str) -> Vec<(Range<usize>, &'static str)> {
+/// The tokens of `.df` text, in order and apart.
+#[must_use]
+pub fn tokens(text: &str) -> Tokens {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     let mut at = 0;

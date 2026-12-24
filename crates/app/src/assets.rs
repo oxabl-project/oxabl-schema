@@ -41,6 +41,10 @@ icon_assets!(
         Type,
         ListTree,
         FileUp,
+        ListChecks,
+        Tag,
+        ArrowLeftRight,
+        Download,
     ]
 );
 

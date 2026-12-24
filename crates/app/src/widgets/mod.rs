@@ -1,8 +1,12 @@
 //! Small parts that every screen shares.
 
+pub mod abl;
 pub mod commit;
 pub mod df_highlight;
+pub mod format;
 pub mod palette;
+pub mod text_diff;
+pub mod version_pick;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _};

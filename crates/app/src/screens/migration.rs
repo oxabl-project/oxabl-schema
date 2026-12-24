@@ -1,0 +1,1267 @@
+//! The migration of a pair of versions, or the one saved with a version:
+//! its steps as a checklist, its risks, its scripts, and a test run.
+
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::assets::IconName as Icons;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, ClipboardItem, Context, ElementId, Entity, Focusable as _, PathPromptOptions,
+    Role, SharedString, Subscription, Window, div, px,
+};
+use oxabl_schema_api::{
+    Access, Command, ConnectionState, Failure, Migration, MigrationScript, RenameHint, Reply, Risk,
+    RiskLevel, ScriptPhase, SectionKind, Simulation, SimulationStep, VersionId, VersionInfo,
+    VersionRef,
+};
+
+use crate::actions::{CellDown, CellEdit, CellFirst, CellLast, CellToggle, CellUp, GRID};
+use crate::session::Session;
+use crate::theme::Look;
+use crate::widgets::version_pick::{self, OnPick};
+use crate::widgets::{caption, df_highlight, quiet};
+
+/// Below this width the editor goes under the steps.
+const NARROW_PX: f32 = 900.0;
+/// The most steps that the checklist remembers as done.
+const DONE_MAX: usize = 1_000;
+
+/// What the screen shows the migration of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Pair {
+        from: VersionRef,
+        to: VersionRef,
+        renames: Vec<RenameHint>,
+    },
+    /// The migration that leads to a version from the one before.
+    Version(VersionId),
+}
+
+/// One step of the checklist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Script(usize),
+    Section(usize),
+}
+
+enum Run {
+    Idle,
+    Running,
+    Done(Simulation),
+    Failed(String),
+}
+
+pub struct MigrationScreen {
+    session: Entity<Session>,
+    target: Option<Target>,
+    migration: Option<Rc<Migration>>,
+    scripts: Vec<MigrationScript>,
+    steps: Vec<Step>,
+    cursor: Option<usize>,
+    done: BTreeSet<usize>,
+    dirty: bool,
+    loading: bool,
+    failure: Option<String>,
+    notice: Option<String>,
+    run: Run,
+    editor: Entity<EditorState>,
+    editor_for: Option<Step>,
+    versions: Rc<Vec<VersionInfo>>,
+    revision: Option<u64>,
+    request: u64,
+    focus: gpui_kit::FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl MigrationScreen {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let editor = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx)
+                .language(df_highlight::ABL)
+                .line_number(true);
+            state.set_highlighter_factory(df_highlight::factory(), cx);
+            state
+        });
+        let subscriptions = vec![
+            cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.edited(cx);
+                }
+            }),
+            cx.observe(&session, |this, _, cx| this.session_changed(cx)),
+        ];
+        let mut screen = MigrationScreen {
+            session,
+            target: None,
+            migration: None,
+            scripts: Vec::new(),
+            steps: Vec::new(),
+            cursor: None,
+            done: BTreeSet::new(),
+            dirty: false,
+            loading: false,
+            failure: None,
+            notice: None,
+            run: Run::Idle,
+            editor,
+            editor_for: None,
+            versions: Rc::new(Vec::new()),
+            revision: None,
+            request: 0,
+            focus: cx.focus_handle(),
+            _subscriptions: subscriptions,
+        };
+        screen.session_changed(cx);
+        screen
+    }
+
+    /// Plans the migration from `from` to `to`.
+    pub fn plan(
+        &mut self,
+        from: VersionRef,
+        to: VersionRef,
+        renames: Vec<RenameHint>,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_target(Target::Pair { from, to, renames }, cx);
+    }
+
+    /// Shows the migration that leads to `version`.
+    pub fn open_version(&mut self, version: VersionId, cx: &mut Context<Self>) {
+        self.set_target(Target::Version(version), cx);
+    }
+
+    #[must_use]
+    pub fn migration(&self) -> Option<&Migration> {
+        self.migration.as_deref()
+    }
+
+    #[must_use]
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
+    /// Opens a step in the editor.
+    pub fn open_step(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(step) = self.steps.get(at).copied() else {
+            return;
+        };
+        self.cursor = Some(at);
+        self.editor_for = None;
+        let (language, text) = match step {
+            Step::Script(i) => (df_highlight::ABL, self.scripts[i].abl.clone()),
+            Step::Section(i) => {
+                let section = self.migration.as_ref().and_then(|m| m.sections.get(i));
+                (
+                    df_highlight::LANGUAGE,
+                    section.map(|s| s.df.clone()).unwrap_or_default(),
+                )
+            }
+        };
+        self.editor.update(cx, |editor, cx| {
+            editor.set_highlighter(language, cx);
+            editor.set_value(text, window, cx);
+        });
+        self.editor_for = Some(step);
+        cx.notify();
+    }
+
+    fn set_target(&mut self, target: Target, cx: &mut Context<Self>) {
+        if self.target.as_ref() != Some(&target) {
+            self.done.clear();
+            self.cursor = None;
+            self.run = Run::Idle;
+            self.notice = None;
+        }
+        self.target = Some(target);
+        self.reload(cx);
+    }
+
+    fn session_changed(&mut self, cx: &mut Context<Self>) {
+        let project = self.session.read(cx).project.clone();
+        let revision = project.as_ref().map(|p| p.revision);
+        if revision == self.revision {
+            return;
+        }
+        self.revision = revision;
+        let Some(project) = project else {
+            self.target = None;
+            self.migration = None;
+            self.steps.clear();
+            cx.notify();
+            return;
+        };
+        if self.target.is_none() {
+            let from = project.head.map_or(VersionRef::Empty, |_| VersionRef::Head);
+            self.target = Some(Target::Pair {
+                from,
+                to: VersionRef::Draft,
+                renames: Vec::new(),
+            });
+        }
+        if !self.dirty {
+            self.reload(cx);
+        }
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        self.request = self.request.wrapping_add(1);
+        let request = self.request;
+        self.loading = true;
+        self.failure = None;
+        let command = match target {
+            Target::Pair { from, to, renames } => Command::PlanMigration { from, to, renames },
+            Target::Version(version) => Command::Migration { version },
+        };
+        let this = cx.entity().downgrade();
+        let versions = this.clone();
+        self.session.update(cx, |session, cx| {
+            session.try_send(Command::Versions, cx, move |_, reply, cx| {
+                if let Ok(Reply::Versions(list)) = reply {
+                    versions
+                        .update(cx, |screen, cx| {
+                            screen.versions = Rc::new(list);
+                            cx.notify();
+                        })
+                        .ok();
+                }
+            });
+            session.try_send(command, cx, move |_, reply, cx| {
+                this.update(cx, |screen, cx| screen.planned(request, reply, cx))
+                    .ok();
+            });
+        });
+        cx.notify();
+    }
+
+    fn planned(&mut self, request: u64, reply: Result<Reply, Failure>, cx: &mut Context<Self>) {
+        if request != self.request {
+            return;
+        }
+        self.loading = false;
+        match reply {
+            Ok(Reply::Migration(migration)) => {
+                self.scripts = migration.scripts.clone();
+                self.steps = steps(&migration);
+                self.migration = Some(Rc::from(migration));
+                self.dirty = false;
+                self.editor_for = None;
+                self.cursor = self.cursor.filter(|at| *at < self.steps.len());
+            }
+            Ok(_) => {}
+            Err(failure) => {
+                self.failure = Some(failure.message);
+                self.migration = None;
+                self.steps.clear();
+            }
+        }
+        cx.notify();
+    }
+
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        let Some(Step::Script(i)) = self.editor_for else {
+            return;
+        };
+        let text = self.editor.read(cx).value().to_string();
+        let Some(script) = self.scripts.get_mut(i) else {
+            return;
+        };
+        if script.abl == text {
+            return;
+        }
+        script.abl = text;
+        script.generated = false;
+        self.dirty = true;
+        cx.notify();
+    }
+
+    /// The version that the migration leads to, when it is a saved one.
+    fn version(&self) -> Option<VersionId> {
+        match self.target.as_ref()? {
+            Target::Version(id) => Some(*id),
+            Target::Pair {
+                to: VersionRef::Version(id),
+                ..
+            } => Some(*id),
+            Target::Pair { .. } => None,
+        }
+    }
+
+    /// Whether Simulate and Apply run exactly the migration on screen.
+    fn is_saved_migration(&self) -> bool {
+        match self.target.as_ref() {
+            Some(Target::Version(_)) => true,
+            Some(Target::Pair {
+                from,
+                to: VersionRef::Version(id),
+                ..
+            }) => {
+                let parent = (self.versions.iter())
+                    .find(|v| v.id == *id)
+                    .map(|v| v.parent.map_or(VersionRef::Empty, VersionRef::Version));
+                parent.as_ref() == Some(from)
+            }
+            _ => false,
+        }
+    }
+
+    fn renames(&self) -> Vec<RenameHint> {
+        self.migration
+            .as_ref()
+            .map(|m| m.renames.clone())
+            .unwrap_or_default()
+    }
+
+    /// Keeps the edited scripts with the version.
+    pub fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(version) = self.version() else {
+            return;
+        };
+        let scripts: Vec<MigrationScript> = (self.scripts.iter())
+            .filter(|s| !s.generated)
+            .cloned()
+            .collect();
+        let command = Command::SaveMigration {
+            version,
+            scripts,
+            renames: self.renames(),
+        };
+        let this = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.send(command, cx, move |_, _, cx| {
+                this.update(cx, |screen, cx| {
+                    screen.dirty = false;
+                    screen.notice = Some(format!("Saved with version {}.", version.0));
+                    cx.notify();
+                })
+                .ok();
+            });
+        });
+    }
+
+    fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Export here".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |screen, cx| {
+                screen.export_to(path.to_string_lossy().into_owned(), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Writes the files of the migration to a directory.
+    pub fn export_to(&mut self, directory: String, cx: &mut Context<Self>) {
+        let command = match (self.target.clone(), self.version()) {
+            (Some(Target::Version(version)), _) => Command::ExportMigration {
+                version,
+                directory: directory.clone(),
+            },
+            (Some(Target::Pair { from, to, renames }), _) => Command::ExportPlan {
+                from,
+                to,
+                renames,
+                directory: directory.clone(),
+            },
+            (None, _) => return,
+        };
+        let this = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.send(command, cx, move |_, reply, cx| {
+                let files = match reply {
+                    Reply::Files(files) => files.len(),
+                    _ => 0,
+                };
+                this.update(cx, |screen, cx| {
+                    screen.notice = Some(format!("Wrote {files} files to {directory}."));
+                    cx.notify();
+                })
+                .ok();
+            });
+        });
+    }
+
+    /// Runs the migration in a database that the app makes and removes.
+    pub fn simulate(&mut self, cx: &mut Context<Self>) {
+        let Some(version) = self.version() else {
+            return;
+        };
+        self.run = Run::Running;
+        let this = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.try_send(
+                Command::SimulateMigration { version },
+                cx,
+                move |_, reply, cx| {
+                    this.update(cx, |screen, cx| {
+                        screen.run = match reply {
+                            Ok(Reply::Simulation(simulation)) => Run::Done(simulation),
+                            Ok(_) => Run::Idle,
+                            Err(failure) => Run::Failed(failure.message),
+                        };
+                        cx.notify();
+                    })
+                    .ok();
+                },
+            );
+        });
+        cx.notify();
+    }
+
+    fn apply(&mut self, confirm: String, cx: &mut Context<Self>) {
+        let Some(version) = self.version() else {
+            return;
+        };
+        self.run = Run::Running;
+        let this = cx.entity().downgrade();
+        let command = Command::ApplyMigration { version, confirm };
+        self.session.update(cx, |session, cx| {
+            session.try_send(command, cx, move |session, reply, cx| {
+                session.refresh(cx);
+                this.update(cx, |screen, cx| {
+                    screen.run = match reply {
+                        Ok(Reply::Simulation(simulation)) => Run::Done(simulation),
+                        Ok(_) => Run::Idle,
+                        Err(failure) => Run::Failed(failure.message),
+                    };
+                    cx.notify();
+                })
+                .ok();
+            });
+        });
+        cx.notify();
+    }
+
+    /// The connection that Apply would load the migration into.
+    fn develop_connection(&self, cx: &App) -> Option<String> {
+        match &self.session.read(cx).connection {
+            ConnectionState::Connected {
+                name,
+                access: Access::Develop,
+                ..
+            } => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    fn apply_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.develop_connection(cx) else {
+            return;
+        };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(name.clone()));
+        let first = Cell::new(true);
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                input.focus_handle(cx).focus(window, cx);
+            }
+            let look = *Look::global(cx);
+            let input_ok = input.clone();
+            let this = this.clone();
+            let name = name.clone();
+            dialog
+                .title("Apply the migration")
+                .w(look.grid(120))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(look.grid(2))
+                        .child(div().text_sm().child(SharedString::from(format!(
+                            "This changes the database of {name}. Type its name to go on."
+                        ))))
+                        .child(
+                            Input::new(&input)
+                                .id("apply-confirm")
+                                .aria_label("Connection name"),
+                        ),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(DialogClose::new().trigger(|b| b.label("Cancel").ghost()))
+                        .child(
+                            DialogAction::new()
+                                .child(Button::new("apply-ok").label("Apply").danger()),
+                        ),
+                )
+                .on_ok(move |_, _, cx| {
+                    let typed = input_ok.read(cx).value().trim().to_string();
+                    if typed != name {
+                        return false;
+                    }
+                    this.update(cx, |screen, cx| screen.apply(typed, cx)).ok();
+                    true
+                })
+        });
+    }
+
+    /// A prompt for an MCP client about this migration.
+    #[must_use]
+    pub fn assistant_prompt(&self) -> String {
+        let (from, to) = match &self.target {
+            Some(Target::Version(id)) => {
+                let parent = (self.versions.iter())
+                    .find(|v| v.id == *id)
+                    .and_then(|v| v.parent)
+                    .map_or_else(|| "empty".to_string(), |p| p.0.to_string());
+                (parent, id.0.to_string())
+            }
+            Some(Target::Pair { from, to, .. }) => (side_text(from), side_text(to)),
+            None => ("head".to_string(), "draft".to_string()),
+        };
+        let renames = self.renames();
+        let renames = if renames.is_empty() {
+            String::new()
+        } else {
+            let list: Vec<String> = (renames.iter())
+                .map(|r| format!("{} → {}", r.object.name, r.new_name))
+                .collect();
+            format!(" Treat these as renames: {}.", list.join(", "))
+        };
+        format!(
+            "In the open oxabl-schema project, call plan_migration with from \"{from}\" and to \"{to}\".{renames} \
+             Explain each risk and blocker in plain words, most serious first. Check every script: \
+             before scripts run on the old schema, after scripts on the new one. Each must be safe to run twice. \
+             Suggest fixes, and save scripts with save_migration only when I agree."
+        )
+    }
+
+    fn copy_prompt(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(self.assistant_prompt()));
+        self.notice = Some("Copied a prompt. Paste it into your assistant.".to_string());
+        cx.notify();
+    }
+
+    fn step_by(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.steps.is_empty() {
+            return;
+        }
+        let last = self.steps.len() - 1;
+        let next = self
+            .cursor
+            .map_or(0, |at| at.saturating_add_signed(delta).min(last));
+        self.open_step(next, window, cx);
+    }
+
+    /// Moves the keyboard into the editor of the step in view.
+    pub fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor_for.is_none()
+            && let Some(at) = self.cursor
+        {
+            self.open_step(at, window, cx);
+        }
+        self.editor.focus_handle(cx).focus(window, cx);
+    }
+
+    fn toggle_done(&mut self, at: usize, cx: &mut Context<Self>) {
+        if !self.done.remove(&at) && self.done.len() < DONE_MAX {
+            self.done.insert(at);
+        }
+        cx.notify();
+    }
+}
+
+fn side_text(side: &VersionRef) -> String {
+    match side {
+        VersionRef::Draft => "draft".to_string(),
+        VersionRef::Head => "head".to_string(),
+        VersionRef::Empty => "empty".to_string(),
+        VersionRef::Version(id) => id.0.to_string(),
+        VersionRef::Tag(tag) => format!("tag:{tag}"),
+        VersionRef::Database => "database".to_string(),
+        VersionRef::File(path) => format!("file:{path}"),
+    }
+}
+
+/// The steps in the order they run: before scripts, sections, after scripts.
+fn steps(migration: &Migration) -> Vec<Step> {
+    let scripts = |phase| {
+        (migration.scripts.iter().enumerate())
+            .filter(move |(_, s)| s.phase == phase)
+            .map(|(i, _)| Step::Script(i))
+    };
+    scripts(ScriptPhase::Before)
+        .chain((0..migration.sections.len()).map(Step::Section))
+        .chain(scripts(ScriptPhase::After))
+        .collect()
+}
+
+/// A tooltip that shows a whole text that its row may cut.
+fn tip(text: String) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+}
+
+fn section_title(kind: SectionKind) -> &'static str {
+    match kind {
+        SectionKind::PreDeploy => "Before deploy",
+        SectionKind::Trigger => "Triggers",
+        SectionKind::PostDeploy => "After deploy",
+        SectionKind::Offline => "Offline",
+    }
+}
+
+/// A mark of a risk level: an icon and a word, so it reads without color.
+pub fn risk_mark(level: RiskLevel, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let (icon, word, color) = match level {
+        RiskLevel::Safe => (IconName::CircleCheck, "Safe", look.c(|p| p.added)),
+        RiskLevel::Caution => (IconName::TriangleAlert, "Caution", look.c(|p| p.changed)),
+        RiskLevel::DataLoss => (IconName::CircleX, "Data loss", look.c(|p| p.removed)),
+    };
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(look.grid(1))
+        .px(look.grid(1))
+        .rounded(look.grid(1))
+        .border_1()
+        .border_color(color)
+        .text_xs()
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(color)
+        .child(gpui_kit::component::Icon::new(icon).size(look.grid(3)))
+        .child(word)
+}
+
+fn tag(text: &'static str, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    div()
+        .flex_none()
+        .px(look.grid(1))
+        .rounded(look.grid(1))
+        .bg(look.c(|p| p.hover))
+        .text_xs()
+        .text_color(look.c(|p| p.text_muted))
+        .child(text)
+}
+
+impl MigrationScreen {
+    /// The two sides of the migration on screen, and its renames.
+    fn sides(&self) -> (VersionRef, VersionRef, Vec<RenameHint>) {
+        match &self.target {
+            Some(Target::Pair { from, to, renames }) => (from.clone(), to.clone(), renames.clone()),
+            Some(Target::Version(id)) => {
+                let parent = (self.versions.iter())
+                    .find(|v| v.id == *id)
+                    .and_then(|v| v.parent)
+                    .map_or(VersionRef::Empty, VersionRef::Version);
+                (parent, VersionRef::Version(*id), Vec::new())
+            }
+            None => (VersionRef::Head, VersionRef::Draft, Vec::new()),
+        }
+    }
+
+    fn pick_handlers(&self, cx: &mut Context<Self>) -> (OnPick, OnPick) {
+        let (from, to, renames) = self.sides();
+        let this = cx.entity().downgrade();
+        let pick_from: OnPick = {
+            let (this, renames) = (this.clone(), renames.clone());
+            Rc::new(move |side, _, cx| {
+                this.update(cx, |s, cx| s.plan(side, to.clone(), renames.clone(), cx))
+                    .ok();
+            })
+        };
+        let pick_to: OnPick = Rc::new(move |side, _, cx| {
+            this.update(cx, |s, cx| s.plan(from.clone(), side, renames.clone(), cx))
+                .ok();
+        });
+        (pick_from, pick_to)
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let (from, to, _) = self.sides();
+        let (pick_from, pick_to) = self.pick_handlers(cx);
+        div()
+            .id("migration-header")
+            .test_support()
+            .role(Role::Toolbar)
+            .aria_label("Migration")
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(look.grid(2))
+            .px(look.grid(4))
+            .py(look.grid(3))
+            .border_b_1()
+            .border_color(look.c(|p| p.border))
+            .child(caption("From", cx))
+            .child(version_pick::picker(
+                "migration-from",
+                "From",
+                &from,
+                &self.versions,
+                pick_from,
+            ))
+            .child(caption("To", cx))
+            .child(version_pick::picker(
+                "migration-to",
+                "To",
+                &to,
+                &self.versions,
+                pick_to,
+            ))
+            .child(div().flex_1())
+            .child(self.actions(cx))
+    }
+
+    fn keep_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let ready = self.migration.is_some() && !self.loading;
+        let saved = self.version().is_some();
+        div()
+            .flex()
+            .items_center()
+            .gap(look.grid(1))
+            .child(
+                Button::new("migration-ask")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Bot)
+                    .label("Ask your assistant")
+                    .tooltip("Copy a prompt for your MCP client")
+                    .disabled(!ready)
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_prompt(cx))),
+            )
+            .child(
+                Button::new("migration-save")
+                    .ghost()
+                    .small()
+                    .label("Save")
+                    .tooltip(if saved {
+                        "Keep the scripts with the version"
+                    } else {
+                        "Commit first, then pick the version"
+                    })
+                    .disabled(!ready || !saved || !self.dirty)
+                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+            )
+    }
+
+    fn actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let ready = self.migration.is_some() && !self.loading;
+        let runs =
+            ready && self.is_saved_migration() && !self.dirty && !matches!(self.run, Run::Running);
+        let develop = self.develop_connection(cx).is_some();
+        let blocked = self
+            .migration
+            .as_ref()
+            .is_some_and(|m| !m.blockers.is_empty());
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(look.grid(1))
+            .child(self.keep_actions(cx))
+            .child(
+                Button::new("migration-export")
+                    .ghost()
+                    .small()
+                    .icon(Icons::Download)
+                    .label("Export")
+                    .tooltip(if self.dirty {
+                        "Save first"
+                    } else {
+                        "Write the files to a folder"
+                    })
+                    .disabled(!ready || self.dirty)
+                    .on_click(cx.listener(|this, _, w, cx| this.export(w, cx))),
+            )
+            .child(
+                Button::new("migration-simulate")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Play)
+                    .label("Simulate")
+                    .tooltip("Run it in a scratch database")
+                    .disabled(!runs || blocked)
+                    .on_click(cx.listener(|this, _, _, cx| this.simulate(cx))),
+            )
+            .child(
+                Button::new("migration-apply")
+                    .small()
+                    .danger()
+                    .label("Apply")
+                    .tooltip(if develop {
+                        "Load it into the connected database"
+                    } else {
+                        "Connect to a database for development first"
+                    })
+                    .disabled(!runs || blocked || !develop)
+                    .on_click(cx.listener(|this, _, w, cx| this.apply_dialog(w, cx))),
+            )
+    }
+}
+
+impl MigrationScreen {
+    fn blockers(&self, cx: &App) -> Option<AnyElement> {
+        let look = *Look::global(cx);
+        let migration = self.migration.as_ref()?;
+        if migration.blockers.is_empty() {
+            return None;
+        }
+        let list = div()
+            .id("migration-blockers")
+            .test_support()
+            .role(Role::Alert)
+            .aria_label("Blockers")
+            .flex_none()
+            .m(look.grid(3))
+            .p(look.grid(3))
+            .rounded(look.grid(1))
+            .border_1()
+            .border_color(look.c(|p| p.removed))
+            .flex()
+            .flex_col()
+            .gap(look.grid(1))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(look.grid(2))
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(look.c(|p| p.removed))
+                    .child(gpui_kit::component::Icon::new(IconName::CircleX).size(look.grid(4)))
+                    .child("A .df file cannot make these changes"),
+            )
+            .children(
+                migration
+                    .blockers
+                    .iter()
+                    .map(|text| div().text_sm().child(SharedString::from(text.clone()))),
+            );
+        Some(list.into_any_element())
+    }
+
+    fn risks(&self, cx: &App) -> Option<AnyElement> {
+        let look = *Look::global(cx);
+        let migration = self.migration.as_ref()?;
+        if migration.risks.is_empty() {
+            return None;
+        }
+        let mut risks: Vec<&Risk> = migration.risks.iter().collect();
+        risks.sort_by_key(|risk| std::cmp::Reverse(risk.level));
+        let list = div()
+            .id("migration-risks")
+            .test_support()
+            .role(Role::List)
+            .aria_label("Risks")
+            .flex()
+            .flex_col()
+            .gap(look.grid(1))
+            .child(caption("Risks", cx))
+            .children(
+                risks
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, risk)| risk_row(at, risk, cx)),
+            );
+        Some(list.into_any_element())
+    }
+}
+
+fn risk_row(at: usize, risk: &Risk, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let level = match risk.level {
+        RiskLevel::Safe => "safe",
+        RiskLevel::Caution => "caution",
+        RiskLevel::DataLoss => "data loss",
+    };
+    let label = format!(
+        "{} {}: {}, {level}, {}{}",
+        risk.code,
+        risk.object.name,
+        risk.title,
+        if risk.online { "online" } else { "offline" },
+        if risk.recompile { ", recompile" } else { "" }
+    );
+    div()
+        .id(ElementId::NamedInteger("risk".into(), at as u64))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(SharedString::from(label))
+        .tooltip(tip(format!("{}: {}", risk.object.name, risk.title)))
+        .flex()
+        .items_center()
+        .gap(look.grid(2))
+        .text_sm()
+        .child(risk_mark(risk.level, cx))
+        .child(div().flex_1().min_w_0().child(SharedString::from(format!(
+            "{}: {}",
+            risk.object.name, risk.title
+        ))))
+        .child(tag(if risk.online { "Online" } else { "Offline" }, cx))
+        .when(risk.recompile, |this| this.child(tag("Recompile", cx)))
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(look.c(|p| p.text_faint))
+                .child(SharedString::from(risk.code.clone())),
+        )
+}
+
+impl MigrationScreen {
+    /// The title of a step and its tags.
+    fn step_words(&self, step: Step) -> (String, Vec<&'static str>) {
+        match step {
+            Step::Script(i) => {
+                let script = &self.scripts[i];
+                let state = if script.generated {
+                    "Generated"
+                } else {
+                    "Edited"
+                };
+                (script.name.clone(), vec!["Online", state])
+            }
+            Step::Section(i) => {
+                let kind = (self.migration.as_ref())
+                    .and_then(|m| m.sections.get(i))
+                    .map_or(SectionKind::Offline, |s| s.kind);
+                let when = if kind == SectionKind::Offline {
+                    "Offline"
+                } else {
+                    "Online"
+                };
+                (section_title(kind).to_string(), vec![when])
+            }
+        }
+    }
+
+    fn step_row(&self, at: usize, step: Step, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let (title, tags) = self.step_words(step);
+        let done = self.done.contains(&at);
+        let selected = self.cursor == Some(at);
+        let label = format!("Step {}: {title}, {}", at + 1, tags.join(", "));
+        div()
+            .id(ElementId::NamedInteger("step".into(), at as u64))
+            .test_support()
+            .role(Role::ListItem)
+            .aria_label(SharedString::from(label))
+            .aria_selected(selected)
+            .tooltip(tip(title.clone()))
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .px(look.grid(2))
+            .h(look.grid(8))
+            .rounded(look.grid(1))
+            .cursor_pointer()
+            .when(selected, |this| this.bg(look.c(|p| p.selection)))
+            .when(!selected, |this| this.hover(|s| s.bg(look.c(|p| p.hover))))
+            .on_click(cx.listener(move |this, _, w, cx| {
+                this.open_step(at, w, cx);
+                w.focus(&this.focus, cx);
+            }))
+            .child(
+                Checkbox::new(ElementId::NamedInteger("step-done".into(), at as u64))
+                    .checked(done)
+                    .accessibility_label(SharedString::from(format!("Step {} done", at + 1)))
+                    .on_click(cx.listener(move |this, _: &bool, _, cx| this.toggle_done(at, cx))),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(look.grid(5))
+                    .text_xs()
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(SharedString::from(format!("{}", at + 1))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .when(done, |this| {
+                        this.text_color(look.c(|p| p.text_muted)).line_through()
+                    })
+                    .child(SharedString::from(title.clone())),
+            )
+            .children(tags.into_iter().map(|t| tag(t, cx)))
+            .into_any_element()
+    }
+
+    fn checklist(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        if let Some(failure) = &self.failure {
+            return quiet(failure.clone(), cx).into_any_element();
+        }
+        if self.migration.is_none() {
+            let text = if self.loading {
+                "Planning…"
+            } else {
+                "Pick what to migrate from and to."
+            };
+            return quiet(text, cx).into_any_element();
+        }
+        let rows: Vec<AnyElement> = (self.steps.iter().copied().enumerate())
+            .map(|(at, step)| self.step_row(at, step, cx))
+            .collect();
+        let empty = rows.is_empty();
+        div()
+            .id("migration-steps-panel")
+            .size_full()
+            .overflow_y_scroll()
+            .p(look.grid(3))
+            .flex()
+            .flex_col()
+            .gap(look.grid(3))
+            .children(self.risks(cx))
+            .child(
+                div()
+                    .id("migration-steps")
+                    .test_support()
+                    .key_context(GRID)
+                    .track_focus(&self.focus)
+                    .role(Role::List)
+                    .aria_label("Steps")
+                    .on_action(cx.listener(|this, _: &CellUp, w, cx| this.step_by(-1, w, cx)))
+                    .on_action(cx.listener(|this, _: &CellDown, w, cx| this.step_by(1, w, cx)))
+                    .on_action(cx.listener(|this, _: &CellFirst, w, cx| this.open_step(0, w, cx)))
+                    .on_action(cx.listener(|this, _: &CellLast, w, cx| {
+                        let last = this.steps.len().saturating_sub(1);
+                        this.open_step(last, w, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &CellToggle, _, cx| {
+                        if let Some(at) = this.cursor {
+                            this.toggle_done(at, cx);
+                        }
+                    }))
+                    .on_action(cx.listener(|this, _: &CellEdit, w, cx| this.focus_editor(w, cx)))
+                    .flex()
+                    .flex_col()
+                    .gap(look.grid(1))
+                    .child(caption("Steps", cx))
+                    .when(empty, |this| {
+                        this.child(quiet("Nothing to do. The two schemas are the same.", cx))
+                    })
+                    .children(rows),
+            )
+            .children(self.run_view(cx))
+            .into_any_element()
+    }
+
+    fn run_view(&self, cx: &App) -> Option<AnyElement> {
+        let look = *Look::global(cx);
+        let body: AnyElement = match &self.run {
+            Run::Idle => return None,
+            Run::Running => quiet("Running… this can take a few minutes.", cx).into_any_element(),
+            Run::Failed(message) => div()
+                .text_sm()
+                .text_color(look.c(|p| p.removed))
+                .child(SharedString::from(message.clone()))
+                .into_any_element(),
+            Run::Done(simulation) => div()
+                .flex()
+                .flex_col()
+                .gap(look.grid(1))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .child(if simulation.passed {
+                            "Every step passed."
+                        } else {
+                            "A step failed."
+                        }),
+                )
+                .children(simulation.steps.iter().map(|step| run_step(step, cx)))
+                .into_any_element(),
+        };
+        Some(
+            div()
+                .id("migration-run")
+                .test_support()
+                .role(Role::Status)
+                .aria_label("Test run")
+                .flex()
+                .flex_col()
+                .gap(look.grid(1))
+                .child(caption("Test run", cx))
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    fn editor_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let Some(step) = self.editor_for else {
+            return quiet("Pick a step to read it.", cx).into_any_element();
+        };
+        let (title, readonly) = match step {
+            Step::Script(i) => (self.scripts[i].name.clone(), false),
+            Step::Section(i) => {
+                let kind = self
+                    .migration
+                    .as_ref()
+                    .and_then(|m| m.sections.get(i))
+                    .map(|s| s.kind);
+                (kind.map_or("Section", section_title).to_string(), true)
+            }
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .px(look.grid(4))
+                    .pt(look.grid(3))
+                    .flex()
+                    .items_center()
+                    .gap(look.grid(2))
+                    .child(
+                        div()
+                            .id("step-title")
+                            .test_support()
+                            .role(Role::Heading)
+                            .aria_label(SharedString::from(title.clone()))
+                            .flex_1()
+                            .min_w_0()
+                            .text_lg()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(SharedString::from(title)),
+                    )
+                    .when(readonly, |this| this.child(tag("Read only", cx))),
+            )
+            .child(
+                div().flex_1().min_h_0().p(look.grid(2)).child(
+                    Editor::new(&self.editor)
+                        .aria_label(if readonly {
+                            "Text of the section"
+                        } else {
+                            "Text of the script"
+                        })
+                        .readonly(readonly)
+                        .h_full()
+                        .bordered(false),
+                ),
+            )
+            .into_any_element()
+    }
+}
+
+fn run_step(step: &SimulationStep, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let (mark, color, word) = if step.passed {
+        (IconName::CircleCheck, look.c(|p| p.added), "passed")
+    } else {
+        (IconName::CircleX, look.c(|p| p.removed), "failed")
+    };
+    let label = match &step.message {
+        Some(message) => format!("{} {word}: {message}", step.name),
+        None => format!("{} {word}", step.name),
+    };
+    div()
+        .id(SharedString::from(format!("run-{}", step.name)))
+        .role(Role::ListItem)
+        .aria_label(SharedString::from(label))
+        .flex()
+        .items_center()
+        .gap(look.grid(2))
+        .text_sm()
+        .child(
+            gpui_kit::component::Icon::new(mark)
+                .size(look.grid(4))
+                .text_color(color),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(step.name.clone())),
+        )
+        .children(step.message.clone().map(|m| {
+            div()
+                .text_xs()
+                .text_color(look.c(|p| p.text_muted))
+                .truncate()
+                .child(SharedString::from(m))
+        }))
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(look.c(|p| p.text_muted))
+                .child(SharedString::from(format!("{} ms", step.elapsed_ms))),
+        )
+}
+
+impl Render for MigrationScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let scale = f32::from(look.scale) / 100.0;
+        let narrow = window.viewport_size().width < px(NARROW_PX * scale);
+        let checklist = self.checklist(cx);
+        let editor = self.editor_view(cx);
+        div()
+            .id("migration")
+            .test_support()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.header(cx))
+            .children(self.notice.clone().map(|text| {
+                div()
+                    .id("migration-notice")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(SharedString::from(text.clone()))
+                    .px(look.grid(4))
+                    .py(look.grid(2))
+                    .text_sm()
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(SharedString::from(text))
+            }))
+            .children(self.blockers(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(narrow, |this| this.flex_col())
+                    .child(
+                        div()
+                            .when(!narrow, |this| this.flex_none())
+                            .when(narrow, |this| this.flex_1().min_h_0().w_full().border_b_1())
+                            .when(!narrow, |this| this.w(look.grid(110)).h_full().border_r_1())
+                            .border_color(look.c(|p| p.border))
+                            .bg(look.c(|p| p.surface))
+                            .child(checklist),
+                    )
+                    .child(div().flex_1().min_w_0().min_h_0().child(editor)),
+            )
+    }
+}

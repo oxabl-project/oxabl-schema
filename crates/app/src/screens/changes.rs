@@ -1,25 +1,1087 @@
-//! The changes of the working copy, or between two versions.
-//!
-//! Interface: `ChangesScreen::new(session, window, cx)`; the shell renders it in its
-//! content area.
+//! The changes of the working copy, or between any two versions.
 
+use std::rc::Rc;
+
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::diff::{Diff, DiffHunkSeparator, DiffMode, DiffState};
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Window};
+use gpui_kit::{
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, Role, ScrollStrategy,
+    SharedString, Subscription, UniformListScrollHandle, Window, div, px, uniform_list,
+};
+use oxabl_schema_api::{
+    ChangeKind, Command, Edit, ObjectChange, ObjectKind, ObjectName, RenameHint, Reply,
+    SchemaChanges, VersionInfo, VersionRef,
+};
 
-use crate::session::Session;
+use crate::actions::{CellDown, CellFirst, CellLast, CellUp, GRID};
+use crate::session::{Session, Show};
+use crate::theme::Look;
+use crate::widgets::version_pick::{self, OnPick};
+use crate::widgets::{caption, change_mark, change_word, count, icon_button, quiet, text_diff};
+
+/// Below this width the details go under the list.
+const NARROW_PX: f32 = 900.0;
+/// The most suggested renames that show at once.
+const SUGGESTIONS_SHOWN: usize = 3;
+/// The most renames that the person may accept or dismiss.
+const RENAMES_MAX: usize = 1_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    Fields,
+    Text,
+}
+
+/// One line of the tree: a table or sequence, or one of its fields or indexes.
+#[derive(Debug, Clone)]
+struct Row {
+    top: usize,
+    member: Option<usize>,
+    name: SharedString,
+    kind: ChangeKind,
+    detail: SharedString,
+}
 
 pub struct ChangesScreen {
-    _session: Entity<Session>,
+    session: Entity<Session>,
+    from: VersionRef,
+    to: VersionRef,
+    renames: Vec<RenameHint>,
+    dismissed: Vec<RenameHint>,
+    changes: Option<Rc<SchemaChanges>>,
+    rows: Rc<Vec<Row>>,
+    cursor: Option<usize>,
+    loading: bool,
+    failure: Option<String>,
+    view: View,
+    diff: Entity<DiffState>,
+    diff_top: Option<usize>,
+    /// Whether the diff has the colors of the dark theme.
+    diff_dark: bool,
+    versions: Rc<Vec<VersionInfo>>,
+    revision: Option<u64>,
+    request: u64,
+    focus: FocusHandle,
+    scroll: UniformListScrollHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for ChangesScreen {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
 }
 
 impl ChangesScreen {
-    pub fn new(session: Entity<Session>, _: &mut Window, _: &mut Context<Self>) -> Self {
-        ChangesScreen { _session: session }
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let highlighter = text_diff::highlighter(cx);
+        let diff = cx.new(|cx| {
+            DiffState::new(Vec::new(), cx)
+                .with_mode(DiffMode::Split)
+                .with_context_lines(Some(3))
+                .with_syntax_highlighter(move |language, text| highlighter(language, text))
+        });
+        let subscriptions = vec![cx.observe_in(&session, window, |this, _, window, cx| {
+            this.session_changed(window, cx)
+        })];
+        let mut screen = ChangesScreen {
+            session,
+            from: VersionRef::Head,
+            to: VersionRef::Draft,
+            renames: Vec::new(),
+            dismissed: Vec::new(),
+            changes: None,
+            rows: Rc::new(Vec::new()),
+            cursor: None,
+            loading: false,
+            failure: None,
+            view: View::Fields,
+            diff,
+            diff_top: None,
+            diff_dark: cx.theme().is_dark(),
+            versions: Rc::new(Vec::new()),
+            revision: None,
+            request: 0,
+            focus: cx.focus_handle(),
+            scroll: UniformListScrollHandle::new(),
+            _subscriptions: subscriptions,
+        };
+        screen.session_changed(window, cx);
+        screen
+    }
+
+    /// Compares `from` with `to`, with no renames.
+    pub fn compare(
+        &mut self,
+        from: VersionRef,
+        to: VersionRef,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if from != self.from || to != self.to {
+            self.renames.clear();
+            self.dismissed.clear();
+            self.cursor = None;
+        }
+        self.from = from;
+        self.to = to;
+        self.reload(window, cx);
+    }
+
+    #[must_use]
+    pub fn sides(&self) -> (&VersionRef, &VersionRef) {
+        (&self.from, &self.to)
+    }
+
+    #[must_use]
+    pub fn changes(&self) -> Option<&SchemaChanges> {
+        self.changes.as_deref()
+    }
+
+    /// Moves to the next or the previous change.
+    pub fn step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let last = self.rows.len() - 1;
+        let next = match self.cursor {
+            None if delta < 0 => last,
+            None => 0,
+            Some(at) => at.saturating_add_signed(delta).min(last),
+        };
+        self.select(next, window, cx);
+    }
+
+    fn session_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let revision = self.session.read(cx).project.as_ref().map(|p| p.revision);
+        if revision == self.revision {
+            return;
+        }
+        self.revision = revision;
+        if revision.is_none() {
+            self.changes = None;
+            self.rows = Rc::new(Vec::new());
+            self.versions = Rc::new(Vec::new());
+            cx.notify();
+            return;
+        }
+        self.reload(window, cx);
+    }
+
+    fn reload(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).project.is_none() {
+            return;
+        }
+        self.request = self.request.wrapping_add(1);
+        let request = self.request;
+        self.loading = true;
+        self.failure = None;
+        let command = Command::Compare {
+            from: self.from.clone(),
+            to: self.to.clone(),
+            renames: self.renames.clone(),
+        };
+        let this = cx.entity().downgrade();
+        let versions = this.clone();
+        self.session.update(cx, |session, cx| {
+            session.send(Command::Versions, cx, move |_, reply, cx| {
+                if let Reply::Versions(list) = reply {
+                    versions
+                        .update(cx, |screen, cx| {
+                            screen.versions = Rc::new(list);
+                            cx.notify();
+                        })
+                        .ok();
+                }
+            });
+            session.try_send(command, cx, move |_, reply, cx| {
+                let reply = reply.map_err(|failure| failure.message);
+                this.update(cx, |screen, cx| screen.compared(request, reply, cx))
+                    .ok();
+            });
+        });
+        cx.notify();
+    }
+
+    fn compared(&mut self, request: u64, reply: Result<Reply, String>, cx: &mut Context<Self>) {
+        if request != self.request {
+            return;
+        }
+        self.loading = false;
+        match reply {
+            Ok(Reply::Changes(changes)) => {
+                self.rows = Rc::new(rows(&changes));
+                self.changes = Some(Rc::new(changes));
+                self.cursor = self
+                    .cursor
+                    .filter(|at| *at < self.rows.len())
+                    .or((!self.rows.is_empty()).then_some(0));
+                self.diff_top = None;
+                self.sync_diff(cx);
+            }
+            Ok(_) => {}
+            Err(message) => {
+                self.failure = Some(message);
+                self.changes = None;
+                self.rows = Rc::new(Vec::new());
+            }
+        }
+        cx.notify();
+    }
+
+    fn select(&mut self, at: usize, _: &mut Window, cx: &mut Context<Self>) {
+        if at >= self.rows.len() {
+            return;
+        }
+        self.cursor = Some(at);
+        self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+        self.sync_diff(cx);
+        cx.notify();
+    }
+
+    fn current(&self) -> Option<(&ObjectChange, Option<&ObjectChange>)> {
+        let row = self.rows.get(self.cursor?)?;
+        let top = self.changes.as_ref()?.objects.get(row.top)?;
+        let member = row.member.and_then(|m| top.members.get(m));
+        Some((top, member))
+    }
+
+    fn sync_diff(&mut self, cx: &mut Context<Self>) {
+        let top = self.cursor.and_then(|at| self.rows.get(at)).map(|r| r.top);
+        if top == self.diff_top {
+            return;
+        }
+        self.diff_top = top;
+        let file = self.current().and_then(|(object, _)| {
+            text_diff::file(
+                &object.object.name,
+                object.old_df.as_deref(),
+                object.new_df.as_deref(),
+            )
+        });
+        self.diff.update(cx, |diff, cx| {
+            diff.set_files(file.into_iter().collect::<Vec<_>>(), cx)
+        });
+    }
+
+    fn follow_theme(&mut self, cx: &mut Context<Self>) {
+        let dark = cx.theme().is_dark();
+        if dark == self.diff_dark {
+            return;
+        }
+        self.diff_dark = dark;
+        let highlighter = text_diff::highlighter(cx);
+        self.diff.update(cx, |diff, cx| {
+            diff.set_syntax_highlighter(move |language, text| highlighter(language, text), cx);
+        });
+    }
+
+    fn swap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        std::mem::swap(&mut self.from, &mut self.to);
+        self.renames.clear();
+        self.dismissed.clear();
+        self.reload(window, cx);
+    }
+
+    fn accept(&mut self, hint: RenameHint, window: &mut Window, cx: &mut Context<Self>) {
+        if self.renames.len() < RENAMES_MAX && !self.renames.contains(&hint) {
+            self.renames.push(hint);
+        }
+        self.reload(window, cx);
+    }
+
+    fn dismiss_hint(&mut self, hint: RenameHint, cx: &mut Context<Self>) {
+        if self.dismissed.len() < RENAMES_MAX {
+            self.dismissed.push(hint);
+        }
+        cx.notify();
+    }
+
+    fn forget(&mut self, hint: &RenameHint, window: &mut Window, cx: &mut Context<Self>) {
+        self.renames.retain(|r| r != hint);
+        self.reload(window, cx);
+    }
+
+    fn suggestions(&self) -> Vec<RenameHint> {
+        let Some(changes) = &self.changes else {
+            return Vec::new();
+        };
+        (changes.likely_renames.iter())
+            .filter(|hint| !self.dismissed.contains(hint))
+            .cloned()
+            .collect()
+    }
+
+    /// Makes the working copy hold the old text of the object in view.
+    pub fn discard_current(&mut self, cx: &mut Context<Self>) {
+        if self.to != VersionRef::Draft {
+            return;
+        }
+        let Some((top, member)) = self.current() else {
+            return;
+        };
+        let edits = discard(top, member);
+        if edits.is_empty() {
+            return;
+        }
+        self.session
+            .update(cx, |session, cx| session.edit(edits, cx));
+    }
+
+    fn plan(&mut self, cx: &mut Context<Self>) {
+        let show = Show::Plan {
+            from: self.from.clone(),
+            to: self.to.clone(),
+            renames: self.renames.clone(),
+        };
+        self.session
+            .update(cx, |session, cx| session.show(show, cx));
+    }
+}
+
+fn rows(changes: &SchemaChanges) -> Vec<Row> {
+    let total: usize = changes.objects.iter().map(|o| 1 + o.members.len()).sum();
+    let mut out = Vec::with_capacity(total);
+    for (top, object) in changes.objects.iter().enumerate() {
+        let fields = object
+            .members
+            .iter()
+            .filter(|m| m.object.kind == ObjectKind::Field);
+        let indexes = object.members.len() - fields.clone().count();
+        let fields = fields.count();
+        let mut detail = Vec::new();
+        if fields > 0 {
+            detail.push(plural(fields, "field", "fields"));
+        }
+        if indexes > 0 {
+            detail.push(plural(indexes, "index", "indexes"));
+        }
+        out.push(Row {
+            top,
+            member: None,
+            name: shown_name(object).into(),
+            kind: object.kind.unwrap_or(ChangeKind::Changed),
+            detail: detail.join(" · ").into(),
+        });
+        for (at, member) in object.members.iter().enumerate() {
+            out.push(Row {
+                top,
+                member: Some(at),
+                name: shown_name(member).into(),
+                kind: member.kind.unwrap_or(ChangeKind::Changed),
+                detail: kind_word(member.object.kind).into(),
+            });
+        }
+    }
+    out
+}
+
+fn shown_name(object: &ObjectChange) -> String {
+    match &object.old_name {
+        Some(old) => format!("{old} → {}", object.object.name),
+        None => object.object.name.clone(),
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{} {many}", count(n as u64))
+    }
+}
+
+fn kind_word(kind: ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Sequence => "sequence",
+        ObjectKind::Table => "table",
+        ObjectKind::Field => "field",
+        ObjectKind::Index => "index",
+    }
+}
+
+/// The edits that give the working copy the old text of an object back.
+fn discard(top: &ObjectChange, member: Option<&ObjectChange>) -> Vec<Edit> {
+    if let Some(member) = member
+        && member.kind == Some(ChangeKind::Added)
+    {
+        return vec![Edit::Remove {
+            object: member.object.clone(),
+        }];
+    }
+    let object = top.object.clone();
+    match (top.kind, &top.old_df, &top.old_name) {
+        (Some(ChangeKind::Added), _, _) => vec![Edit::Remove { object }],
+        (Some(ChangeKind::Removed), Some(df), _) => vec![Edit::Add { df: df.clone() }],
+        (Some(ChangeKind::Renamed), Some(df), Some(old)) => {
+            let back = ObjectName {
+                name: old.clone(),
+                ..object.clone()
+            };
+            vec![
+                Edit::Rename {
+                    object,
+                    new_name: old.clone(),
+                },
+                Edit::Replace {
+                    object: back,
+                    df: df.clone(),
+                },
+            ]
+        }
+        (_, Some(df), _) => vec![Edit::Replace {
+            object,
+            df: df.clone(),
+        }],
+        _ => Vec::new(),
+    }
+}
+
+impl ChangesScreen {
+    fn pick_handlers(&self, cx: &mut Context<Self>) -> (OnPick, OnPick) {
+        let this = cx.entity().downgrade();
+        let pick_from: OnPick = {
+            let this = this.clone();
+            Rc::new(move |side, window, cx| {
+                this.update(cx, |s, cx| s.compare(side, s.to.clone(), window, cx))
+                    .ok();
+            })
+        };
+        let pick_to: OnPick = Rc::new(move |side, window, cx| {
+            this.update(cx, |s, cx| s.compare(s.from.clone(), side, window, cx))
+                .ok();
+        });
+        (pick_from, pick_to)
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let (pick_from, pick_to) = self.pick_handlers(cx);
+        div()
+            .id("changes-header")
+            .test_support()
+            .role(Role::Toolbar)
+            .aria_label("Compare")
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(look.grid(2))
+            .px(look.grid(4))
+            .py(look.grid(3))
+            .border_b_1()
+            .border_color(look.c(|p| p.border))
+            .child(caption("From", cx))
+            .child(version_pick::picker(
+                "changes-from",
+                "From",
+                &self.from,
+                &self.versions,
+                pick_from,
+            ))
+            .child(
+                icon_button(
+                    "changes-swap",
+                    gpui_kit::assets::IconName::ArrowLeftRight,
+                    "Swap",
+                )
+                .on_click(cx.listener(|this, _, w, cx| this.swap(w, cx))),
+            )
+            .child(caption("To", cx))
+            .child(version_pick::picker(
+                "changes-to",
+                "To",
+                &self.to,
+                &self.versions,
+                pick_to,
+            ))
+            .child(div().flex_1())
+            .child(self.totals(cx))
+            .child(
+                Button::new("changes-plan")
+                    .ghost()
+                    .small()
+                    .label("Plan migration")
+                    .disabled(self.rows.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.plan(cx))),
+            )
+    }
+
+    fn totals(&self, cx: &App) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let text = match &self.changes {
+            _ if self.loading => "Comparing…".to_string(),
+            None => String::new(),
+            Some(changes) => {
+                let of = |kind| {
+                    (changes.objects.iter())
+                        .filter(|o| o.kind.unwrap_or(ChangeKind::Changed) == kind)
+                        .count()
+                };
+                let parts = [
+                    (of(ChangeKind::Added), "added"),
+                    (of(ChangeKind::Changed), "changed"),
+                    (of(ChangeKind::Renamed), "renamed"),
+                    (of(ChangeKind::Removed), "removed"),
+                ];
+                let words: Vec<String> = (parts.iter())
+                    .filter(|(n, _)| *n > 0)
+                    .map(|(n, word)| format!("{} {word}", count(*n as u64)))
+                    .collect();
+                words.join(" · ")
+            }
+        };
+        div()
+            .id("changes-totals")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(SharedString::from(text.clone()))
+            .text_xs()
+            .text_color(look.c(|p| p.text_muted))
+            .child(SharedString::from(text))
+    }
+}
+
+impl ChangesScreen {
+    fn renames_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let look = *Look::global(cx);
+        let suggestions = self.suggestions();
+        if suggestions.is_empty() && self.renames.is_empty() {
+            return None;
+        }
+        let more = suggestions.len().saturating_sub(SUGGESTIONS_SHOWN);
+        let bar = div()
+            .id("renames")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Renames")
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(look.grid(1))
+            .p(look.grid(2))
+            .border_b_1()
+            .border_color(look.c(|p| p.border))
+            .bg(look.c(|p| p.surface))
+            .children(
+                suggestions
+                    .into_iter()
+                    .take(SUGGESTIONS_SHOWN)
+                    .enumerate()
+                    .map(|(at, hint)| self.suggestion(at, hint, cx)),
+            )
+            .when(more > 0, |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(look.c(|p| p.text_muted))
+                        .child(SharedString::from(format!("{more} more after these."))),
+                )
+            })
+            .children(
+                self.renames
+                    .iter()
+                    .enumerate()
+                    .map(|(at, hint)| self.accepted(at, hint, cx)),
+            );
+        Some(bar.into_any_element())
+    }
+
+    fn suggestion(&self, at: usize, hint: RenameHint, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let question = match hint.object.kind {
+            ObjectKind::Table => "Same table?",
+            ObjectKind::Sequence => "Same sequence?",
+            ObjectKind::Field => "Same field?",
+            ObjectKind::Index => "Same index?",
+        };
+        let text = format!("{question} {} → {}", hint.object.name, hint.new_name);
+        let yes = hint.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .text_sm()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(text.clone())),
+            )
+            .child(
+                Button::new(ElementId::NamedInteger("rename-yes".into(), at as u64))
+                    .small()
+                    .primary()
+                    .label("Yes, renamed")
+                    .accessibility_label(SharedString::from(format!("{text} Yes")))
+                    .on_click(cx.listener(move |this, _, w, cx| this.accept(yes.clone(), w, cx))),
+            )
+            .child(
+                Button::new(ElementId::NamedInteger("rename-no".into(), at as u64))
+                    .small()
+                    .ghost()
+                    .label("No")
+                    .accessibility_label(SharedString::from(format!("{text} No")))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.dismiss_hint(hint.clone(), cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn accepted(&self, at: usize, hint: &RenameHint, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let text = format!("Renamed: {} → {}", hint.object.name, hint.new_name);
+        let hint = hint.clone();
+        div()
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .text_sm()
+            .text_color(look.c(|p| p.text_muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(text.clone())),
+            )
+            .child(
+                Button::new(ElementId::NamedInteger("rename-undo".into(), at as u64))
+                    .small()
+                    .ghost()
+                    .label("Not a rename")
+                    .accessibility_label(SharedString::from(format!("{text}. Not a rename")))
+                    .on_click(cx.listener(move |this, _, w, cx| this.forget(&hint, w, cx))),
+            )
+            .into_any_element()
+    }
+}
+
+fn tree_row(
+    row: &Row,
+    index: usize,
+    selected: bool,
+    focused: bool,
+    cx: &App,
+) -> impl IntoElement + StatefulInteractiveElement + use<> {
+    let look = *Look::global(cx);
+    let indent = if row.member.is_some() { 6 } else { 1 };
+    let label = format!("{}, {}", row.name, change_word(row.kind));
+    div()
+        .id(ElementId::NamedInteger("change".into(), index as u64))
+        .test_support()
+        .role(Role::TreeItem)
+        .aria_label(SharedString::from(label))
+        .aria_selected(selected)
+        .w_full()
+        .h(look.grid(7))
+        .min_w_0()
+        .overflow_hidden()
+        .pl(look.grid(indent))
+        .pr(look.grid(2))
+        .flex()
+        .items_center()
+        .gap(look.grid(2))
+        .rounded(look.grid(1))
+        .text_sm()
+        .cursor_pointer()
+        .when(selected, |this| this.bg(look.c(|p| p.selection)))
+        .when(selected && focused, |this| {
+            this.border_1().border_color(look.c(|p| p.accent))
+        })
+        .when(!selected, |this| this.hover(|s| s.bg(look.c(|p| p.hover))))
+        .child(change_mark(row.kind, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .when(row.member.is_none(), |this| {
+                    this.font_weight(gpui_kit::FontWeight::MEDIUM)
+                })
+                .child(row.name.clone()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(look.c(|p| p.text_muted))
+                .child(row.detail.clone()),
+        )
+}
+
+impl ChangesScreen {
+    fn tree(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let rows = self.rows.clone();
+        let cursor = self.cursor;
+        let focused = self.focus.contains_focused(window, cx);
+        let this = cx.entity().downgrade();
+        let list = uniform_list("changes-list", rows.len(), move |range, _, cx| {
+            range
+                .map(|index| {
+                    let this = this.clone();
+                    tree_row(&rows[index], index, cursor == Some(index), focused, cx).on_click(
+                        move |_, window, cx| {
+                            this.update(cx, |screen, cx| {
+                                screen.select(index, window, cx);
+                                window.focus(&screen.focus, cx);
+                            })
+                            .ok();
+                        },
+                    )
+                })
+                .collect()
+        })
+        .track_scroll(&self.scroll)
+        .flex_1()
+        .p(look.grid(1));
+        let empty = match (&self.failure, &self.changes) {
+            (Some(failure), _) => Some(failure.clone()),
+            (None, Some(_)) if self.rows.is_empty() => Some("No changes.".to_string()),
+            (None, None) if self.loading => Some("Comparing…".to_string()),
+            _ => None,
+        };
+        div()
+            .id("changes-tree")
+            .test_support()
+            .key_context(GRID)
+            .track_focus(&self.focus)
+            .role(Role::Tree)
+            .aria_label("Changed objects")
+            .size_full()
+            .flex()
+            .flex_col()
+            .on_action(cx.listener(|this, _: &CellUp, w, cx| this.step(-1, w, cx)))
+            .on_action(cx.listener(|this, _: &CellDown, w, cx| this.step(1, w, cx)))
+            .on_action(cx.listener(|this, _: &CellFirst, w, cx| this.select(0, w, cx)))
+            .on_action(cx.listener(|this, _: &CellLast, w, cx| {
+                let last = this.rows.len().saturating_sub(1);
+                this.select(last, w, cx);
+            }))
+            .children(empty.map(|text| quiet(text, cx)))
+            .child(list)
+            .into_any_element()
+    }
+}
+
+impl ChangesScreen {
+    fn details(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let Some((top, member)) = self.current() else {
+            return quiet("Pick a change.", cx).into_any_element();
+        };
+        let shown = member.unwrap_or(top);
+        let title = format!("{} {}", kind_word(shown.object.kind), shown_name(shown));
+        let can_discard = self.to == VersionRef::Draft;
+        let tab = usize::from(self.view == View::Text);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .px(look.grid(4))
+                    .pt(look.grid(3))
+                    .flex()
+                    .items_center()
+                    .gap(look.grid(2))
+                    .child(change_mark(shown.kind.unwrap_or(ChangeKind::Changed), cx))
+                    .child(
+                        div()
+                            .id("change-title")
+                            .test_support()
+                            .role(Role::Heading)
+                            .aria_label(SharedString::from(title.clone()))
+                            .flex_1()
+                            .min_w_0()
+                            .text_lg()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(SharedString::from(title)),
+                    )
+                    .when(can_discard, |this| {
+                        this.child(
+                            Button::new("change-discard")
+                                .ghost()
+                                .small()
+                                .icon(IconName::Undo2)
+                                .label("Discard")
+                                .tooltip("Put back the old one in the working copy")
+                                .on_click(cx.listener(|this, _, _, cx| this.discard_current(cx))),
+                        )
+                    }),
+            )
+            .child(
+                div().flex_none().px(look.grid(3)).pt(look.grid(2)).child(
+                    TabBar::new("change-tabs")
+                        .underline()
+                        .small()
+                        .selected_index(tab)
+                        .child(Tab::new().label("Fields").aria_label("Fields"))
+                        .child(Tab::new().label("Text").aria_label("Text"))
+                        .on_click(cx.listener(|this, at: &usize, _, cx| {
+                            this.view = if *at == 1 { View::Text } else { View::Fields };
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(div().flex_1().min_h_0().child(match self.view {
+                View::Fields => attribute_view(top, member, cx),
+                View::Text => self.text_view(cx),
+            }))
+            .into_any_element()
+    }
+
+    fn text_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let split = self.diff.read(cx).mode() == DiffMode::Split;
+        let has_file = !self.diff.read(cx).files().is_empty();
+        if !has_file {
+            return quiet("No text.", cx).into_any_element();
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .px(look.grid(4))
+                    .py(look.grid(1))
+                    .flex()
+                    .justify_end()
+                    .child(
+                        Button::new("diff-mode")
+                            .ghost()
+                            .small()
+                            .label(if split { "Unified" } else { "Side by side" })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let mode = if split {
+                                    DiffMode::Unified
+                                } else {
+                                    DiffMode::Split
+                                };
+                                this.diff.update(cx, |diff, cx| diff.set_mode(mode, cx));
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("change-text")
+                    .test_support()
+                    .role(Role::Document)
+                    .aria_label("Text before and after")
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        Diff::new(&self.diff)
+                            .size_full()
+                            .header_visible(false)
+                            .hunk_separator(DiffHunkSeparator::Simple),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+fn attribute_view(top: &ObjectChange, member: Option<&ObjectChange>, cx: &App) -> AnyElement {
+    let look = *Look::global(cx);
+    let groups: Vec<&ObjectChange> = match member {
+        Some(member) => vec![member],
+        None => std::iter::once(top).chain(top.members.iter()).collect(),
+    };
+    let lines: usize = groups.iter().map(|g| g.attributes.len() + 1).sum();
+    let mut list = div()
+        .id("change-fields")
+        .test_support()
+        .role(Role::Table)
+        .aria_label("Attributes before and after")
+        .size_full()
+        .overflow_y_scroll()
+        .p(look.grid(4))
+        .flex()
+        .flex_col()
+        .gap(look.grid(1));
+    list = list.child(attribute_header(cx));
+    let mut at = 0;
+    for group in groups {
+        list = list.child(group_line(group, cx));
+        let only_members = group.kind.is_none() && !group.members.is_empty();
+        if group.attributes.is_empty() && !only_members {
+            let text = match group.kind {
+                Some(ChangeKind::Added) => "New. See Text for its definition.",
+                Some(ChangeKind::Removed) => "Removed. See Text for what it was.",
+                Some(ChangeKind::Renamed) => "Only the name changed.",
+                _ => "No attribute changed.",
+            };
+            list = list.child(
+                div()
+                    .pl(look.grid(6))
+                    .text_xs()
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(text),
+            );
+        }
+        for change in &group.attributes {
+            list = list.child(attribute_line(at, change, cx));
+            at += 1;
+        }
+    }
+    assert!(at < lines.max(1));
+    list.into_any_element()
+}
+
+fn attribute_header(cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    div()
+        .flex()
+        .gap(look.grid(3))
+        .pb(look.grid(1))
+        .border_b_1()
+        .border_color(look.c(|p| p.border))
+        .text_xs()
+        .text_color(look.c(|p| p.text_muted))
+        .child(
+            div()
+                .w(look.grid(36))
+                .flex_none()
+                .pl(look.grid(6))
+                .child("Attribute"),
+        )
+        .child(div().flex_1().min_w_0().child("Before"))
+        .child(div().flex_1().min_w_0().child("After"))
+}
+
+fn group_line(group: &ObjectChange, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    div()
+        .pt(look.grid(2))
+        .flex()
+        .items_center()
+        .gap(look.grid(2))
+        .text_sm()
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .child(change_mark(group.kind.unwrap_or(ChangeKind::Changed), cx))
+        .child(SharedString::from(format!(
+            "{} {}",
+            kind_word(group.object.kind),
+            shown_name(group)
+        )))
+}
+
+fn attribute_line(
+    at: usize,
+    change: &oxabl_schema_api::AttributeChange,
+    cx: &App,
+) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let old = change.old.as_deref().map(plain);
+    let new = change.new.as_deref().map(plain);
+    let said = |value: &Option<String>| value.clone().unwrap_or_else(|| "none".to_string());
+    let label = format!("{}: {} → {}", change.keyword, said(&old), said(&new));
+    div()
+        .id(ElementId::NamedInteger("attribute".into(), at as u64))
+        .test_support()
+        .role(Role::Row)
+        .aria_label(SharedString::from(label))
+        .flex()
+        .items_center()
+        .gap(look.grid(3))
+        .text_sm()
+        .child(
+            div()
+                .w(look.grid(36))
+                .flex_none()
+                .pl(look.grid(6))
+                .flex()
+                .gap(look.grid(1))
+                .child(SharedString::from(change.keyword.clone()))
+                .when(change.physical, |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(look.c(|p| p.text_muted))
+                            .child("storage"),
+                    )
+                }),
+        )
+        .child(attribute_value(old, look.c(|p| p.removed), cx))
+        .child(attribute_value(new, look.c(|p| p.added), cx))
+}
+
+/// An attribute value as a person reads it: without the quotes of the `.df`
+/// text, and `none` in a quiet color when there is none.
+fn attribute_value(value: Option<String>, color: gpui_kit::Hsla, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let mono = gpui_kit::component::ActiveTheme::theme(cx)
+        .mono_font_family
+        .clone();
+    let cell = div().flex_1().min_w_0().px(look.grid(1)).truncate();
+    match value {
+        Some(text) => cell
+            .font_family(mono)
+            .text_color(color)
+            .child(SharedString::from(text)),
+        None => cell
+            .italic()
+            .text_color(look.c(|p| p.text_muted))
+            .child("none"),
+    }
+}
+
+/// A `.df` value without its quotes, so that `"A ""B"""` reads `A "B"`.
+fn plain(value: &str) -> String {
+    let inner = value
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'));
+    match inner {
+        Some(inner) => inner.replace("\"\"", "\""),
+        None => value.to_string(),
     }
 }
 
 impl Render for ChangesScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        super::placeholder("Changes", "Coming soon.", cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let scale = f32::from(look.scale) / 100.0;
+        let narrow = window.viewport_size().width < px(NARROW_PX * scale);
+        self.follow_theme(cx);
+        let tree = self.tree(window, cx);
+        let details = self.details(cx);
+        let renames = self.renames_bar(cx);
+        div()
+            .id("changes")
+            .test_support()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.header(cx))
+            .children(renames)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(narrow, |this| this.flex_col())
+                    .child(
+                        div()
+                            .when(!narrow, |this| this.flex_none())
+                            .when(narrow, |this| this.flex_1().min_h_0().w_full().border_b_1())
+                            .when(!narrow, |this| this.w(look.grid(80)).h_full().border_r_1())
+                            .border_color(look.c(|p| p.border))
+                            .bg(look.c(|p| p.surface))
+                            .child(tree),
+                    )
+                    .child(div().flex_1().min_w_0().min_h_0().child(details)),
+            )
     }
 }

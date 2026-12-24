@@ -1,0 +1,450 @@
+//! The Changes, Versions and Migration screens, driven through real input
+//! events in headless windows.
+
+use std::time::Duration;
+
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, ElementId, Entity, Role, TestAppContext, Window,
+    base::Root, px, size,
+};
+use oxabl_schema_api::{
+    Command, Edit, ObjectKind, ObjectName, Reply, RiskLevel, VersionId, VersionRef,
+};
+use oxabl_schema_app::screens::Screen;
+use oxabl_schema_app::session::Session;
+use oxabl_schema_app::{Options, Shell};
+use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
+use oxabl_schema_engine::{Client, MemoryShelf};
+
+const SP2K: &str = include_str!("../../image/tests/fixtures/sp2k.df");
+const WAIT: Duration = Duration::from_secs(10);
+
+struct Ui {
+    handle: AnyWindowHandle,
+    shell: Entity<Shell>,
+    client: Client,
+}
+
+fn open(cx: &mut TestAppContext) -> Ui {
+    cx.update(|cx| {
+        oxabl_schema_app::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let world = MemoryWorld::new();
+    world.put("/work/sp2k.df", SP2K.as_bytes());
+    let client = Client::start(memory_parts(&world, &MemoryShelf::new()));
+    let mut options = Options::ephemeral();
+    options.file = Some("/work/sp2k.df".into());
+    let mut shell = None;
+    let window_client = client.clone();
+    let handle = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(window_client, options, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let ui = Ui {
+        handle: handle.into(),
+        shell: shell.unwrap_or_else(|| panic!("the window ran its builder")),
+        client,
+    };
+    ui.wait(cx, "the project", |window, _| {
+        window.try_find_by_label("Customer").is_some()
+    });
+    ui
+}
+
+impl Ui {
+    /// Waits for the engine, which runs on threads of its own in real time.
+    fn wait(
+        &self,
+        cx: &mut TestAppContext,
+        what: &str,
+        mut ready: impl FnMut(&mut Window, &mut App) -> bool,
+    ) {
+        let started = std::time::Instant::now();
+        loop {
+            cx.run_until_parked();
+            let done = cx
+                .update_window(self.handle, |_, window, cx| {
+                    window.render_frame(cx);
+                    ready(window, cx)
+                })
+                .unwrap_or_else(|error| panic!("the window is open: {error}"));
+            if done {
+                return;
+            }
+            assert!(started.elapsed() < WAIT, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn act(&self, cx: &mut TestAppContext, f: impl FnOnce(&mut Window, &mut App)) {
+        cx.update_window(self.handle, |_, window, cx| f(window, cx))
+            .unwrap_or_else(|error| panic!("the window is open: {error}"));
+    }
+
+    fn session(&self, cx: &mut TestAppContext) -> Entity<Session> {
+        cx.update(|cx| self.shell.read(cx).session().clone())
+    }
+
+    fn edit(&self, cx: &mut TestAppContext, edits: Vec<Edit>) {
+        let session = self.session(cx);
+        let before = cx.update(|cx| session.read(cx).project.as_ref().map(|p| p.revision));
+        cx.update(|cx| session.update(cx, |s, cx| s.edit(edits, cx)));
+        self.wait(cx, "the edit", move |_, cx| {
+            session.read(cx).project.as_ref().map(|p| p.revision) != before
+        });
+    }
+
+    fn commit(&self, cx: &mut TestAppContext, message: &str) {
+        let session = self.session(cx);
+        let message = message.to_string();
+        cx.update(|cx| session.update(cx, |s, cx| s.commit(message, None, cx)));
+        self.wait(cx, "the commit", move |_, cx| {
+            session
+                .read(cx)
+                .project
+                .as_ref()
+                .is_some_and(|p| p.changed_objects == 0)
+        });
+        self.act(cx, |window, cx| window.clear_notifications(cx));
+    }
+
+    fn label_of(window: &Window, id: impl Into<ElementId>) -> String {
+        window
+            .try_find(id)
+            .and_then(|e| e.label().map(str::to_string))
+            .unwrap_or_default()
+    }
+
+    fn click_label(window: &mut Window, label: &str, cx: &mut App) {
+        let path = window.find_by_label(label).path().to_vec();
+        let id = path
+            .last()
+            .cloned()
+            .unwrap_or_else(|| panic!("an element has an id"));
+        window.click(id, cx);
+    }
+
+    /// Fails when a control on screen has no name for a screen reader.
+    fn check_names(&self, cx: &mut TestAppContext, place: &str) {
+        self.act(cx, |window, cx| {
+            window.render_frame(cx);
+            for element in window.elements() {
+                let named = element.label().is_some_and(|l| !l.trim().is_empty());
+                let control = matches!(
+                    element.role(),
+                    Some(
+                        Role::Button
+                            | Role::CheckBox
+                            | Role::ListItem
+                            | Role::TreeItem
+                            | Role::Row
+                            | Role::Tab
+                    )
+                );
+                let id = element.path().last().cloned();
+                let projected = id.is_some_and(|id| {
+                    window.find_all(id).iter().any(|other| {
+                        other.path() == element.path()
+                            && other.label().is_some_and(|l| !l.trim().is_empty())
+                    })
+                });
+                assert!(
+                    !control || !element.visible() || named || projected,
+                    "{place}: {:?} has no name",
+                    element.path()
+                );
+            }
+        });
+    }
+
+    fn send(&self, command: Command) -> Reply {
+        self.client
+            .send(command)
+            .wait()
+            .unwrap_or_else(|failure| panic!("the engine answers: {failure}"))
+    }
+}
+
+fn table(name: &str) -> ObjectName {
+    ObjectName {
+        kind: ObjectKind::Table,
+        table: None,
+        name: name.into(),
+    }
+}
+
+fn field(table: &str, name: &str) -> ObjectName {
+    ObjectName {
+        kind: ObjectKind::Field,
+        table: Some(table.into()),
+        name: name.into(),
+    }
+}
+
+fn change_row(window: &Window, label: &str) -> Option<ElementId> {
+    (0..200_u64)
+        .map(|at| ElementId::NamedInteger("change".into(), at))
+        .find(|id| Ui::label_of(window, id.clone()) == label)
+}
+
+#[gpui_kit::test]
+fn changes_accepts_a_rename_discards_a_change_and_commits(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    accept_a_rename(&ui, cx);
+    browse_a_change(&ui, cx);
+    discard_and_commit(&ui, cx);
+    let Reply::Changes(changes) = ui.send(Command::Compare {
+        from: VersionRef::Version(VersionId(1)),
+        to: VersionRef::Version(VersionId(2)),
+        renames: Vec::new(),
+    }) else {
+        panic!("the engine compares");
+    };
+    let names: Vec<&str> = (changes.objects.iter())
+        .map(|o| o.object.name.as_str())
+        .collect();
+    assert!(!names.contains(&"Customer"), "{names:?}");
+    assert!(names.contains(&"Province"), "{names:?}");
+}
+
+fn accept_a_rename(ui: &Ui, cx: &mut TestAppContext) {
+    ui.edit(
+        cx,
+        vec![
+            Edit::Rename {
+                object: table("State"),
+                new_name: "Province".into(),
+            },
+            Edit::Unset {
+                object: field("Customer", "Name"),
+                keyword: "LABEL".into(),
+            },
+        ],
+    );
+    ui.act(cx, |window, cx| window.click("go-changes", cx));
+    let question = "Same table? State → Province Yes";
+    ui.wait(cx, "the suggestion", |window, _| {
+        window.try_find_by_label(question).is_some()
+    });
+    ui.act(cx, |window, cx| Ui::click_label(window, question, cx));
+    ui.wait(cx, "the rename", |window, _| {
+        change_row(window, "State → Province, renamed").is_some()
+            && window.try_find_by_label(question).is_none()
+    });
+    ui.check_names(cx, "Changes");
+}
+
+fn browse_a_change(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| {
+        let row = change_row(window, "Customer, changed");
+        window.click(row.unwrap_or_else(|| panic!("Customer is in the tree")), cx);
+    });
+    ui.wait(cx, "the attributes", |window, _| {
+        window.try_find("change-fields").is_some()
+            && Ui::label_of(window, ElementId::NamedInteger("attribute".into(), 0))
+                == "LABEL: Name → none"
+    });
+    ui.act(cx, |window, cx| Ui::click_label(window, "Text", cx));
+    ui.wait(cx, "the text", |window, _| {
+        window.try_find("change-text").is_some()
+    });
+    ui.act(cx, |window, cx| window.press("f8", cx));
+    ui.wait(cx, "the next change", |window, _| {
+        Ui::label_of(window, "change-title") == "field Name"
+    });
+    ui.act(cx, |window, cx| window.press("shift-f8", cx));
+    ui.wait(cx, "the previous change", |window, _| {
+        Ui::label_of(window, "change-title") == "table Customer"
+    });
+    ui.check_names(cx, "The text of a change");
+}
+
+fn discard_and_commit(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| window.click("change-discard", cx));
+    ui.wait(cx, "the discard", |window, _| {
+        change_row(window, "Customer, changed").is_none()
+            && change_row(window, "State → Province, renamed").is_some()
+    });
+
+    ui.act(cx, |window, cx| window.click("commit", cx));
+    ui.wait(cx, "the commit dialog", |window, _| {
+        window.try_find("commit-message").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        window.click("commit-message", cx);
+        window.input("Rename State", cx);
+        window.click("commit-ok", cx);
+    });
+    let session = ui.session(cx);
+    ui.wait(cx, "the empty list", move |window, cx| {
+        let clean = (session.read(cx).project.as_ref()).is_some_and(|p| p.changed_objects == 0);
+        clean && change_row(window, "State → Province, renamed").is_none()
+    });
+    let Reply::Versions(versions) = ui.send(Command::Versions) else {
+        panic!("the engine lists versions");
+    };
+    assert_eq!(versions.len(), 2);
+}
+
+fn version_label(window: &Window, at: u64) -> String {
+    Ui::label_of(window, ElementId::NamedInteger("version".into(), at))
+}
+
+#[gpui_kit::test]
+fn versions_tags_compares_and_restores(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.edit(
+        cx,
+        vec![Edit::Remove {
+            object: field("Customer", "Fax"),
+        }],
+    );
+    ui.commit(cx, "Drop the comments");
+    ui.act(cx, |window, cx| window.click("go-versions", cx));
+    ui.wait(cx, "the timeline", |window, _| {
+        version_label(window, 0).starts_with("Version 2, Drop the comments")
+            && version_label(window, 1).starts_with("Version 1,")
+            && window.try_find("store-stats").is_some()
+    });
+
+    ui.act(cx, |window, cx| window.click("version-tag", cx));
+    ui.wait(cx, "the tag dialog", |window, _| {
+        window.try_find("tag-input").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        window.click("tag-input", cx);
+        window.input("release-1", cx);
+        window.click("tag-ok", cx);
+    });
+    ui.wait(cx, "the tag", |window, _| {
+        version_label(window, 0).ends_with("tags release-1")
+    });
+    ui.check_names(cx, "Versions");
+
+    ui.act(cx, |window, cx| window.click("version-compare", cx));
+    let shell = ui.shell.clone();
+    ui.wait(cx, "the comparison", move |window, cx| {
+        shell.read(cx).screen() == Screen::Changes
+            && change_row(window, "Customer, changed").is_some()
+            && change_row(window, "Fax, removed").is_some()
+    });
+
+    ui.act(cx, |window, cx| {
+        window.click("go-versions", cx);
+        window.click(ElementId::NamedInteger("version".into(), 1), cx);
+        window.click("version-restore", cx);
+    });
+    ui.wait(cx, "the restore dialog", |window, _| {
+        window.try_find("restore-ok").is_some()
+    });
+    ui.act(cx, |window, cx| window.click("restore-ok", cx));
+    let session = ui.session(cx);
+    ui.wait(cx, "the restore", move |_, cx| {
+        session
+            .read(cx)
+            .project
+            .as_ref()
+            .is_some_and(|p| p.changed_objects == 1)
+    });
+}
+
+#[gpui_kit::test]
+fn migration_shows_risks_saves_an_edited_script_and_reports_a_test_run(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.edit(
+        cx,
+        vec![Edit::Remove {
+            object: field("Customer", "Fax"),
+        }],
+    );
+    ui.commit(cx, "Drop the comments");
+    ui.act(cx, |window, cx| {
+        window.click("go-versions", cx);
+    });
+    ui.wait(cx, "the timeline", |window, _| {
+        version_label(window, 0).starts_with("Version 2")
+    });
+    ui.act(cx, |window, cx| window.click("version-migration", cx));
+    ui.wait(cx, "the plan", |window, _| {
+        window.try_find("migration-risks").is_some()
+            && window
+                .try_find(ElementId::NamedInteger("step".into(), 0))
+                .is_some()
+    });
+    let Reply::Migration(migration) = ui.send(Command::Migration {
+        version: VersionId(2),
+    }) else {
+        panic!("the engine gives the migration");
+    };
+    assert!(
+        migration
+            .risks
+            .iter()
+            .any(|r| r.level == RiskLevel::DataLoss),
+        "{:?}",
+        migration.risks
+    );
+    let script = migration.scripts.first().map(|s| s.name.clone());
+    let script = script.unwrap_or_else(|| panic!("a dropped field gets an export script"));
+    ui.check_names(cx, "Migration");
+    edit_and_save(&ui, cx, &script);
+    run_and_ask(&ui, cx);
+}
+
+fn edit_and_save(ui: &Ui, cx: &mut TestAppContext, script: &str) {
+    let at = (0..64_u64)
+        .find(|at| {
+            let label = cx
+                .update_window(ui.handle, |_, window, _| {
+                    Ui::label_of(window, ElementId::NamedInteger("step".into(), *at))
+                })
+                .unwrap_or_default();
+            label.contains(script)
+        })
+        .unwrap_or_else(|| panic!("the script is a step"));
+    ui.act(cx, |window, cx| {
+        window.click(ElementId::NamedInteger("step".into(), at), cx);
+        window.press("enter", cx);
+        window.input("/* checked */\n", cx);
+    });
+    ui.wait(cx, "the edit", move |window, _| {
+        Ui::label_of(window, ElementId::NamedInteger("step".into(), at)).ends_with("Edited")
+    });
+    ui.act(cx, |window, cx| window.click("migration-save", cx));
+    ui.wait(cx, "the save", |window, _| {
+        window.try_find_by_label("Saved with version 2.").is_some()
+    });
+    let Reply::Migration(saved) = ui.send(Command::Migration {
+        version: VersionId(2),
+    }) else {
+        panic!("the engine gives the migration");
+    };
+    let edited = saved.scripts.iter().find(|s| s.name == script);
+    assert!(
+        edited.is_some_and(|s| !s.generated && s.abl.contains("/* checked */")),
+        "{edited:?}"
+    );
+}
+
+fn run_and_ask(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| window.click("migration-simulate", cx));
+    ui.wait(cx, "the test run", |window, _| {
+        window.try_find("migration-run").is_some()
+            && window
+                .try_find_by_label("Running… this can take a few minutes.")
+                .is_none()
+    });
+
+    ui.act(cx, |window, cx| window.click("migration-ask", cx));
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert!(
+        copied
+            .as_deref()
+            .is_some_and(|text| text.contains("plan_migration") && text.contains("\"2\"")),
+        "{copied:?}"
+    );
+}
