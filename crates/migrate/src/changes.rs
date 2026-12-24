@@ -67,9 +67,14 @@ pub(crate) fn changes(from: &Image, to: &Image, renames: &[RenameHint]) -> Schem
             ),
         });
     }
+    let likely = likely_renames(from, to)
+        .into_iter()
+        .filter(|hint| !renames.iter().any(|r| r.object == hint.object))
+        .collect();
     SchemaChanges {
         objects,
         problems: compared.diff.hint_problems,
+        likely_renames: likely,
     }
 }
 

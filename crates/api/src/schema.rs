@@ -153,6 +153,10 @@ pub struct SchemaChanges {
     pub objects: Vec<ObjectChange>,
     /// Rename hints that name an object that is not there.
     pub problems: Vec<String>,
+    /// A removed and an added object that look the same, which a person may
+    /// accept as a rename.
+    #[serde(default)]
+    pub likely_renames: Vec<RenameHint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
