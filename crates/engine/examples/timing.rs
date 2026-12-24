@@ -1,14 +1,17 @@
-//! Times the engine on a synthetic schema of 2,000 tables of 40 fields.
+//! Times the engine on a synthetic schema of 2,000 tables of 40 fields in a
+//! project file.
 //!
 //! `cargo run --release -p oxabl_schema_engine --features test-support --example timing`
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use oxabl_schema_api::{AttributeEdit, Command, Edit, ObjectKind, ObjectName, Reply, VersionRef};
-use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts, schema_df};
-use oxabl_schema_engine::{Engine, MemoryShelf};
+use oxabl_schema_engine::synthetic::{MemoryWorld, NoDatabase, schema_df};
+use oxabl_schema_engine::{Engine, Parts};
 use oxabl_schema_link::Cancel;
+use oxabl_schema_store::FileShelf;
 
 const TABLES: usize = 2_000;
 const FIELDS: usize = 40;
@@ -47,25 +50,38 @@ fn slowest(engine: &mut Engine, command: impl Fn(u32) -> Command) -> Duration {
         .unwrap_or_default()
 }
 
+/// A directory for the project file, below the build output.
+fn scratch() -> PathBuf {
+    let target =
+        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), PathBuf::from);
+    let directory = target.join("timing");
+    if let Err(error) = std::fs::create_dir_all(&directory) {
+        panic!("{}: {error}", directory.display());
+    }
+    directory
+}
+
 fn main() -> ExitCode {
     let world = MemoryWorld::new();
     world.put("big.df", schema_df(TABLES, FIELDS, 7).as_bytes());
-    let shelf = MemoryShelf::new();
-    let mut engine = Engine::new(memory_parts(&world, &shelf));
+    let project = scratch().join(format!("big-{}.oxs", std::process::id()));
+    let path = project.to_string_lossy().into_owned();
+    let parts = |world: &MemoryWorld| Parts {
+        world: Box::new(world.clone()),
+        shelf: Box::new(FileShelf::default()),
+        dialer: Box::new(NoDatabase),
+    };
+    let mut engine = Engine::new(parts(&world));
     let create = Command::CreateProject {
-        path: "big.oxs".into(),
+        path: path.clone(),
         df: Some("big.df".into()),
     };
     let (_, created) = run(&mut engine, create);
-    run(&mut engine, Command::CloseProject);
+    drop(engine);
 
+    let mut engine = Engine::new(parts(&world));
     let started = Instant::now();
-    run(
-        &mut engine,
-        Command::OpenProject {
-            path: "big.oxs".into(),
-        },
-    );
+    run(&mut engine, Command::OpenProject { path: path.clone() });
     let opened = started.elapsed();
     let (_, summary) = run(
         &mut engine,
@@ -96,6 +112,10 @@ fn main() -> ExitCode {
     let fine = opened < Duration::from_millis(100)
         && edited < Duration::from_millis(5)
         && found < Duration::from_millis(10);
+    drop(engine);
+    if let Err(error) = std::fs::remove_file(&project) {
+        println!("{}: {error}", project.display());
+    }
     if fine {
         ExitCode::SUCCESS
     } else {
