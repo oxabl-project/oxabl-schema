@@ -22,6 +22,10 @@ use crate::mcp::Mcp;
 const EVENT_POLL: Duration = Duration::from_millis(250);
 /// The most tables that the palette offers as recent.
 pub const RECENT_TABLES_MAX: usize = 8;
+/// After this long, a command shows that it works and can be stopped.
+pub const SLOW: Duration = Duration::from_millis(300);
+/// The most commands that `stop` reaches at once.
+const RUNNING_MAX: usize = 64;
 /// The most events that one poll reads.
 const EVENTS_PER_POLL: usize = 64;
 /// The most ended steps of a run that the session keeps.
@@ -112,6 +116,12 @@ pub struct Session {
     /// The steps of the simulation or apply that runs or ran last.
     pub running: Running,
     busy: u32,
+    busy_since: Option<Instant>,
+    /// The commands that run, with what stops each.
+    in_flight: Vec<(u64, Cancel)>,
+    next_request: u64,
+    /// Whether the person stopped the commands that run now.
+    stopped: bool,
     events: Option<Receiver<Event>>,
     _poll: Option<Task<()>>,
 }
@@ -149,6 +159,10 @@ impl Session {
             recent_tables: Vec::new(),
             running: Running::default(),
             busy: 0,
+            busy_since: None,
+            in_flight: Vec::new(),
+            next_request: 0,
+            stopped: false,
             events,
             _poll: Some(poll),
         }
@@ -169,22 +183,35 @@ impl Session {
     where
         F: FnOnce(&mut Session, Reply, &mut Context<Session>) + 'static,
     {
-        let pending = self.client.send(command);
-        self.busy = self.busy.saturating_add(1);
-        let reply = cx.background_spawn(async move { pending.wait() });
-        cx.spawn(async move |this, cx| {
-            let result = reply.await;
-            this.update(cx, |this, cx| {
-                this.busy = this.busy.saturating_sub(1);
-                match result {
-                    Ok(reply) => done(this, reply, cx),
-                    Err(failure) => cx.emit(SessionEvent::Failed(failure)),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        self.next_request = self.next_request.wrapping_add(1);
+        let id = self.next_request;
+        let cancel = self.send_cancellable(command, cx, move |this, result, cx| {
+            this.in_flight.retain(|(running, _)| *running != id);
+            match result {
+                Ok(reply) => done(this, reply, cx),
+                Err(failure) if failure.kind == FailureKind::Cancelled && this.stopped => {}
+                Err(failure) => cx.emit(SessionEvent::Failed(failure)),
+            }
+        });
+        if self.in_flight.len() < RUNNING_MAX {
+            self.in_flight.push((id, cancel));
+        }
+    }
+
+    /// Stops every command that runs, as far as each can stop.
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.stopped = true;
+        for (_, cancel) in self.in_flight.drain(..) {
+            cancel.cancel();
+        }
+        self.announce("Stopped.", cx);
+        cx.notify();
+    }
+
+    /// How long the session has been waiting for an answer, if it waits.
+    #[must_use]
+    pub fn busy_for(&self) -> Option<Duration> {
+        self.busy_since.map(|since| since.elapsed())
     }
 
     /// Sends a command that the person can stop. `done` gets the reply or the failure.
@@ -201,6 +228,15 @@ impl Session {
         let cancel = self.client.send_with(command, move |answer| {
             sender.send(answer).ok();
         });
+        if self.busy == 0 {
+            self.busy_since = Some(Instant::now());
+            self.stopped = false;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SLOW).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
         self.busy = self.busy.saturating_add(1);
         let reply = cx.background_spawn(async move {
             receiver.recv().unwrap_or_else(|_| {
@@ -211,6 +247,9 @@ impl Session {
             let result = reply.await;
             this.update(cx, |this, cx| {
                 this.busy = this.busy.saturating_sub(1);
+                if this.busy == 0 {
+                    this.busy_since = None;
+                }
                 done(this, result, cx);
                 cx.notify();
             })

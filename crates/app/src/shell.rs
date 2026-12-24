@@ -27,7 +27,7 @@ use crate::screens::schema::SchemaScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::versions::VersionsScreen;
 use crate::screens::{Screen, connect, start};
-use crate::session::{Session, SessionEvent, Show};
+use crate::session::{SLOW, Session, SessionEvent, Show};
 use crate::settings::Prefs;
 use crate::theme::{self, Appearance, Look, SCALE_MAX, SCALE_MIN, SCALE_STEP};
 use crate::widgets::palette::{Palette, PaletteEvent};
@@ -858,7 +858,7 @@ impl Shell {
             ConnectionState::Failed { name, .. } => format!("{name} failed"),
         };
         let mcp = session.mcp_url.as_ref().map_or("MCP off", |_| "MCP on");
-        let busy = session.is_busy();
+        let busy = session.busy_for().is_some_and(|waited| waited >= SLOW);
         div()
             .id("status-bar")
             .test_support()
@@ -877,7 +877,7 @@ impl Shell {
             .border_color(look.c(|p| p.border))
             .children(counts.map(SharedString::from))
             .child(div().flex_1())
-            .when(busy, |this| this.child("Working…"))
+            .when(busy, |this| this.child(working(cx)))
             .child(
                 div()
                     .id("status-connection")
@@ -901,6 +901,25 @@ impl Shell {
                     .child(mcp),
             )
     }
+}
+
+/// That a command works, with a button that stops it.
+fn working(cx: &mut Context<Shell>) -> impl IntoElement {
+    let look = *Look::global(cx);
+    div()
+        .flex()
+        .items_center()
+        .gap(look.grid(2))
+        .child("Working…")
+        .child(
+            Button::new("stop")
+                .label("Stop")
+                .xsmall()
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.session.update(cx, |s, cx| s.stop(cx));
+                })),
+        )
 }
 
 fn changed_badge(changed: u32, cx: &App) -> impl IntoElement {
