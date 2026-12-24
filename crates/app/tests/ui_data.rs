@@ -495,6 +495,20 @@ fn diagram_shows_neighbours_all_tables_finds_opens_and_saves(cx: &mut TestAppCon
     });
     act(cx, handle, |window, cx| {
         let node = window.find_by_label_prefix("Order,");
+        let label = window.find(node.clone()).label().map(str::to_string);
+        assert!(
+            label.is_some_and(|l| l.contains("joins Customer by")),
+            "a table names the fields that join it"
+        );
+        let bounds = window.find(node).bounds();
+        let edge = gpui_kit::point(bounds.origin.x - px(4.), bounds.center().y);
+        window.simulate_mouse_move(edge, cx);
+    });
+    wait_until(cx, handle, "the join under the pointer", |window, _| {
+        label(window, "diagram-join").contains(" to Order by ")
+    });
+    act(cx, handle, |window, cx| {
+        let node = window.find_by_label_prefix("Order,");
         window.click(node, cx);
     });
     let session = cx.update(|cx| shell.read(cx).session().clone());
@@ -502,6 +516,11 @@ fn diagram_shows_neighbours_all_tables_finds_opens_and_saves(cx: &mut TestAppCon
         session.read(cx).selected == Some(Selected::Table("Order".into()))
     });
 
+    save_svg(cx, handle);
+}
+
+/// Saves the diagram where the person points.
+fn save_svg(cx: &mut TestAppContext, handle: AnyWindowHandle) {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ui-diagram.svg");
     std::fs::remove_file(&path).ok();
     act(cx, handle, |window, cx| window.click("go-diagram", cx));

@@ -6,12 +6,13 @@ use std::rc::Rc;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, ElementId, Hsla, MouseButton, PathBuilder, Pixels, Point, Role,
-    ScrollDelta, SharedString, Window, canvas, div, fill, outline, point, px, size,
+    App, Bounds, Context, ElementId, FocusHandle, Hsla, MouseButton, PathBuilder, Pixels, Point,
+    Role, ScrollDelta, SharedString, Window, canvas, div, fill, outline, point, px, size,
 };
 
 use super::layout::{Layout, NODE_H, NODE_W};
-use super::{DiagramScreen, ZOOM_STEP};
+use super::{DiagramScreen, ZOOM_STEP, joins};
+use crate::actions::{CellEdit, DATA};
 use crate::theme::Look;
 
 /// Below this zoom the tables are boxes on the canvas with no text.
@@ -56,7 +57,10 @@ struct Paint {
     layout: Rc<Layout>,
     frame: Frame,
     boxes: bool,
+    /// Lines drawn in the accent: the one under the pointer, or those of the table in focus.
+    marked: Vec<usize>,
     line: Hsla,
+    accent: Hsla,
     node: Hsla,
     border: Hsla,
 }
@@ -65,28 +69,40 @@ fn paint(bounds: Bounds<Pixels>, p: &Paint, window: &mut Window) {
     let origin = bounds.origin;
     let view = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let shown = visible(&p.layout, p.frame, view, usize::MAX);
+    let mut seen = vec![false; p.layout.nodes.len()];
+    for at in &shown {
+        seen[*at] = true;
+    }
     let mut lines = PathBuilder::stroke(px(1.));
-    let mut any = false;
-    for edge in &p.layout.edges {
-        let (Some(a), Some(b)) = (
-            p.layout.nodes.get(edge.parent),
-            p.layout.nodes.get(edge.child),
-        ) else {
-            continue;
-        };
-        if !shown.contains(&edge.parent) && !shown.contains(&edge.child) {
+    let mut marked = PathBuilder::stroke(px(2.));
+    let (mut any, mut any_marked) = (false, false);
+    for (index, edge) in p.layout.edges.iter().enumerate() {
+        if !seen[edge.parent] && !seen[edge.child] {
             continue;
         }
-        let from = p.frame.place(origin, a.x + NODE_W, a.y + NODE_H / 2.0);
-        let to = p.frame.place(origin, b.x, b.y + NODE_H / 2.0);
-        let bend = px(((f32::from(to.x - from.x)).abs() / 2.0).max(20.0));
-        lines.move_to(from);
-        lines.cubic_bezier_to(to, point(from.x + bend, from.y), point(to.x - bend, to.y));
-        any = true;
+        let Some([from, a, b, to]) =
+            joins::curve(&p.layout, edge, origin + p.frame.offset, p.frame.zoom)
+        else {
+            continue;
+        };
+        let path = if p.marked.contains(&index) {
+            any_marked = true;
+            &mut marked
+        } else {
+            any = true;
+            &mut lines
+        };
+        path.move_to(from);
+        path.cubic_bezier_to(to, a, b);
     }
     if any {
         if let Ok(path) = lines.build() {
             window.paint_path(path, p.line);
+        }
+    }
+    if any_marked {
+        if let Ok(path) = marked.build() {
+            window.paint_path(path, p.accent);
         }
     }
     if p.boxes {
@@ -108,6 +124,7 @@ impl DiagramScreen {
 
     fn mouse_move(&mut self, position: Point<Pixels>, pressed: bool, cx: &mut Context<Self>) {
         let Some(last) = self.drag else {
+            self.hover(position, cx);
             return;
         };
         if !pressed {
@@ -122,6 +139,28 @@ impl DiagramScreen {
         self.offset += delta;
         self.drag = Some(position);
         cx.notify();
+    }
+
+    /// Finds the line under the pointer.
+    fn hover(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        let local = position - self.bounds.get().origin;
+        let frame = Frame {
+            offset: self.offset,
+            zoom: self.zoom,
+        };
+        let mut seen = vec![false; layout.nodes.len()];
+        for at in visible(&layout, frame, self.view_size(), usize::MAX) {
+            seen[at] = true;
+        }
+        let found = joins::near(&layout, &seen, (self.offset, self.zoom), local);
+        if found != self.hovered_edge {
+            self.hovered_edge = found;
+            self.pointer = local;
+            cx.notify();
+        }
     }
 
     /// A click on the canvas when the tables are only boxes.
@@ -168,6 +207,33 @@ impl DiagramScreen {
         }
     }
 
+    fn node_focus(&self, at: usize, cx: &mut Context<Self>) -> FocusHandle {
+        let mut handles = self.node_focus.borrow_mut();
+        if handles.len() > ELEMENTS_MAX * 4 {
+            handles.clear();
+        }
+        handles
+            .entry(at)
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// "Order, 15 fields, joins Customer by CustNum, …".
+    fn node_label(&self, at: usize) -> String {
+        let Some(layout) = &self.layout else {
+            return String::new();
+        };
+        let Some(node) = layout.nodes.get(at) else {
+            return String::new();
+        };
+        format!(
+            "{}, {} fields, {}",
+            node.name,
+            node.fields,
+            joins::joins_of(layout, at)
+        )
+    }
+
     fn node(&self, at: usize, frame: Frame, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = *Look::global(cx);
         let Some(node) = self.layout.as_ref().and_then(|l| l.nodes.get(at)).cloned() else {
@@ -179,14 +245,20 @@ impl DiagramScreen {
             .is_some_and(|c| c.eq_ignore_ascii_case(&node.name));
         let place = frame.place(point(px(0.), px(0.)), node.x, node.y);
         let small = frame.zoom < 0.8;
-        let label = format!(
-            "{}, {} fields, {} relations",
-            node.name, node.fields, node.relations
-        );
+        let label = self.node_label(at);
         let name = node.name.clone();
+        let enter = node.name.clone();
+        let focus = self.node_focus(at, cx);
         div()
             .id(ElementId::NamedInteger("diagram-node".into(), at as u64))
             .test_support()
+            .key_context(DATA)
+            .track_focus(&focus)
+            .on_action(cx.listener(move |this, _: &CellEdit, window, cx| {
+                this.dragged = false;
+                this.open(&enter, window, cx);
+            }))
+            .focus(|s| s.border_color(look.c(|p| p.accent)))
             .role(Role::Button)
             .aria_label(SharedString::from(label))
             .absolute()
@@ -233,9 +305,45 @@ impl DiagramScreen {
             .into_any_element()
     }
 
+    /// The table whose element has the focus, among those drawn.
+    fn focused_node(&self, window: &Window) -> Option<usize> {
+        self.node_focus
+            .borrow()
+            .iter()
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|(at, _)| *at)
+    }
+
+    /// The label of the line under the pointer.
+    fn join_label(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let look = *Look::global(cx);
+        let layout = self.layout.as_ref()?;
+        let edge = layout.edges.get(self.hovered_edge?)?;
+        let text = joins::edge_text(layout, edge);
+        Some(
+            div()
+                .id("diagram-join")
+                .test_support()
+                .role(Role::Tooltip)
+                .aria_label(SharedString::from(text.clone()))
+                .absolute()
+                .left(self.pointer.x + px(12.))
+                .top(self.pointer.y + px(12.))
+                .px(look.grid(2))
+                .py(look.grid(1))
+                .rounded(look.grid(1))
+                .border_1()
+                .border_color(look.c(|p| p.border_strong))
+                .bg(look.c(|p| p.raised))
+                .shadow_md()
+                .text_sm()
+                .child(SharedString::from(text)),
+        )
+    }
+
     pub(super) fn canvas(
         &self,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let look = *Look::global(cx);
@@ -254,10 +362,24 @@ impl DiagramScreen {
         } else {
             shown.iter().map(|at| self.node(*at, frame, cx)).collect()
         };
+        let marked: Vec<usize> = match (self.hovered_edge, self.focused_node(window)) {
+            (Some(edge), _) => vec![edge],
+            (None, Some(node)) => layout
+                .edges
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.parent == node || e.child == node)
+                .map(|(i, _)| i)
+                .collect(),
+            (None, None) => Vec::new(),
+        };
+        let label = self.join_label(cx);
         let p = Paint {
             layout,
             frame,
             boxes,
+            marked,
+            accent: look.c(|p| p.accent),
             line: look.c(|p| p.text_faint),
             node: look.c(|p| p.raised),
             border: look.c(|p| p.border_strong),
@@ -287,6 +409,7 @@ impl DiagramScreen {
                 .size_full(),
             )
             .children(nodes)
+            .children(label)
             .into_any_element()
     }
 }

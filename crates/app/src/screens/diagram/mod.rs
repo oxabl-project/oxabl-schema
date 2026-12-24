@@ -1,10 +1,12 @@
 //! Tables and the relations that the app infers, as a diagram to pan, zoom and search.
 
 pub mod export;
+mod joins;
 pub mod layout;
 mod view;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,8 +17,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, Pixels, Point, Role, SharedString, Subscription, Task, Window,
-    div, point, px,
+    App, Bounds, Context, Entity, FocusHandle, Pixels, Point, Role, SharedString, Subscription,
+    Task, Window, div, point, px,
 };
 use oxabl_schema_api::{Command, Relation, Reply, SchemaSummary, TableView, VersionRef};
 
@@ -61,6 +63,11 @@ pub struct DiagramScreen {
     fit_next: bool,
     drag: Option<Point<Pixels>>,
     dragged: bool,
+    /// The line under the pointer, and where the pointer is in the view.
+    hovered_edge: Option<usize>,
+    pointer: Point<Pixels>,
+    /// The focus of each table drawn as an element, by its place in the layout.
+    node_focus: RefCell<HashMap<usize, FocusHandle>>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     search: Entity<InputState>,
     note: Option<String>,
@@ -94,6 +101,9 @@ impl DiagramScreen {
             fit_next: true,
             drag: None,
             dragged: false,
+            hovered_edge: None,
+            pointer: point(px(0.), px(0.)),
+            node_focus: RefCell::new(HashMap::new()),
             bounds: Rc::new(Cell::new(Bounds::default())),
             search,
             note: None,
@@ -214,6 +224,8 @@ impl DiagramScreen {
                 if screen.asked == asked {
                     screen.layout = Some(Rc::new(done));
                     screen.computing = None;
+                    screen.hovered_edge = None;
+                    screen.node_focus.borrow_mut().clear();
                     cx.notify();
                 }
             })
@@ -306,20 +318,28 @@ impl DiagramScreen {
     }
 
     /// Fills the view with the whole layout.
+    /// Fills the view with the whole layout, with the chosen table in the middle
+    /// when it shows the table with its neighbours.
     pub fn fit(&mut self) {
-        let Some(layout) = &self.layout else {
+        let Some(layout) = self.layout.clone() else {
             return;
         };
         let (w, h) = self.view_size();
         let pad = 40.0;
-        let zoom = ((w - pad) / layout.width.max(1.0))
-            .min((h - pad) / layout.height.max(1.0))
+        let chosen = self.center.as_ref().and_then(|c| layout.find(c));
+        let middle = match (self.mode, chosen.and_then(|at| layout.nodes.get(at))) {
+            (Mode::Neighbours, Some(node)) => {
+                (node.x + layout::NODE_W / 2.0, node.y + layout::NODE_H / 2.0)
+            }
+            _ => (layout.width / 2.0, layout.height / 2.0),
+        };
+        let half_w = middle.0.max(layout.width - middle.0).max(1.0);
+        let half_h = middle.1.max(layout.height - middle.1).max(1.0);
+        let zoom = ((w / 2.0 - pad) / half_w)
+            .min((h / 2.0 - pad) / half_h)
             .clamp(ZOOM_MIN, 1.0);
         self.zoom = zoom;
-        self.offset = point(
-            px((w - layout.width * zoom) / 2.0),
-            px((h - layout.height * zoom) / 2.0),
-        );
+        self.offset = point(px(w / 2.0 - middle.0 * zoom), px(h / 2.0 - middle.1 * zoom));
     }
 
     fn center_on(&mut self, at: usize) {
