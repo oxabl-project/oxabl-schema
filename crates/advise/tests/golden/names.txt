@@ -1,0 +1,101 @@
+# names
+NM001 Problem Names.UserId: OpenEdge refuses this name
+    Rename it, as the Data Dictionary does not load an ABL reserved word as a name.
+    fix: Rename { object: ObjectName { kind: Field, table: Some("Names"), name: "UserId" }, new_name: "UserId1" }
+NM001 Problem Names.desc: OpenEdge refuses this name
+    Rename it, as the Data Dictionary does not load an ABL reserved word as a name.
+    fix: Rename { object: ObjectName { kind: Field, table: Some("Names"), name: "desc" }, new_name: "desc1" }
+AR001 Warning Names: Object is in the Schema Area
+    The table and 1 indexes are there. Move it to an area of its own.
+NM003 Warning Names: Name is longer than 32 characters
+    Over 32: AVeryLongWordThatHasNoMeaningAtAll, AVeryLongWordThatHasNoMeaningAtAllN. Shorten it, as the dictionary and SQL refuse it.
+FD005 Hint Names: Text field has no useful width
+    Default width: OrderDate, dt_ship, DateTime2 and 57 more. Set a format that fits the data.
+FD007 Hint : Fields have no label
+    120 of 120 fields have none. Labels name fields in screens and reports.
+FD008 Hint : Fields have no description
+    120 of 120 fields have none. Descriptions help the next person who reads the schema.
+FD009 Hint : Tables have no description
+    1 of 1 tables have none. Descriptions help the next person who reads the schema.
+FD012 Hint Names: Dates or numbers may be kept as text
+    Names suggest dates or numbers: OrderDate, dt_ship, DateTime2 and 11 more. Check the types, as typed fields sort and compare correctly.
+NM004 Hint : Field name starts another field name
+    1 of 1 tables, such as Names. Abbreviated names in code may pick the wrong field.
+SC001 Hint Names.API_KEY: Field may hold a secret
+    API_KEY looks like a token or key. Check that it is hashed or encrypted.
+SC001 Hint Names.ApiKey: Field may hold a secret
+    ApiKey looks like a token or key. Check that it is hashed or encrypted.
+SC001 Hint Names.ApiKeyN: Field may hold a secret
+    ApiKeyN looks like a token or key. Check that it is hashed or encrypted.
+SC001 Hint Names.AuthToken: Field may hold a secret
+    AuthToken looks like a token or key. Check that it is hashed or encrypted.
+SC001 Hint Names.AuthTokenN: Field may hold a secret
+    AuthTokenN looks like a token or key. Check that it is hashed or encrypted.
+SC001 Hint Names.CCNumber: Field may hold a secret
+    CCNumber looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.CCNumberN: Field may hold a secret
+    CCNumberN looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.CardNo: Field may hold a secret
+    CardNo looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.CardNoN: Field may hold a secret
+    CardNoN looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.CardNumber: Field may hold a secret
+    CardNumber looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.CardNumberN: Field may hold a secret
+    CardNumberN looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.CreditCard: Field may hold a secret
+    CreditCard looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.CreditCardN: Field may hold a secret
+    CreditCardN looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.PWD: Field may hold a secret
+    PWD looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.Password: Field may hold a secret
+    Password looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.PasswordN: Field may hold a secret
+    PasswordN looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.PrivateKey: Field may hold a secret
+    PrivateKey looks like a token or key. Check that it is hashed or encrypted.
+SC001 Hint Names.PrivateKeyN: Field may hold a secret
+    PrivateKeyN looks like a token or key. Check that it is hashed or encrypted.
+SC001 Hint Names.SSN: Field may hold a secret
+    SSN looks like a tax id. Check that it is hashed or encrypted.
+SC001 Hint Names.Secret: Field may hold a secret
+    Secret looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.SecretN: Field may hold a secret
+    SecretN looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.TaxId: Field may hold a secret
+    TaxId looks like a tax id. Check that it is hashed or encrypted.
+SC001 Hint Names.TaxIdN: Field may hold a secret
+    TaxIdN looks like a tax id. Check that it is hashed or encrypted.
+SC001 Hint Names.TaxNo: Field may hold a secret
+    TaxNo looks like a tax id. Check that it is hashed or encrypted.
+SC001 Hint Names.TaxNoN: Field may hold a secret
+    TaxNoN looks like a tax id. Check that it is hashed or encrypted.
+SC001 Hint Names.VatNo: Field may hold a secret
+    VatNo looks like a tax id. Check that it is hashed or encrypted.
+SC001 Hint Names.VatNoN: Field may hold a secret
+    VatNoN looks like a tax id. Check that it is hashed or encrypted.
+SC001 Hint Names.cardnum: Field may hold a secret
+    cardnum looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.cardnumN: Field may hold a secret
+    cardnumN looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.cc_no: Field may hold a secret
+    cc_no looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.cc_noN: Field may hold a secret
+    cc_noN looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.ccnum: Field may hold a secret
+    ccnum looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.ccnumN: Field may hold a secret
+    ccnumN looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.passwd: Field may hold a secret
+    passwd looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.passwdN: Field may hold a secret
+    passwdN looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.taxnum: Field may hold a secret
+    taxnum looks like a tax id. Check that it is hashed or encrypted.
+SC001 Hint Names.taxnumN: Field may hold a secret
+    taxnumN looks like a tax id. Check that it is hashed or encrypted.
+SC001 Hint Names.vatnum: Field may hold a secret
+    vatnum looks like a tax id. Check that it is hashed or encrypted.
+SC001 Hint Names.vatnumN: Field may hold a secret
+    vatnumN looks like a tax id. Check that it is hashed or encrypted.

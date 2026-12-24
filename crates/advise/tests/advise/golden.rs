@@ -142,3 +142,90 @@ fn the_advice_for_measurements_is_what_a_person_read() {
     forecast_lines(&mut text, &forecasts(evidence));
     check("measured", &text);
 }
+
+#[test]
+fn the_advice_on_names_is_what_a_person_read() {
+    let words = [
+        "OrderDate",
+        "dt_ship",
+        "DateTime2",
+        "TimeStamp",
+        "DOB",
+        "Amount",
+        "amt",
+        "Qty",
+        "quantity",
+        "UnitPrice",
+        "cost_total",
+        "Balance",
+        "TaxRate",
+        "percent_off",
+        "Pct",
+        "Description",
+        "desc",
+        "Comment",
+        "comments",
+        "Note",
+        "notes",
+        "Remark",
+        "remarks",
+        "Memo",
+        "FreeText",
+        "Summary",
+        "Password",
+        "passwd",
+        "PWD",
+        "PassPhrase",
+        "Secret",
+        "AuthToken",
+        "ApiKey",
+        "API_KEY",
+        "PrivateKey",
+        "CreditCard",
+        "CardNumber",
+        "cardnum",
+        "CardNo",
+        "ccnum",
+        "CCNumber",
+        "cc_no",
+        "Credit",
+        "CustNum",
+        "OrderNo",
+        "number2",
+        "Nbr",
+        "UserId",
+        "SSN",
+        "TaxId",
+        "taxnum",
+        "TaxNo",
+        "VatNo",
+        "vatnum",
+        "Tax",
+        "VAT",
+        "HTTPServerName",
+        "abc123Def",
+        "__x__",
+        "AVeryLongWordThatHasNoMeaningAtAll",
+    ];
+    let mut text = String::from("ADD TABLE \"Names\"\n  DUMP-NAME \"names\"\n\n");
+    for (at, word) in words.iter().enumerate() {
+        for (suffix, kind) in [("", "character"), ("N", "integer")] {
+            text.push_str(&format!(
+                "ADD FIELD \"{word}{suffix}\" OF \"Names\" AS {kind}\n  FORMAT \"x(8)\"\n  ORDER {}\n\n",
+                at * 10 + suffix.len()
+            ));
+        }
+    }
+    text.push_str("ADD INDEX \"Main\" ON \"Names\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"OrderDate\" ASCENDING\n\n");
+    let image = load(&text);
+    let mut out = String::from("# names\n");
+    finding_lines(
+        &mut out,
+        &findings(Evidence {
+            image: &image,
+            facts: None,
+            history: &[],
+        }),
+    );
+    check("names", &out);
+}
