@@ -29,15 +29,23 @@ struct Ui {
 }
 
 fn open(cx: &mut TestAppContext) -> Ui {
+    open_with(cx, &[("/work/sp2k.df", SP2K)], "Customer")
+}
+
+/// Opens a window on a project made from the first file, with the other
+/// files in the world. Waits for `shown` in the list of tables.
+fn open_with(cx: &mut TestAppContext, files: &[(&str, &str)], shown: &str) -> Ui {
     cx.update(|cx| {
         oxabl_schema_app::init(cx);
         cx.set_reduce_motion(true);
     });
     let world = MemoryWorld::new();
-    world.put("/work/sp2k.df", SP2K.as_bytes());
+    for (path, text) in files {
+        world.put(path, text.as_bytes());
+    }
     let client = Client::start(memory_parts(&world, &MemoryShelf::new()));
     let mut options = Options::ephemeral();
-    options.file = Some("/work/sp2k.df".into());
+    options.file = files.first().map(|(path, _)| (*path).into());
     let mut shell = None;
     let window_client = client.clone();
     let handle = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
@@ -50,8 +58,9 @@ fn open(cx: &mut TestAppContext) -> Ui {
         shell: shell.unwrap_or_else(|| panic!("the window ran its builder")),
         client,
     };
-    ui.wait(cx, "the project", |window, _| {
-        window.try_find_by_label("Customer").is_some()
+    let shown = shown.to_string();
+    ui.wait(cx, "the project", move |window, _| {
+        window.try_find_by_label(&shown).is_some()
     });
     ui
 }
@@ -602,4 +611,110 @@ fn the_schema_screen_shows_the_history_of_a_table(cx: &mut TestAppContext) {
             && history_label(window, 1).starts_with("Version 1, added, Added")
     });
     ui.check_names(cx, "The history of a table");
+}
+
+const LOB_FROM: &str = include_str!("../../migrate/tests/cases/lob-area.from.df");
+
+/// A version that adds a unique index, moves a table and the LOB field of
+/// another to the area Notes.
+fn every_kind_of_step() -> String {
+    LOB_FROM
+        .replace("LOB-AREA \"Data\"", "LOB-AREA \"Notes\"")
+        .replace(
+            "ADD TABLE \"Note\"\n  AREA \"Data\"",
+            "ADD INDEX \"Code\" ON \"Item\"\n  AREA \"Index\"\n  UNIQUE\n  INDEX-FIELD \"Code\" ASCENDING\n\n\
+             ADD TABLE \"Note\"\n  AREA \"Notes\"",
+        )
+}
+
+fn step_label(window: &Window, at: u64) -> String {
+    Ui::label_of(window, ElementId::NamedInteger("step".into(), at))
+}
+
+#[gpui_kit::test]
+fn the_migration_screen_shows_the_steps_of_the_engine_in_their_order(cx: &mut TestAppContext) {
+    use oxabl_schema_api::StepAction as A;
+    let to = every_kind_of_step();
+    let files = [("/work/from.df", LOB_FROM), ("/work/to.df", to.as_str())];
+    let ui = open_with(cx, &files, "Item");
+    ui.send(Command::ImportDf {
+        path: "/work/to.df".into(),
+    });
+    ui.commit(cx, "Index, move and LOB");
+    let Reply::Migration(migration) = ui.send(Command::Migration {
+        version: VersionId(2),
+    }) else {
+        panic!("the engine gives the migration");
+    };
+    let kinds = |f: fn(&A) -> bool| migration.steps.iter().filter(|s| f(&s.action)).count();
+    assert_eq!(
+        kinds(|a| matches!(a, A::ActivateIndex { .. })),
+        1,
+        "{:?}",
+        migration.steps
+    );
+    assert_eq!(
+        kinds(|a| matches!(a, A::Move { .. })),
+        1,
+        "{:?}",
+        migration.steps
+    );
+    assert_eq!(
+        kinds(|a| matches!(a, A::ForPerson { .. })),
+        1,
+        "{:?}",
+        migration.steps
+    );
+    let session = ui.session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.show(oxabl_schema_app::session::Show::Migration(VersionId(2)), cx)
+        })
+    });
+    let expected: Vec<String> = migration.steps.iter().map(|s| s.name.clone()).collect();
+    ui.wait(cx, "the steps", move |window, _| {
+        let all = (0..expected.len()).all(|at| {
+            step_label(window, at as u64).starts_with(&format!(
+                "Step {}: {},",
+                at + 1,
+                expected[at]
+            ))
+        });
+        all && step_label(window, expected.len() as u64).is_empty()
+    });
+    person_step(&ui, cx, &migration);
+}
+
+/// The step for the person shows its text, copies it, and offers no
+/// "I did it" without a connection to apply with.
+fn person_step(ui: &Ui, cx: &mut TestAppContext, migration: &oxabl_schema_api::Migration) {
+    use oxabl_schema_api::StepAction as A;
+    let at = (migration.steps.iter())
+        .position(|s| matches!(s.action, A::ForPerson { .. }))
+        .unwrap_or_else(|| panic!("a step for the person"));
+    let Some(A::ForPerson { text }) = migration.steps.get(at).map(|s| s.action.clone()) else {
+        panic!("a step for the person");
+    };
+    let row = ElementId::NamedInteger("step".into(), at as u64);
+    ui.act(cx, |window, cx| window.click(row, cx));
+    let wanted = text.clone();
+    ui.wait(cx, "the text for the person", move |window, _| {
+        Ui::label_of(window, "step-todo") == wanted
+    });
+    ui.act(cx, |window, cx| {
+        assert!(step_label(window, at as u64).ends_with("For you"));
+        assert!(window.try_find("step-done-by-me").is_none());
+        window.click("step-copy", cx);
+    });
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some(text.as_str()));
+    ui.check_names(cx, "A step for the person");
+    let build = (migration.steps.iter())
+        .position(|s| matches!(s.action, A::ActivateIndex { .. }))
+        .unwrap_or_else(|| panic!("an index build"));
+    let row = ElementId::NamedInteger("step".into(), build as u64);
+    ui.act(cx, |window, cx| window.click(row, cx));
+    ui.wait(cx, "the index build", |window, _| {
+        Ui::label_of(window, "step-explain").starts_with("Builds index Code of Item.")
+    });
 }

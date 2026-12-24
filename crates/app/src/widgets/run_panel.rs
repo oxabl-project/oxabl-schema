@@ -35,7 +35,7 @@ impl RunKind {
 pub fn advice(kind: RunKind, step: &SimulationStep) -> &'static str {
     let cancelled = step.message.as_deref() == Some("Cancelled.");
     let script = step.name.starts_with("Run ");
-    let load = step.name.starts_with("Load part");
+    let load = step.name.starts_with("Load ");
     match (kind, cancelled, script, load) {
         (RunKind::Apply, true, _, _) => "You stopped it. Apply again to go on from this step.",
         (RunKind::Simulate, true, _, _) => "You stopped it. Simulate again when you are ready.",
@@ -47,6 +47,17 @@ pub fn advice(kind: RunKind, step: &SimulationStep) -> &'static str {
         }
         (_, _, _, true) => {
             "The database refused this part of the schema. Change the schema, commit, and plan again."
+        }
+        _ if step.name.starts_with("Build the index") => {
+            "The index could not be built. Read the message: duplicate keys in a unique index \
+             are the usual cause. Fix the rows, then apply again: it goes on from this step."
+        }
+        _ if step.name.starts_with("Move ") => {
+            "The area move failed. Check that the area exists and has room, then apply again: \
+             it goes on from this step."
+        }
+        _ if step.name.starts_with("Dump and load") => {
+            "This step is for you. Do what it says, then apply again: the app checks it and goes on."
         }
         _ => match step.name.as_str() {
             "Make a test database" => {

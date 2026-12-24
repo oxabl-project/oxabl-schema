@@ -22,7 +22,7 @@ use gpui_kit::{
 use oxabl_schema_api::{
     Access, AppliedMigration, Command, ConnectionState, Failure, FailureKind, Migration,
     MigrationScript, RenameHint, Reply, Risk, RiskLevel, ScriptPhase, SectionKind, Simulation,
-    VersionId, VersionInfo, VersionRef,
+    StepAction, VersionId, VersionInfo, VersionRef,
 };
 use oxabl_schema_link::Cancel;
 
@@ -31,6 +31,7 @@ use crate::session::{Running, Session};
 use crate::theme::Look;
 use crate::widgets::format::now_ms;
 use crate::widgets::run_panel::{self, RunKind};
+use crate::widgets::step_detail;
 use crate::widgets::version_pick::{self, OnPick};
 use crate::widgets::{caption, df_highlight, quiet};
 
@@ -54,8 +55,13 @@ pub enum Target {
 /// One step of the checklist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    /// A script, by its place in the scripts of the migration.
     Script(usize),
+    /// A load of a section, by its place in the sections.
     Section(usize),
+    /// An index build, an area move or a step for the person, by its place in
+    /// the steps of the migration.
+    Other(usize),
 }
 
 enum Run {
@@ -83,6 +89,8 @@ pub struct MigrationScreen {
     migration: Option<Rc<Migration>>,
     scripts: Vec<MigrationScript>,
     steps: Vec<Step>,
+    /// The name of each step, as the engine names it in a run.
+    names: Vec<String>,
     cursor: Option<usize>,
     done: BTreeSet<usize>,
     dirty: bool,
@@ -123,6 +131,7 @@ impl MigrationScreen {
             migration: None,
             scripts: Vec::new(),
             steps: Vec::new(),
+            names: Vec::new(),
             cursor: None,
             done: BTreeSet::new(),
             dirty: false,
@@ -184,6 +193,11 @@ impl MigrationScreen {
                     df_highlight::LANGUAGE,
                     section.map(|s| s.df.clone()).unwrap_or_default(),
                 )
+            }
+            Step::Other(_) => {
+                self.editor_for = Some(step);
+                cx.notify();
+                return;
             }
         };
         self.editor.update(cx, |editor, cx| {
@@ -288,9 +302,11 @@ impl MigrationScreen {
         }
         self.loading = false;
         match reply {
+            Ok(Reply::Migration(migration)) if self.migration.as_deref() == Some(&*migration) => {}
             Ok(Reply::Migration(migration)) => {
                 self.scripts = migration.scripts.clone();
                 self.steps = steps(&migration);
+                self.names = names(&migration, &self.steps);
                 self.migration = Some(Rc::from(migration));
                 self.dirty = false;
                 self.editor_for = None;
@@ -301,6 +317,7 @@ impl MigrationScreen {
                 self.failure = Some(failure.message);
                 self.migration = None;
                 self.steps.clear();
+                self.names.clear();
             }
         }
         cx.notify();
@@ -600,7 +617,8 @@ impl MigrationScreen {
         format!(
             "In the open oxabl-schema project, call plan_migration with from \"{from}\" and to \"{to}\".{renames} \
              Explain each risk and blocker in plain words, most serious first. Check every script: \
-             before scripts run on the old schema, after scripts on the new one. Each must be safe to run twice. \
+             the steps of the plan run in the order of its steps list: before scripts on the old schema, \
+             during scripts after the pre-deploy section, after scripts last. Each must be safe to run twice. \
              Suggest fixes, and save scripts with save_migration only when I agree."
         )
     }
@@ -652,8 +670,44 @@ fn side_text(side: &VersionRef) -> String {
     }
 }
 
-/// The steps in the order they run: before scripts, sections, after scripts.
+/// The steps in the order that the engine runs them.
 fn steps(migration: &Migration) -> Vec<Step> {
+    if migration.steps.is_empty() {
+        return phased(migration);
+    }
+    (migration.steps.iter().enumerate())
+        .map(|(at, step)| match &step.action {
+            StepAction::Script { name } => (migration.scripts.iter())
+                .position(|s| &s.name == name)
+                .map_or(Step::Other(at), Step::Script),
+            StepAction::Load { section } => (migration.sections.iter())
+                .position(|s| s.kind == *section)
+                .map_or(Step::Other(at), Step::Section),
+            _ => Step::Other(at),
+        })
+        .collect()
+}
+
+/// The name of each step: the engine's, or a title for an older reply.
+fn names(migration: &Migration, steps: &[Step]) -> Vec<String> {
+    if migration.steps.len() == steps.len() {
+        return migration.steps.iter().map(|s| s.name.clone()).collect();
+    }
+    (steps.iter())
+        .map(|step| match step {
+            Step::Script(i) => (migration.scripts.get(*i))
+                .map(|s| format!("Run {}", s.name))
+                .unwrap_or_default(),
+            Step::Section(i) => (migration.sections.get(*i))
+                .map(|s| section_title(s.kind).to_string())
+                .unwrap_or_default(),
+            Step::Other(_) => String::new(),
+        })
+        .collect()
+}
+
+/// The steps of a migration that an older app saved without its list.
+fn phased(migration: &Migration) -> Vec<Step> {
     let scripts = |phase| {
         (migration.scripts.iter().enumerate())
             .filter(move |(_, s)| s.phase == phase)
@@ -661,6 +715,7 @@ fn steps(migration: &Migration) -> Vec<Step> {
     };
     scripts(ScriptPhase::Before)
         .chain((0..migration.sections.len()).map(Step::Section))
+        .chain(scripts(ScriptPhase::During))
         .chain(scripts(ScriptPhase::After))
         .collect()
 }
@@ -988,7 +1043,8 @@ fn risk_row(at: usize, risk: &Risk, cx: &App) -> impl IntoElement {
 
 impl MigrationScreen {
     /// The title of a step and its tags.
-    fn step_words(&self, step: Step) -> (String, Vec<&'static str>) {
+    fn step_words(&self, at: usize, step: Step) -> (String, Vec<&'static str>) {
+        let name = self.names.get(at).cloned().unwrap_or_default();
         match step {
             Step::Script(i) => {
                 let script = &self.scripts[i];
@@ -997,7 +1053,7 @@ impl MigrationScreen {
                 } else {
                     "Edited"
                 };
-                (script.name.clone(), vec!["Online", state])
+                (name, vec!["Online", state])
             }
             Step::Section(i) => {
                 let kind = (self.migration.as_ref())
@@ -1008,14 +1064,24 @@ impl MigrationScreen {
                 } else {
                     "Online"
                 };
-                (section_title(kind).to_string(), vec![when])
+                (name, vec![when])
+            }
+            Step::Other(at) => {
+                let step = self.migration.as_ref().and_then(|m| m.steps.get(at));
+                let tag = match step.map(|s| &s.action) {
+                    Some(StepAction::ActivateIndex { .. }) => "Index build",
+                    Some(StepAction::Move { .. }) => "Area move",
+                    Some(StepAction::ForPerson { .. }) => "For you",
+                    _ => "Step",
+                };
+                (name, vec![tag])
             }
         }
     }
 
     fn step_row(&self, at: usize, step: Step, cx: &mut Context<Self>) -> AnyElement {
         let look = *Look::global(cx);
-        let (title, tags) = self.step_words(step);
+        let (title, tags) = self.step_words(at, step);
         let done = self.done.contains(&at);
         let selected = self.cursor == Some(at);
         let label = format!("Step {}: {title}, {}", at + 1, tags.join(", "));
@@ -1178,21 +1244,32 @@ impl MigrationScreen {
         )
     }
 
+    /// The detail of an index build, an area move or a step for the person.
+    fn other_view(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(step) = self.migration.as_ref().and_then(|m| m.steps.get(at)) else {
+            return quiet("Pick a step to read it.", cx).into_any_element();
+        };
+        let this = cx.entity().downgrade();
+        let on_done: step_detail::OnDone = Rc::new(move |window, cx| {
+            this.update(cx, |screen, cx| screen.apply_dialog(window, cx))
+                .ok();
+        });
+        let can_apply = self.develop_connection(cx).is_some() && self.is_saved_migration();
+        step_detail::view(step, can_apply.then_some(on_done), cx)
+    }
+
     fn editor_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = *Look::global(cx);
         let Some(step) = self.editor_for else {
             return quiet("Pick a step to read it.", cx).into_any_element();
         };
-        let (title, readonly) = match step {
-            Step::Script(i) => (self.scripts[i].name.clone(), false),
-            Step::Section(i) => {
-                let kind = self
-                    .migration
-                    .as_ref()
-                    .and_then(|m| m.sections.get(i))
-                    .map(|s| s.kind);
-                (kind.map_or("Section", section_title).to_string(), true)
-            }
+        let title = (self.cursor.and_then(|at| self.names.get(at)))
+            .cloned()
+            .unwrap_or_default();
+        let readonly = match step {
+            Step::Other(at) => return self.other_view(at, cx),
+            Step::Script(_) => false,
+            Step::Section(_) => true,
         };
         div()
             .size_full()

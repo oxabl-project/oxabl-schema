@@ -8,6 +8,7 @@ pub mod history;
 pub mod palette;
 pub mod review;
 pub mod run_panel;
+pub mod step_detail;
 pub mod text_diff;
 pub mod version_pick;
 
