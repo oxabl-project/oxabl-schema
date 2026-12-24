@@ -27,7 +27,7 @@ Use a tag for a name that you will want again, such as `release-12` or `before-a
 
 ## Go back
 
-Choose **Restore** on a row. The working copy becomes equal to that version. Your edits that were not committed are replaced, so commit them first if you want to keep them.
+Choose **Restore** on a row. The working copy becomes equal to that version. Your edits that were not committed are replaced. `Ctrl+Z` brings them back, as long as you do not close the project first.
 
 Restoring does not remove later versions. Commit to make the restored state a new version.
 

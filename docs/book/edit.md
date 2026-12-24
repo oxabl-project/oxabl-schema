@@ -45,7 +45,7 @@ The app keeps up to 1,000 steps.
 
 ## Discard
 
-**Discard changes** makes the working copy equal to the newest version again. All edits since that version are dropped.
+**Discard changes** makes the working copy equal to the newest version again. All edits since that version are dropped. It is one step, so `Ctrl+Z` brings them back.
 
 ## Check before you commit
 
