@@ -3,15 +3,18 @@
 use std::rc::Rc;
 
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffHunkSeparator, DiffMode, DiffState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, Role, ScrollStrategy,
-    SharedString, Subscription, UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, App, ClipboardItem, Context, ElementId, Entity, FocusHandle, Focusable, Role,
+    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, div, px,
+    uniform_list,
 };
 use oxabl_schema_api::{
     ChangeKind, Command, ObjectChange, ObjectKind, RenameHint, Reply, SchemaChanges, VersionInfo,
@@ -22,7 +25,9 @@ use crate::actions::{CellDown, CellFirst, CellLast, CellUp, GRID};
 use crate::session::{Session, Show};
 use crate::theme::Look;
 use crate::widgets::version_pick::{self, OnPick};
-use crate::widgets::{caption, change_mark, change_word, count, icon_button, quiet, text_diff};
+use crate::widgets::{
+    caption, change_mark, change_word, count, icon_button, quiet, review, text_diff,
+};
 
 /// Below this width the details go under the list.
 const NARROW_PX: f32 = 900.0;
@@ -66,6 +71,9 @@ pub struct ChangesScreen {
     versions: Rc<Vec<VersionInfo>>,
     revision: Option<u64>,
     request: u64,
+    filter: Entity<InputState>,
+    filter_text: String,
+    notice: Option<String>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -86,9 +94,18 @@ impl ChangesScreen {
                 .with_context_lines(Some(3))
                 .with_syntax_highlighter(move |language, text| highlighter(language, text))
         });
-        let subscriptions = vec![cx.observe_in(&session, window, |this, _, window, cx| {
-            this.session_changed(window, cx)
-        })];
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter changes"));
+        let filtered = cx.subscribe(&filter, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.refilter(cx);
+            }
+        });
+        let subscriptions = vec![
+            filtered,
+            cx.observe_in(&session, window, |this, _, window, cx| {
+                this.session_changed(window, cx)
+            }),
+        ];
         let mut screen = ChangesScreen {
             session,
             from: VersionRef::Head,
@@ -107,6 +124,9 @@ impl ChangesScreen {
             versions: Rc::new(Vec::new()),
             revision: None,
             request: 0,
+            filter,
+            filter_text: String::new(),
+            notice: None,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -130,6 +150,7 @@ impl ChangesScreen {
         }
         self.from = from;
         self.to = to;
+        self.notice = None;
         self.reload(window, cx);
     }
 
@@ -215,7 +236,7 @@ impl ChangesScreen {
         self.loading = false;
         match reply {
             Ok(Reply::Changes(changes)) => {
-                self.rows = Rc::new(rows(&changes));
+                self.rows = Rc::new(rows(&changes, &self.filter_text));
                 self.changes = Some(Rc::new(changes));
                 self.cursor = self
                     .cursor
@@ -335,6 +356,53 @@ impl ChangesScreen {
         });
     }
 
+    fn refilter(&mut self, cx: &mut Context<Self>) {
+        self.filter_text = self.filter.read(cx).value().trim().to_lowercase();
+        if let Some(changes) = self.changes.clone() {
+            self.rows = Rc::new(rows(&changes, &self.filter_text));
+            self.cursor = (!self.rows.is_empty()).then_some(0);
+            self.diff_top = None;
+            self.sync_diff(cx);
+        }
+        cx.notify();
+    }
+
+    /// Copies the changes as Markdown for a review.
+    pub fn copy_review(&mut self, cx: &mut Context<Self>) {
+        let Some(changes) = &self.changes else {
+            return;
+        };
+        let from = version_pick::label(&self.from);
+        let to = version_pick::label(&self.to);
+        cx.write_to_clipboard(ClipboardItem::new_string(review::markdown(
+            changes, &from, &to,
+        )));
+        self.notice = Some("Copied the changes as Markdown.".to_string());
+        cx.notify();
+    }
+
+    /// Copies the `.df` delta that makes `to` from `from`, in an order that loads.
+    pub fn copy_delta(&mut self, cx: &mut Context<Self>) {
+        let command = Command::PlanMigration {
+            from: self.from.clone(),
+            to: self.to.clone(),
+            renames: self.renames.clone(),
+        };
+        let this = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.send(command, cx, move |_, reply, cx| {
+                if let Reply::Migration(migration) = reply {
+                    cx.write_to_clipboard(ClipboardItem::new_string(migration.up.clone()));
+                    this.update(cx, |screen, cx| {
+                        screen.notice = Some("Copied the .df delta.".to_string());
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+        });
+    }
+
     fn plan(&mut self, cx: &mut Context<Self>) {
         let show = Show::Plan {
             from: self.from.clone(),
@@ -346,10 +414,21 @@ impl ChangesScreen {
     }
 }
 
-fn rows(changes: &SchemaChanges) -> Vec<Row> {
+/// The rows of the tree. With a filter, a table whose name matches shows
+/// with all its members, and any other only with the members that match.
+fn rows(changes: &SchemaChanges, filter: &str) -> Vec<Row> {
     let total: usize = changes.objects.iter().map(|o| 1 + o.members.len()).sum();
     let mut out = Vec::with_capacity(total);
+    let matches = |change: &ObjectChange| {
+        filter.is_empty()
+            || change.object.name.to_lowercase().contains(filter)
+            || (change.old_name.as_deref()).is_some_and(|old| old.to_lowercase().contains(filter))
+    };
     for (top, object) in changes.objects.iter().enumerate() {
+        let whole = matches(object);
+        if !whole && !object.members.iter().any(matches) {
+            continue;
+        }
         let fields = object
             .members
             .iter()
@@ -371,6 +450,9 @@ fn rows(changes: &SchemaChanges) -> Vec<Row> {
             detail: detail.join(" · ").into(),
         });
         for (at, member) in object.members.iter().enumerate() {
+            if !whole && !matches(member) {
+                continue;
+            }
             out.push(Row {
                 top,
                 member: Some(at),
@@ -467,6 +549,20 @@ impl ChangesScreen {
             ))
             .child(div().flex_1())
             .child(self.totals(cx))
+            .child(
+                icon_button(
+                    "changes-review",
+                    IconName::Copy,
+                    "Copy for review, as Markdown",
+                )
+                .disabled(self.changes.is_none())
+                .on_click(cx.listener(|this, _, _, cx| this.copy_review(cx))),
+            )
+            .child(
+                icon_button("changes-delta", Icons::FileCode, "Copy the .df delta")
+                    .disabled(self.rows.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_delta(cx))),
+            )
             .child(
                 Button::new("changes-plan")
                     .ghost()
@@ -710,6 +806,9 @@ impl ChangesScreen {
         .p(look.grid(1));
         let empty = match (&self.failure, &self.changes) {
             (Some(failure), _) => Some(failure.clone()),
+            (None, Some(_)) if self.rows.is_empty() && !self.filter_text.is_empty() => {
+                Some("Nothing matches.".to_string())
+            }
             (None, Some(_)) if self.rows.is_empty() => Some("No changes.".to_string()),
             (None, None) if self.loading => Some("Comparing…".to_string()),
             _ => None,
@@ -731,6 +830,15 @@ impl ChangesScreen {
                 let last = this.rows.len().saturating_sub(1);
                 this.select(last, w, cx);
             }))
+            .child(
+                div().flex_none().p(look.grid(2)).child(
+                    Input::new(&self.filter)
+                        .id("changes-filter")
+                        .aria_label("Filter changes")
+                        .small()
+                        .prefix(gpui_kit::component::Icon::new(IconName::Search).small()),
+                ),
+            )
             .children(empty.map(|text| quiet(text, cx)))
             .child(list)
             .into_any_element()
@@ -1031,6 +1139,18 @@ impl Render for ChangesScreen {
             .flex_col()
             .child(self.header(cx))
             .children(renames)
+            .children(self.notice.clone().map(|text| {
+                div()
+                    .id("changes-notice")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(SharedString::from(text.clone()))
+                    .px(look.grid(4))
+                    .py(look.grid(1))
+                    .text_sm()
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(SharedString::from(text))
+            }))
             .child(
                 div()
                     .flex_1()

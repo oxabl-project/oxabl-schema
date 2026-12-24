@@ -196,6 +196,7 @@ fn change_row(window: &Window, label: &str) -> Option<ElementId> {
 fn changes_accepts_a_rename_discards_a_change_and_commits(cx: &mut TestAppContext) {
     let ui = open(cx);
     accept_a_rename(&ui, cx);
+    filter_and_copy(&ui, cx);
     browse_a_change(&ui, cx);
     discard_and_commit(&ui, cx);
     let Reply::Changes(changes) = ui.send(Command::Compare {
@@ -244,6 +245,44 @@ fn accept_a_rename(ui: &Ui, cx: &mut TestAppContext) {
             && window.try_find_by_label(question).is_none()
     });
     ui.check_names(cx, "Changes");
+}
+
+fn filter_and_copy(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| {
+        window.click("changes-filter", cx);
+        window.input("fax", cx);
+    });
+    ui.wait(cx, "the filter", |window, _| {
+        change_row(window, "Fax, removed").is_some()
+            && change_row(window, "Name, changed").is_none()
+            && change_row(window, "State → Province, renamed").is_none()
+    });
+    ui.act(cx, |window, cx| {
+        window.press("ctrl-a", cx);
+        window.press("backspace", cx);
+        window.click("changes-review", cx);
+    });
+    ui.wait(cx, "all rows", |window, _| {
+        change_row(window, "Name, changed").is_some()
+    });
+    let text = cx.read_from_clipboard().and_then(|item| item.text());
+    let text = text.unwrap_or_default();
+    assert!(
+        text.starts_with("## Schema changes: Newest version → Working copy")
+            && text.contains("- **Fax** field (removed)")
+            && text.contains("- LABEL: `Name` → _none_"),
+        "{text}"
+    );
+    ui.act(cx, |window, cx| window.click("changes-delta", cx));
+    ui.wait(cx, "the delta", |window, _| {
+        window.try_find_by_label("Copied the .df delta.").is_some()
+    });
+    let delta = cx.read_from_clipboard().and_then(|item| item.text());
+    let delta = delta.unwrap_or_default();
+    assert!(
+        delta.contains("RENAME TABLE \"State\" TO \"Province\"") && delta.contains("\"Fax\""),
+        "{delta}"
+    );
 }
 
 fn browse_a_change(ui: &Ui, cx: &mut TestAppContext) {
