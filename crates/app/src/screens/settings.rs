@@ -1,25 +1,546 @@
-//! Theme, text size, the MCP server and connections.
+//! Settings: the look, the MCP server for assistants, and the connections.
 //!
-//! Interface: `SettingsScreen::new(session, window, cx)`; the shell renders it in its
-//! content area.
+//! Interface: `SettingsScreen::new(session, window, cx)`.
 
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Window};
+use gpui_kit::{
+    Action, AnyElement, App, ClipboardItem, Context, ElementId, Entity, Role, SharedString,
+    Subscription, Window, div,
+};
+use oxabl_schema_api::{Access, Connection, ConnectionState};
+use oxabl_schema_mcp::Permissions;
 
+use crate::actions::{UseDark, UseLight, UseSystem, ZoomIn, ZoomOut, ZoomReset};
+use crate::mcp::Mcp;
+use crate::screens::connect;
 use crate::session::Session;
+use crate::settings::Prefs;
+use crate::theme::{Appearance, Look};
+use crate::widgets::{caption, quiet};
 
 pub struct SettingsScreen {
-    _session: Entity<Session>,
+    session: Entity<Session>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsScreen {
-    pub fn new(session: Entity<Session>, _: &mut Window, _: &mut Context<Self>) -> Self {
-        SettingsScreen { _session: session }
+    pub fn new(session: Entity<Session>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mcp = session.read(cx).mcp.clone();
+        let subscriptions = vec![
+            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.observe(&mcp, |_, _, cx| cx.notify()),
+        ];
+        session.update(cx, |s, cx| s.load_connections(cx));
+        SettingsScreen {
+            session,
+            _subscriptions: subscriptions,
+        }
     }
+
+    fn mcp(&self, cx: &App) -> Entity<Mcp> {
+        self.session.read(cx).mcp.clone()
+    }
+
+    fn set_server(&mut self, on: bool, cx: &mut Context<Self>) {
+        let permissions = allowed(cx);
+        let token_path = Prefs::token_path(cx);
+        Prefs::update(cx, |s| s.mcp = on);
+        self.mcp(cx).update(cx, |mcp, cx| {
+            if on {
+                mcp.start(permissions, token_path.clone(), cx);
+            } else {
+                mcp.stop(cx);
+            }
+        });
+    }
+
+    fn set_switch(&mut self, set: fn(&mut Permissions, bool), on: bool, cx: &mut Context<Self>) {
+        let mut permissions = allowed(cx);
+        set(&mut permissions, on);
+        Prefs::update(cx, |s| s.mcp_allow = permissions.to_string());
+        self.mcp(cx)
+            .update(cx, |mcp, cx| mcp.set_permissions(permissions, cx));
+    }
+}
+
+/// A switch of the server: its id, title, text, state and setter.
+type SwitchRow = (
+    &'static str,
+    &'static str,
+    &'static str,
+    bool,
+    fn(&mut Permissions, bool),
+);
+
+/// The switches that the person turned on, from the settings.
+#[must_use]
+pub fn allowed(cx: &App) -> Permissions {
+    Permissions::parse(&Prefs::get(cx).mcp_allow).unwrap_or_default()
+}
+
+fn copy(text: String, what: &'static str, window: &mut Window, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    window.push_notification(Notification::success(format!("{what} copied.")), cx);
+}
+
+fn section(id: &'static str, title: &'static str, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let look = *Look::global(cx);
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .gap(look.grid(3))
+        .pb(look.grid(6))
+        .child(
+            div()
+                .text_base()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(title),
+        )
+}
+
+fn line(title: &'static str, control: impl IntoElement, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(look.grid(3))
+        .child(div().w(look.grid(32)).text_sm().child(title))
+        .child(control)
+}
+
+fn choice(id: &'static str, title: &'static str, on: bool, action: Box<dyn Action>) -> Button {
+    Button::new(id)
+        .label(title)
+        .small()
+        .when(on, |b| b.outline())
+        .when(!on, |b| b.ghost())
+        .aria_selected(on)
+        .on_click(move |_, w, cx| w.dispatch_action(action.boxed_clone(), cx))
+}
+
+impl SettingsScreen {
+    fn appearance(&self, cx: &App) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let settings = Prefs::get(cx);
+        let theme = settings.appearance;
+        let scale = settings.scale;
+        section("settings-look", "Appearance", cx)
+            .child(line(
+                "Theme",
+                div()
+                    .flex()
+                    .gap(look.grid(1))
+                    .child(choice(
+                        "theme-system",
+                        "System",
+                        theme == Appearance::System,
+                        Box::new(UseSystem),
+                    ))
+                    .child(choice(
+                        "theme-light",
+                        "Light",
+                        theme == Appearance::Light,
+                        Box::new(UseLight),
+                    ))
+                    .child(choice(
+                        "theme-dark",
+                        "Dark",
+                        theme == Appearance::Dark,
+                        Box::new(UseDark),
+                    )),
+                cx,
+            ))
+            .child(line(
+                "Text size",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(look.grid(1))
+                    .child(choice("text-smaller", "Smaller", false, Box::new(ZoomOut)))
+                    .child(
+                        div()
+                            .id("text-size")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(SharedString::from(format!("{scale} percent")))
+                            .w(look.grid(14))
+                            .text_sm()
+                            .text_center()
+                            .child(SharedString::from(format!("{scale} %"))),
+                    )
+                    .child(choice("text-larger", "Larger", false, Box::new(ZoomIn)))
+                    .child(choice(
+                        "text-default",
+                        "Default",
+                        false,
+                        Box::new(ZoomReset),
+                    )),
+                cx,
+            ))
+    }
+
+    fn assistants(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let mcp = self.mcp(cx).read(cx);
+        let on = mcp.is_on() || mcp.starting;
+        let url = mcp.url.clone();
+        let line_text = mcp.claude_line();
+        let error = mcp.error.clone();
+        let permissions = mcp.permissions;
+        let mut body = section("settings-mcp", "AI assistants", cx)
+            .child(
+                Switch::new("mcp-on")
+                    .label("Run the MCP server")
+                    .accessibility_label("Run the MCP server")
+                    .checked(on)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| this.set_server(*on, cx))),
+            )
+            .child(div().text_xs().text_color(look.c(|p| p.text_muted)).child(
+                "An assistant on this computer, such as Claude Code, can then read the schema. Other computers cannot reach it.",
+            ));
+        if let Some(error) = error {
+            body = body.child(
+                div()
+                    .id("mcp-error")
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(SharedString::from(error.clone()))
+                    .text_sm()
+                    .text_color(look.c(|p| p.removed))
+                    .child(SharedString::from(error)),
+            );
+        }
+        if let (Some(url), Some(line_text)) = (url, line_text) {
+            body = body
+                .child(copy_row("mcp-url", "Address", url, cx))
+                .child(copy_row("mcp-claude", "Claude Code", line_text, cx))
+                .child(self.switches(permissions, cx))
+                .child(
+                    div().flex().child(
+                        Button::new("mcp-token")
+                            .label("New token")
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let path = Prefs::token_path(cx);
+                                this.mcp(cx).update(cx, |mcp, cx| mcp.renew_token(path, cx));
+                            })),
+                    ),
+                );
+        }
+        body.into_any_element()
+    }
+
+    fn switches(&self, permissions: Permissions, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let rows: [SwitchRow; 3] = [
+            (
+                "mcp-edit",
+                "Edit",
+                "Change the working copy, commit and export.",
+                permissions.edit,
+                |p, on| p.edit = on,
+            ),
+            (
+                "mcp-database",
+                "Database",
+                "Connect, measure, load migrations and run scripts.",
+                permissions.database,
+                |p, on| p.database = on,
+            ),
+            (
+                "mcp-rows",
+                "Rows",
+                "Read the data. It leaves this computer when the assistant runs in the cloud.",
+                permissions.rows,
+                |p, on| p.rows = on,
+            ),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap(look.grid(2))
+            .child(caption("An assistant may always read. It may also:", cx))
+            .children(rows.into_iter().map(|(id, title, text, on, set)| {
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(look.grid(3))
+                    .child(
+                        Switch::new(id)
+                            .accessibility_label(title)
+                            .checked(on)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                this.set_switch(set, *on, cx)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().child(title))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(look.c(|p| p.text_muted))
+                                    .child(text),
+                            ),
+                    )
+            }))
+    }
+
+    fn connections(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let session = self.session.read(cx);
+        let connections = session.connections.clone();
+        let current = match &session.connection {
+            ConnectionState::Connected { name, .. } | ConnectionState::Connecting { name } => {
+                Some(name.clone())
+            }
+            _ => None,
+        };
+        let rows: Vec<AnyElement> = connections
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| self.connection_row(i, c, current.as_deref(), cx))
+            .collect();
+        let session = self.session.clone();
+        section("settings-connections", "Connections", cx)
+            .when(rows.is_empty(), |this| {
+                this.child(quiet("No connections yet.", cx))
+            })
+            .child(
+                div()
+                    .id("connection-list")
+                    .test_support()
+                    .role(Role::List)
+                    .aria_label("Connections")
+                    .flex()
+                    .flex_col()
+                    .rounded(look.grid(2))
+                    .when(!rows.is_empty(), |this| {
+                        this.border_1().border_color(look.c(|p| p.border))
+                    })
+                    .children(rows),
+            )
+            .child(
+                div().flex().child(
+                    Button::new("connection-add")
+                        .label("Add connection")
+                        .small()
+                        .outline()
+                        .on_click(move |_, w, cx| connect::open(session.clone(), None, w, cx)),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn connection_row(
+        &self,
+        index: usize,
+        connection: Connection,
+        current: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = *Look::global(cx);
+        let connected = current == Some(connection.name.as_str());
+        let access = match connection.access {
+            Access::ReadOnly => "Read-only",
+            Access::Develop => "Develop",
+        };
+        let detail = if connected {
+            format!("{access} · connected")
+        } else {
+            access.to_string()
+        };
+        let id = |what: &str| {
+            ElementId::NamedInteger(
+                SharedString::from(format!("connection-{what}")),
+                index as u64,
+            )
+        };
+        div()
+            .id(id("row"))
+            .test_support()
+            .role(Role::ListItem)
+            .aria_label(SharedString::from(format!("{}, {detail}", connection.name)))
+            .px(look.grid(3))
+            .py(look.grid(2))
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .when(index > 0, |this| {
+                this.border_t_1().border_color(look.c(|p| p.border))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_sm()
+                            .truncate()
+                            .child(SharedString::from(connection.name.clone())),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(SharedString::from(detail)),
+                    ),
+            )
+            .children(self.connection_buttons(index, &connection, connected, cx))
+            .into_any_element()
+    }
+    fn connection_buttons(
+        &self,
+        index: usize,
+        connection: &Connection,
+        connected: bool,
+        cx: &mut Context<Self>,
+    ) -> [AnyElement; 3] {
+        let name = connection.name.clone();
+        let session = self.session.clone();
+        let edit_session = self.session.clone();
+        let connection = connection.clone();
+        let id = |what: &str| {
+            ElementId::NamedInteger(
+                SharedString::from(format!("connection-{what}")),
+                index as u64,
+            )
+        };
+        let connect = Button::new(id("connect"))
+            .label(if connected { "Disconnect" } else { "Connect" })
+            .small()
+            .ghost()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let name = name.clone();
+                this.session.update(cx, |s, cx| {
+                    if connected {
+                        s.disconnect(cx);
+                    } else {
+                        s.send(
+                            oxabl_schema_api::Command::Connect { name },
+                            cx,
+                            |s, _, cx| {
+                                s.load_connections(cx);
+                            },
+                        );
+                    }
+                });
+            }));
+        let edit = Button::new(id("edit"))
+            .label("Change")
+            .small()
+            .ghost()
+            .on_click({
+                let connection = connection.clone();
+                move |_, w, cx| connect::open(edit_session.clone(), Some(connection.clone()), w, cx)
+            });
+        let remove = Button::new(id("remove"))
+            .label("Remove")
+            .small()
+            .ghost()
+            .disabled(connected)
+            .on_click(move |_, _, cx| {
+                let name = connection.name.clone();
+                session.update(cx, |s, cx| s.remove_connection(name, cx));
+            });
+        [
+            connect.into_any_element(),
+            edit.into_any_element(),
+            remove.into_any_element(),
+        ]
+    }
+}
+
+fn copy_row(id: &'static str, title: &'static str, text: String, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let copy_id = SharedString::from(format!("{id}-copy"));
+    let value = text.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(look.grid(1))
+        .child(caption(title, cx))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(look.grid(2))
+                .child(
+                    div()
+                        .id(id)
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_label(SharedString::from(text.clone()))
+                        .flex_1()
+                        .min_w_0()
+                        .p(look.grid(2))
+                        .rounded(look.grid(1))
+                        .bg(look.c(|p| p.surface))
+                        .border_1()
+                        .border_color(look.c(|p| p.border))
+                        .font_family(
+                            gpui_kit::component::Theme::global(cx)
+                                .mono_font_family
+                                .clone(),
+                        )
+                        .text_xs()
+                        .child(SharedString::from(text)),
+                )
+                .child(
+                    Button::new(copy_id)
+                        .label("Copy")
+                        .small()
+                        .outline()
+                        .accessibility_label(format!("Copy {}", title.to_lowercase()))
+                        .on_click(move |_, w, cx| copy(value.clone(), title, w, cx)),
+                ),
+        )
 }
 
 impl Render for SettingsScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        super::placeholder("Settings", "Coming soon.", cx)
+        let look = *Look::global(cx);
+        let assistants = self.assistants(cx);
+        let connections = self.connections(cx);
+        div()
+            .id("settings")
+            .test_support()
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .max_w(look.grid(170))
+                    .px(look.grid(6))
+                    .py(look.grid(8))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .pb(look.grid(6))
+                            .child("Settings"),
+                    )
+                    .child(self.appearance(cx))
+                    .child(assistants)
+                    .child(connections),
+            )
     }
 }

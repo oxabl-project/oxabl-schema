@@ -5,10 +5,12 @@
 //! the person first opens it and keeps it after that.
 
 pub mod changes;
+pub mod connect;
 pub mod data;
 pub mod diagram;
 pub mod guide;
 pub mod health;
+pub mod migration;
 pub mod schema;
 pub mod settings;
 pub mod start;
@@ -26,6 +28,7 @@ pub enum Screen {
     Schema,
     Changes,
     Versions,
+    Migration,
     Diagram,
     Data,
     Health,
@@ -34,10 +37,11 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const ALL: [Screen; 8] = [
+    pub const ALL: [Screen; 9] = [
         Screen::Schema,
         Screen::Changes,
         Screen::Versions,
+        Screen::Migration,
         Screen::Diagram,
         Screen::Data,
         Screen::Health,
@@ -51,6 +55,7 @@ impl Screen {
             Screen::Schema => "Schema",
             Screen::Changes => "Changes",
             Screen::Versions => "Versions",
+            Screen::Migration => "Migration",
             Screen::Diagram => "Diagram",
             Screen::Data => "Data",
             Screen::Health => "Health",
@@ -65,6 +70,7 @@ impl Screen {
             Screen::Schema => IconName::Table,
             Screen::Changes => IconName::GitCompare,
             Screen::Versions => IconName::Clock,
+            Screen::Migration => IconName::ListChecks,
             Screen::Diagram => IconName::Waypoints,
             Screen::Data => IconName::Rows3,
             Screen::Health => IconName::HeartPulse,
@@ -80,6 +86,7 @@ impl Screen {
             Screen::Schema => "edit",
             Screen::Changes => "compare",
             Screen::Versions => "versions",
+            Screen::Migration => "migrations",
             Screen::Diagram => "diagram",
             Screen::Data => "data",
             Screen::Health => "health",

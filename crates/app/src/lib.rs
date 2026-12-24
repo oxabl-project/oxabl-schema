@@ -5,6 +5,7 @@
 
 pub mod actions;
 mod assets;
+pub mod mcp;
 pub mod screens;
 pub mod session;
 pub mod settings;
@@ -56,10 +57,20 @@ pub fn init(cx: &mut App) {
 
 /// Runs the app until its window closes.
 pub fn run(options: Options, client: Client) {
+    let started = options.started;
+    let trace = options.trace;
+    let mark = move |stage: &str| {
+        if trace {
+            eprintln!("{stage} after {} ms", started.elapsed().as_millis());
+        }
+    };
+    mark("platform");
     gpui_kit::application()
         .with_assets(AppAssets)
         .run(move |cx| {
+            mark("loop");
             init(cx);
+            mark("components");
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             let window = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -72,7 +83,10 @@ pub fn run(options: Options, client: Client) {
                 ..WindowOptions::default()
             };
             gpui_kit::open_window(window, cx, move |window, cx| {
-                cx.new(|cx| Shell::new(client, options, window, cx))
+                mark("window");
+                let shell = cx.new(|cx| Shell::new(client, options, window, cx));
+                mark("shell");
+                shell
             })
             .detach_and_log_err(cx);
             cx.on_window_closed(|cx, _| {

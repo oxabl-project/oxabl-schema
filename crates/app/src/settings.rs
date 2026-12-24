@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use gpui_kit::{App, AppContext as _, Global};
 use serde::{Deserialize, Serialize};
 
 use crate::theme::{Appearance, SCALE_MAX, SCALE_MIN};
@@ -18,7 +19,10 @@ pub struct Settings {
     /// The text scale in percent.
     pub scale: u16,
     pub recent: Vec<String>,
+    /// Whether the window runs the MCP server.
     pub mcp: bool,
+    /// What an assistant may do besides reading, as `edit,database,rows`.
+    pub mcp_allow: String,
 }
 
 impl Default for Settings {
@@ -28,6 +32,7 @@ impl Default for Settings {
             scale: 100,
             recent: Vec::new(),
             mcp: false,
+            mcp_allow: String::new(),
         }
     }
 }
@@ -88,4 +93,48 @@ pub fn default_path() -> Option<PathBuf> {
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
     };
     base.map(|base| base.join("oxabl-schema").join("settings.json"))
+}
+
+/// The settings of this run, and where they are kept.
+pub struct Prefs {
+    settings: Settings,
+    path: Option<PathBuf>,
+}
+
+impl Global for Prefs {}
+
+impl Prefs {
+    /// Reads the file and makes the settings global.
+    pub fn init(path: Option<PathBuf>, cx: &mut App) {
+        let settings = Settings::load(path.as_deref());
+        cx.set_global(Prefs { settings, path });
+    }
+
+    /// The file of the MCP token, beside the settings.
+    #[must_use]
+    pub fn token_path(cx: &App) -> Option<PathBuf> {
+        match &cx.global::<Prefs>().path {
+            Some(path) => path.parent().map(|folder| folder.join("mcp-token")),
+            None => oxabl_schema_mcp::token::default_path(),
+        }
+    }
+
+    #[must_use]
+    pub fn get(cx: &App) -> &Settings {
+        &cx.global::<Prefs>().settings
+    }
+
+    /// Changes the settings and writes them off the window's thread.
+    pub fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+        let prefs = cx.global_mut::<Prefs>();
+        let before = prefs.settings.clone();
+        change(&mut prefs.settings);
+        if prefs.settings == before {
+            return;
+        }
+        let settings = prefs.settings.clone();
+        let path = prefs.path.clone();
+        cx.background_spawn(async move { settings.save(path.as_deref()) })
+            .detach();
+    }
 }

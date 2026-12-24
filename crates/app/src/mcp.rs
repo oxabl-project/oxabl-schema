@@ -1,0 +1,159 @@
+//! The MCP server that the window runs for AI assistants.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+
+use gpui_kit::{AppContext as _, Context};
+use oxabl_schema_engine::Client;
+use oxabl_schema_mcp::{DEFAULT_PORT, Permissions, Server, ServerOptions, token};
+
+pub struct Mcp {
+    client: Client,
+    server: Option<Server>,
+    /// The address of the server, when it runs.
+    pub url: Option<String>,
+    pub token: Option<String>,
+    pub permissions: Permissions,
+    /// Why the server did not start, for a person.
+    pub error: Option<String>,
+    pub starting: bool,
+}
+
+impl Mcp {
+    #[must_use]
+    pub fn new(client: Client) -> Mcp {
+        Mcp {
+            client,
+            server: None,
+            url: None,
+            token: None,
+            permissions: Permissions::default(),
+            error: None,
+            starting: false,
+        }
+    }
+
+    #[must_use]
+    pub fn is_on(&self) -> bool {
+        self.server.is_some()
+    }
+
+    /// Starts the server off the window's thread. A panic in it becomes an error.
+    pub fn start(
+        &mut self,
+        permissions: Permissions,
+        token_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        self.permissions = permissions;
+        if self.server.is_some() || self.starting {
+            return;
+        }
+        self.starting = true;
+        self.error = None;
+        let client = self.client.clone();
+        let task = cx.background_spawn(async move {
+            catch_unwind(AssertUnwindSafe(|| {
+                start_server(client, permissions, token_path)
+            }))
+            .unwrap_or_else(|_| Err("The server stopped while it started.".to_string()))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.starting = false;
+                match result {
+                    Ok((server, token)) => {
+                        server.set_permissions(this.permissions);
+                        this.url = Some(server.url());
+                        this.token = Some(token);
+                        this.server = Some(server);
+                    }
+                    Err(message) => this.error = Some(message),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Stops the server. It closes its connections off the window's thread.
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.url = None;
+        self.token = None;
+        if let Some(server) = self.server.take() {
+            cx.background_spawn(async move { drop(server) }).detach();
+        }
+        cx.notify();
+    }
+
+    pub fn set_permissions(&mut self, permissions: Permissions, cx: &mut Context<Self>) {
+        self.permissions = permissions;
+        if let Some(server) = &self.server {
+            server.set_permissions(permissions);
+        }
+        cx.notify();
+    }
+
+    /// Makes a new token. Clients with the old one are refused from then on.
+    pub fn renew_token(&mut self, token_path: Option<PathBuf>, cx: &mut Context<Self>) {
+        let task = cx.background_spawn(async move {
+            let path = token_path.ok_or("There is no settings folder.")?;
+            token::renew(&path).map_err(|error| format!("The token was not saved: {error}"))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(token) => {
+                        if let Some(server) = &this.server {
+                            server.set_token(token.clone());
+                        }
+                        this.token = Some(token);
+                        this.error = None;
+                    }
+                    Err(message) => this.error = Some(message),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The line that adds the server to Claude Code.
+    #[must_use]
+    pub fn claude_line(&self) -> Option<String> {
+        let url = self.url.as_ref()?;
+        let token = self.token.as_ref()?;
+        Some(format!(
+            "claude mcp add --transport http oxabl-schema {url} --header \"Authorization: Bearer {token}\""
+        ))
+    }
+}
+
+fn start_server(
+    client: Client,
+    permissions: Permissions,
+    token_path: Option<PathBuf>,
+) -> Result<(Server, String), String> {
+    let path = token_path.ok_or("There is no settings folder for the token.")?;
+    let token = token::load_or_create(&path)
+        .map_err(|error| format!("The token could not be read or made: {error}"))?;
+    let options = |port| ServerOptions {
+        port,
+        token: token.clone(),
+        permissions,
+    };
+    let server = match Server::start(client.clone(), options(DEFAULT_PORT)) {
+        Ok(server) => server,
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            Server::start(client, options(0))
+                .map_err(|error| format!("The server did not start: {error}"))?
+        }
+        Err(error) => return Err(format!("The server did not start: {error}")),
+    };
+    Ok((server, token))
+}

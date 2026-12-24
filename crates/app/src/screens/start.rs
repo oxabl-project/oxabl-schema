@@ -8,7 +8,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{Action, AnyElement, App, ElementId, Role, SharedString, Window, div};
 
-use crate::actions::{NewFromDatabase, NewProject, OpenProject};
+use crate::actions::{NewFromDatabase, NewProject, OpenConnect, OpenProject};
 use crate::theme::Look;
 use crate::widgets::caption;
 
@@ -23,7 +23,7 @@ struct Choice {
     action: fn() -> Box<dyn Action>,
 }
 
-const CHOICES: [Choice; 3] = [
+const CHOICES: [Choice; 4] = [
     Choice {
         id: "start-open",
         icon: IconName::FolderOpen,
@@ -45,6 +45,13 @@ const CHOICES: [Choice; 3] = [
         keys: "",
         action: || Box::new(NewFromDatabase),
     },
+    Choice {
+        id: "start-connect",
+        icon: IconName::Plug,
+        label: "Connect",
+        keys: "",
+        action: || Box::new(OpenConnect),
+    },
 ];
 
 pub fn render(recent: &[String], on_recent: &OnRecent, cx: &App) -> AnyElement {
@@ -59,10 +66,12 @@ pub fn render(recent: &[String], on_recent: &OnRecent, cx: &App) -> AnyElement {
         .test_support()
         .size_full()
         .flex()
-        .justify_center()
+        .flex_col()
+        .items_center()
         .overflow_y_scroll()
         .child(
             div()
+                .flex_none()
                 .w_full()
                 .max_w(look.grid(150))
                 .px(look.grid(6))

@@ -7,12 +7,16 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
+use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task};
 use oxabl_schema_api::{
-    Command, ConnectionState, Edit, Event, Failure, FailureKind, ObjectKind, ObjectName, Project,
-    Reply, SchemaSummary, SearchMatch, TableView, VersionId, VersionRef,
+    Command, Connection, ConnectionState, Edit, Event, Failure, FailureKind, ObjectKind,
+    ObjectName, Project, RenameHint, Reply, SchemaSummary, SearchMatch, TableView, VersionId,
+    VersionRef,
 };
 use oxabl_schema_engine::Client;
+use oxabl_schema_link::Cancel;
+
+use crate::mcp::Mcp;
 
 /// How often the session looks for changes that another client made.
 const EVENT_POLL: Duration = Duration::from_millis(250);
@@ -51,6 +55,21 @@ impl Selected {
     }
 }
 
+/// A place that a screen asks the shell to open.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Show {
+    /// The Changes screen with this pair.
+    Compare { from: VersionRef, to: VersionRef },
+    /// The Migration screen with the plan of this pair.
+    Plan {
+        from: VersionRef,
+        to: VersionRef,
+        renames: Vec<RenameHint>,
+    },
+    /// The Migration screen with the migration that leads to this version.
+    Migration(VersionId),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
     Failed(Failure),
@@ -58,6 +77,7 @@ pub enum SessionEvent {
     Closed,
     Changed,
     Committed(VersionId),
+    Show(Show),
 }
 
 pub struct Session {
@@ -69,6 +89,10 @@ pub struct Session {
     pub connection: ConnectionState,
     /// The address of the MCP server, when it runs.
     pub mcp_url: Option<String>,
+    /// The MCP server of the window.
+    pub mcp: Entity<Mcp>,
+    /// The saved connections, as the engine read them last.
+    pub connections: Vec<Connection>,
     busy: u32,
     events: Option<Receiver<Event>>,
     _poll: Option<Task<()>>,
@@ -88,6 +112,12 @@ impl Session {
                 }
             }
         });
+        let mcp = cx.new(|_| Mcp::new(client.clone()));
+        cx.observe(&mcp, |this: &mut Session, mcp, cx| {
+            this.mcp_url = mcp.read(cx).url.clone();
+            cx.notify();
+        })
+        .detach();
         Session {
             client,
             project: None,
@@ -96,6 +126,8 @@ impl Session {
             selected: None,
             connection: ConnectionState::Disconnected,
             mcp_url: None,
+            mcp,
+            connections: Vec::new(),
             busy: 0,
             events,
             _poll: Some(poll),
@@ -128,6 +160,87 @@ impl Session {
                     Ok(reply) => done(this, reply, cx),
                     Err(failure) => cx.emit(SessionEvent::Failed(failure)),
                 }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Sends a command that the person can stop. `done` gets the reply or the failure.
+    pub fn send_cancellable<F>(
+        &mut self,
+        command: Command,
+        cx: &mut Context<Self>,
+        done: F,
+    ) -> Cancel
+    where
+        F: FnOnce(&mut Session, Result<Reply, Failure>, &mut Context<Session>) + 'static,
+    {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let cancel = self.client.send_with(command, move |answer| {
+            sender.send(answer).ok();
+        });
+        self.busy = self.busy.saturating_add(1);
+        let reply = cx.background_spawn(async move {
+            receiver.recv().unwrap_or_else(|_| {
+                Err(Failure::new(FailureKind::Cancelled, "The app is closing."))
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = reply.await;
+            this.update(cx, |this, cx| {
+                this.busy = this.busy.saturating_sub(1);
+                done(this, result, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cancel
+    }
+
+    /// Reads the saved connections and the state of the connection.
+    pub fn load_connections(&mut self, cx: &mut Context<Self>) {
+        self.send(Command::Connections, cx, |this, reply, cx| {
+            if let Reply::Connections(connections) = reply {
+                this.connections = connections;
+                cx.emit(SessionEvent::Changed);
+            }
+        });
+        self.send(Command::ConnectionState, cx, |this, reply, cx| {
+            if let Reply::ConnectionState(state) = reply {
+                this.connection = state;
+                cx.emit(SessionEvent::Changed);
+            }
+        });
+    }
+
+    pub fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.send(Command::Disconnect, cx, |this, _, cx| {
+            this.load_connections(cx)
+        });
+    }
+
+    pub fn remove_connection(&mut self, name: String, cx: &mut Context<Self>) {
+        self.send(Command::RemoveConnection { name }, cx, |this, _, cx| {
+            this.load_connections(cx);
+        });
+    }
+
+    /// Sends a command. `done` gets the reply or the failure; no event is sent.
+    pub fn try_send<F>(&mut self, command: Command, cx: &mut Context<Self>, done: F)
+    where
+        F: FnOnce(&mut Session, Result<Reply, Failure>, &mut Context<Session>) + 'static,
+    {
+        let pending = self.client.send(command);
+        self.busy = self.busy.saturating_add(1);
+        let reply = cx.background_spawn(async move { pending.wait() });
+        cx.spawn(async move |this, cx| {
+            let result = reply.await;
+            this.update(cx, |this, cx| {
+                this.busy = this.busy.saturating_sub(1);
+                done(this, result, cx);
                 cx.notify();
             })
             .ok();
@@ -279,6 +392,11 @@ impl Session {
                 done(matches, cx);
             }
         });
+    }
+
+    /// Asks the shell to open another screen at a place.
+    pub fn show(&mut self, show: Show, cx: &mut Context<Self>) {
+        cx.emit(SessionEvent::Show(show));
     }
 
     pub fn fail(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {

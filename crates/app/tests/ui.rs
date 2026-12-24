@@ -272,3 +272,21 @@ fn every_text_color_meets_aa_contrast() {
         }
     }
 }
+
+#[gpui_kit::test]
+fn typing_on_a_cell_starts_its_edit(cx: &mut TestAppContext) {
+    let (handle, _) = open(cx);
+    wait_label(cx, handle, "Customer");
+    act(cx, handle, |window, cx| click_label(window, "Customer", cx));
+    wait_until(cx, handle, "the table", |window, _| {
+        !cell_label(window, 3, 2).is_empty()
+    });
+    act(cx, handle, |window, cx| {
+        window.click(cell(3, 2), cx);
+        window.input("Street", cx);
+        window.press("enter", cx);
+    });
+    wait_until(cx, handle, "the new label", |window, _| {
+        cell_label(window, 3, 2) == "Label Street"
+    });
+}

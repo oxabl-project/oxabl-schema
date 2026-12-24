@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui_kit::TestSupportExt as _;
@@ -21,12 +21,13 @@ use crate::screens::data::DataScreen;
 use crate::screens::diagram::DiagramScreen;
 use crate::screens::guide::GuideScreen;
 use crate::screens::health::HealthScreen;
+use crate::screens::migration::MigrationScreen;
 use crate::screens::schema::SchemaScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::versions::VersionsScreen;
-use crate::screens::{Screen, start};
-use crate::session::{Session, SessionEvent};
-use crate::settings::Settings;
+use crate::screens::{Screen, connect, start};
+use crate::session::{Session, SessionEvent, Show};
+use crate::settings::Prefs;
 use crate::theme::{self, Appearance, Look, SCALE_MAX, SCALE_MIN, SCALE_STEP};
 use crate::widgets::palette::{Palette, PaletteEvent};
 use crate::widgets::{commit, count, icon_button};
@@ -34,12 +35,12 @@ use crate::widgets::{commit, count, icon_button};
 /// The window: title bar, navigation rail, the screen, and status bar.
 pub struct Shell {
     session: Entity<Session>,
-    settings: Settings,
-    settings_path: Option<PathBuf>,
     screen: Screen,
     screens: Screens,
     palette: Entity<Palette>,
     palette_open: bool,
+    /// Whether the guide shows beside the screen.
+    guide_open: bool,
     /// The project that the window title names.
     titled: Option<String>,
     focus: FocusHandle,
@@ -51,6 +52,7 @@ struct Screens {
     schema: Option<Entity<SchemaScreen>>,
     changes: Option<Entity<ChangesScreen>>,
     versions: Option<Entity<VersionsScreen>>,
+    migration: Option<Entity<MigrationScreen>>,
     diagram: Option<Entity<DiagramScreen>>,
     data: Option<Entity<DataScreen>>,
     health: Option<Entity<HealthScreen>>,
@@ -71,16 +73,18 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let settings = Settings::load(options.settings.as_deref());
+        Prefs::init(options.settings.clone(), cx);
+        let settings = Prefs::get(cx).clone();
         theme::apply(settings.appearance, settings.scale, Some(window), cx);
         let session = cx.new(|cx| Session::new(client, cx));
         let palette = cx.new(|cx| Palette::new(session.clone(), window, cx));
         let subscriptions = vec![
             cx.subscribe_in(&session, window, Self::on_session),
             cx.subscribe_in(&palette, window, Self::on_palette),
-            cx.observe_window_appearance(window, |this, window, cx| {
-                if this.settings.appearance == Appearance::System {
-                    theme::apply(Appearance::System, this.settings.scale, Some(window), cx);
+            cx.observe_window_appearance(window, |_, window, cx| {
+                let scale = Prefs::get(cx).scale;
+                if Prefs::get(cx).appearance == Appearance::System {
+                    theme::apply(Appearance::System, scale, Some(window), cx);
                 }
             }),
         ];
@@ -94,6 +98,14 @@ impl Shell {
                 eprintln!("first frame after {} ms", started.elapsed().as_millis());
             });
         }
+        if settings.mcp {
+            let permissions = crate::screens::settings::allowed(cx);
+            let mcp = session.read(cx).mcp.clone();
+            let token_path = Prefs::token_path(cx);
+            cx.on_next_frame(window, move |_, _, cx| {
+                mcp.update(cx, |mcp, cx| mcp.start(permissions, token_path, cx));
+            });
+        }
         if let Some(file) = file {
             cx.spawn_in(window, async move |this, cx| {
                 this.update_in(cx, |this, window, cx| this.open_path(&file, window, cx))
@@ -103,12 +115,11 @@ impl Shell {
         }
         Shell {
             session,
-            settings,
-            settings_path: options.settings,
             screen: Screen::Schema,
             screens: Screens::default(),
             palette,
             palette_open: false,
+            guide_open: false,
             titled: None,
             focus,
             _subscriptions: subscriptions,
@@ -150,6 +161,7 @@ impl Shell {
                 window.push_notification(Notification::success(text), cx);
             }
             SessionEvent::Changed => {}
+            SessionEvent::Show(show) => self.show(show.clone(), window, cx),
         }
         cx.notify();
     }
@@ -173,10 +185,6 @@ impl Shell {
         cx.notify();
     }
 
-    fn save_settings(&self) {
-        self.settings.save(self.settings_path.as_deref());
-    }
-
     fn set_look(
         &mut self,
         appearance: Appearance,
@@ -185,10 +193,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let scale = scale.clamp(SCALE_MIN, SCALE_MAX);
-        self.settings.appearance = appearance;
-        self.settings.scale = scale;
+        Prefs::update(cx, |settings| {
+            settings.appearance = appearance;
+            settings.scale = scale;
+        });
         theme::apply(appearance, scale, Some(window), cx);
-        self.save_settings();
         cx.notify();
     }
 
@@ -230,10 +239,7 @@ impl Shell {
             return;
         };
         window.set_window_title(&format!("{name} — oxabl-schema"));
-        if self.settings.recent.first() != Some(&path) {
-            self.settings.remember(&path);
-            self.save_settings();
-        }
+        Prefs::update(cx, |settings| settings.remember(&path));
     }
 
     fn prompt_open(&mut self, df: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -258,6 +264,13 @@ impl Shell {
     }
 
     fn prompt_new_from_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(
+            self.session.read(cx).connection,
+            ConnectionState::Connected { .. }
+        ) {
+            connect::open(self.session.clone(), None, window, cx);
+            return;
+        }
         let directory = std::env::current_dir().unwrap_or_default();
         let path = cx.prompt_for_new_path(&directory, Some("schema.oxs"));
         cx.spawn_in(window, async move |this, cx| {
@@ -287,21 +300,121 @@ impl Shell {
 
     fn go(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
         self.screen = screen;
+        if screen == Screen::Guide {
+            self.guide_open = false;
+        }
         self.ensure_screen(window, cx);
         cx.notify();
     }
 
     fn help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let slug = self.screen.guide();
-        self.go(Screen::Guide, window, cx);
-        if let Some(guide) = self.screens.guide.clone() {
-            guide.update(cx, |guide, cx| guide.show(slug, window, cx));
+        let guide = self.guide(window, cx);
+        guide.update(cx, |guide, cx| guide.show(slug, window, cx));
+        self.guide_open = self.screen != Screen::Guide;
+        cx.notify();
+    }
+
+    fn guide(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<GuideScreen> {
+        if let Some(guide) = &self.screens.guide {
+            return guide.clone();
+        }
+        let session = self.session.clone();
+        let guide = cx.new(|cx| GuideScreen::new(session, window, cx));
+        self.screens.guide = Some(guide.clone());
+        guide
+    }
+
+    fn toggle_guide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guide_open || self.screen == Screen::Guide {
+            self.guide_open = false;
+            cx.notify();
+        } else {
+            self.help(window, cx);
+        }
+    }
+
+    fn guide_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.guide_open && self.screen != Screen::Guide;
+        let guide = self.guide(window, cx);
+        guide.update(cx, |guide, _| guide.set_compact(open));
+        if !open {
+            return None;
+        }
+        let look = *Look::global(cx);
+        let width = (window.viewport_size().width * 0.45).min(look.grid(120));
+        Some(
+            div()
+                .id("guide-panel")
+                .test_support()
+                .role(Role::Complementary)
+                .aria_label("Guide")
+                .flex_none()
+                .w(width)
+                .h_full()
+                .relative()
+                .border_l_1()
+                .border_color(look.c(|p| p.border))
+                .bg(look.c(|p| p.background))
+                .child(guide)
+                .child(
+                    div()
+                        .absolute()
+                        .top(look.grid(2))
+                        .right(look.grid(2))
+                        .child(
+                            icon_button("guide-close", IconName::Close, "Close the guide")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.guide_open = false;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn show(&mut self, show: Show, window: &mut Window, cx: &mut Context<Self>) {
+        match show {
+            Show::Compare { from, to } => {
+                self.go(Screen::Changes, window, cx);
+                if let Some(changes) = self.screens.changes.clone() {
+                    changes.update(cx, |changes, cx| changes.compare(from, to, window, cx));
+                }
+            }
+            Show::Plan { from, to, renames } => {
+                self.go(Screen::Migration, window, cx);
+                if let Some(migration) = self.screens.migration.clone() {
+                    migration.update(cx, |m, cx| m.plan(from, to, renames, cx));
+                }
+            }
+            Show::Migration(version) => {
+                self.go(Screen::Migration, window, cx);
+                if let Some(migration) = self.screens.migration.clone() {
+                    migration.update(cx, |m, cx| m.open_version(version, cx));
+                }
+            }
+        }
+    }
+
+    fn step_change(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).project.is_none() {
+            return;
+        }
+        self.go(Screen::Changes, window, cx);
+        if let Some(changes) = self.screens.changes.clone() {
+            changes.update(cx, |changes, cx| changes.step(delta, window, cx));
         }
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette_open {
             self.toggle_palette(window, cx);
+            return;
+        }
+        if self.guide_open {
+            self.guide_open = false;
+            cx.notify();
             return;
         }
         if let Some(schema) = self.screens.schema.clone() {
@@ -348,6 +461,9 @@ impl Shell {
             Screen::Versions => make(&mut s.versions, || {
                 cx.new(|cx| VersionsScreen::new(session, window, cx))
             }),
+            Screen::Migration => make(&mut s.migration, || {
+                cx.new(|cx| MigrationScreen::new(session, window, cx))
+            }),
             Screen::Diagram => make(&mut s.diagram, || {
                 cx.new(|cx| DiagramScreen::new(session, window, cx))
             }),
@@ -374,7 +490,8 @@ impl Shell {
                 this.update(cx, |this, cx| this.open_path(Path::new(&path), window, cx))
                     .ok();
             });
-            return start::render(&self.settings.recent, &on_recent, cx);
+            let recent = Prefs::get(cx).recent.clone();
+            return start::render(&recent, &on_recent, cx);
         }
         self.ensure_screen(window, cx);
         let s = &self.screens;
@@ -382,6 +499,7 @@ impl Shell {
             Screen::Schema => s.schema.clone().map(|v| v.into_any_element()),
             Screen::Changes => s.changes.clone().map(|v| v.into_any_element()),
             Screen::Versions => s.versions.clone().map(|v| v.into_any_element()),
+            Screen::Migration => s.migration.clone().map(|v| v.into_any_element()),
             Screen::Diagram => s.diagram.clone().map(|v| v.into_any_element()),
             Screen::Data => s.data.clone().map(|v| v.into_any_element()),
             Screen::Health => s.health.clone().map(|v| v.into_any_element()),
@@ -460,36 +578,39 @@ impl Shell {
     fn register_view_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
         root.on_action(cx.listener(|this, _: &ZoomIn, w, cx| {
             this.set_look(
-                this.settings.appearance,
-                this.settings.scale.saturating_add(SCALE_STEP),
+                Prefs::get(cx).appearance,
+                Prefs::get(cx).scale.saturating_add(SCALE_STEP),
                 w,
                 cx,
             );
         }))
         .on_action(cx.listener(|this, _: &ZoomOut, w, cx| {
             this.set_look(
-                this.settings.appearance,
-                this.settings.scale.saturating_sub(SCALE_STEP),
+                Prefs::get(cx).appearance,
+                Prefs::get(cx).scale.saturating_sub(SCALE_STEP),
                 w,
                 cx,
             );
         }))
         .on_action(cx.listener(|this, _: &ZoomReset, w, cx| {
-            this.set_look(this.settings.appearance, 100, w, cx)
+            this.set_look(Prefs::get(cx).appearance, 100, w, cx)
         }))
         .on_action(cx.listener(|this, _: &UseLight, w, cx| {
-            this.set_look(Appearance::Light, this.settings.scale, w, cx)
+            this.set_look(Appearance::Light, Prefs::get(cx).scale, w, cx)
         }))
         .on_action(cx.listener(|this, _: &UseDark, w, cx| {
-            this.set_look(Appearance::Dark, this.settings.scale, w, cx)
+            this.set_look(Appearance::Dark, Prefs::get(cx).scale, w, cx)
         }))
         .on_action(cx.listener(|this, _: &UseSystem, w, cx| {
-            this.set_look(Appearance::System, this.settings.scale, w, cx)
+            this.set_look(Appearance::System, Prefs::get(cx).scale, w, cx)
         }))
         .on_action(cx.listener(|this, _: &Help, w, cx| this.help(w, cx)))
         .on_action(cx.listener(|this, _: &GoSchema, w, cx| this.go(Screen::Schema, w, cx)))
         .on_action(cx.listener(|this, _: &GoChanges, w, cx| this.go(Screen::Changes, w, cx)))
         .on_action(cx.listener(|this, _: &GoVersions, w, cx| this.go(Screen::Versions, w, cx)))
+        .on_action(cx.listener(|this, _: &GoMigration, w, cx| this.go(Screen::Migration, w, cx)))
+        .on_action(cx.listener(|this, _: &NextChange, w, cx| this.step_change(1, w, cx)))
+        .on_action(cx.listener(|this, _: &PreviousChange, w, cx| this.step_change(-1, w, cx)))
         .on_action(cx.listener(|this, _: &GoDiagram, w, cx| this.go(Screen::Diagram, w, cx)))
         .on_action(cx.listener(|this, _: &GoData, w, cx| this.go(Screen::Data, w, cx)))
         .on_action(cx.listener(|this, _: &GoHealth, w, cx| this.go(Screen::Health, w, cx)))
@@ -497,6 +618,13 @@ impl Shell {
         .on_action(cx.listener(|this, _: &GoSettings, w, cx| this.go(Screen::Settings, w, cx)))
         .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
         .on_action(cx.listener(|this, _: &Dismiss, w, cx| this.dismiss(w, cx)))
+        .on_action(cx.listener(|this, _: &OpenConnect, w, cx| {
+            connect::open(this.session.clone(), None, w, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ToggleGuide, w, cx| this.toggle_guide(w, cx)))
+        .on_action(cx.listener(|this, _: &DisconnectDatabase, _, cx| {
+            this.session.update(cx, |s, cx| s.disconnect(cx));
+        }))
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -569,6 +697,7 @@ impl Shell {
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
         let current = self.screen;
+        let has_project = self.session.read(cx).project.is_some();
         div()
             .id("rail")
             .test_support()
@@ -586,6 +715,12 @@ impl Shell {
             .border_color(look.c(|p| p.border))
             .children(Screen::ALL.into_iter().map(|screen| {
                 let selected = screen == current;
+                let disabled = screen.needs_project() && !has_project;
+                let tip: SharedString = if disabled {
+                    format!("{}: open a project first", screen.name()).into()
+                } else {
+                    screen.name().into()
+                };
                 div()
                     .relative()
                     .flex()
@@ -612,7 +747,8 @@ impl Shell {
                                 .when(selected, |icon| icon.text_color(look.c(|p| p.accent))),
                         )
                         .accessibility_label(screen.name())
-                        .tooltip(screen.name())
+                        .tooltip(tip)
+                        .disabled(disabled)
                         .aria_selected(selected)
                         .when(selected, |button| button.bg(look.c(|p| p.selection)))
                         .on_click(cx.listener(move |this, _, w, cx| this.go(screen, w, cx))),
@@ -658,8 +794,28 @@ impl Shell {
             .children(counts.map(SharedString::from))
             .child(div().flex_1())
             .when(busy, |this| this.child("Working…"))
-            .child(SharedString::from(connection))
-            .child(mcp)
+            .child(
+                div()
+                    .id("status-connection")
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(connection.clone()))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(look.c(|p| p.text)))
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenConnect), cx))
+                    .child(SharedString::from(connection)),
+            )
+            .child(
+                div()
+                    .id("status-mcp")
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(mcp)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(look.c(|p| p.text)))
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(GoSettings), cx))
+                    .child(mcp),
+            )
     }
 }
 
@@ -721,6 +877,7 @@ impl Render for Shell {
         self.remember_project(window, cx);
         let look = *Look::global(cx);
         let content = self.content(window, cx);
+        let guide_panel = self.guide_panel(window, cx);
         let root = div()
             .id("shell")
             .test_support()
@@ -748,7 +905,8 @@ impl Render for Shell {
                 .min_h_0()
                 .flex()
                 .child(self.rail(cx))
-                .child(div().flex_1().min_w_0().h_full().child(content)),
+                .child(div().flex_1().min_w_0().h_full().child(content))
+                .children(guide_panel),
         )
         .child(self.status_bar(cx))
         .when(self.palette_open, |this| {

@@ -32,6 +32,9 @@ gpui_kit::actions!(
         GoSchema,
         GoChanges,
         GoVersions,
+        GoMigration,
+        NextChange,
+        PreviousChange,
         GoDiagram,
         GoData,
         GoHealth,
@@ -39,6 +42,10 @@ gpui_kit::actions!(
         GoSettings,
         Quit,
         Dismiss,
+        OpenConnect,
+        DisconnectDatabase,
+        ToggleGuide,
+        GuideBack,
     ]
 );
 
@@ -46,6 +53,8 @@ gpui_kit::actions!(
 pub const SHELL: &str = "Shell";
 /// The key context of the field grid and the object list.
 pub const GRID: &str = "SchemaGrid";
+/// The key context of the grid of rows on the Data screen.
+pub const DATA: &str = "DataGrid";
 
 gpui_kit::actions!(
     oxabl_schema_grid,
@@ -63,6 +72,8 @@ gpui_kit::actions!(
         CellLast,
     ]
 );
+
+gpui_kit::actions!(oxabl_schema_data, [CopyCell, CopyRow, PageUp, PageDown]);
 
 pub fn bind(cx: &mut App) {
     let shell = Some(SHELL);
@@ -90,6 +101,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-1", GoSchema, shell),
         KeyBinding::new("ctrl-2", GoChanges, shell),
         KeyBinding::new("ctrl-3", GoVersions, shell),
+        KeyBinding::new("ctrl-8", GoMigration, shell),
+        KeyBinding::new("f8", NextChange, shell),
+        KeyBinding::new("shift-f8", PreviousChange, shell),
         KeyBinding::new("ctrl-4", GoDiagram, shell),
         KeyBinding::new("ctrl-5", GoData, shell),
         KeyBinding::new("ctrl-6", GoHealth, shell),
@@ -97,6 +111,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-,", GoSettings, shell),
         KeyBinding::new("ctrl-q", Quit, shell),
         KeyBinding::new("escape", Dismiss, shell),
+        KeyBinding::new("alt-left", GuideBack, Some("Guide")),
         KeyBinding::new("up", CellUp, grid),
         KeyBinding::new("down", CellDown, grid),
         KeyBinding::new("left", CellLeft, grid),
@@ -110,6 +125,25 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("home", CellFirst, grid),
         KeyBinding::new("end", CellLast, grid),
         KeyBinding::new("delete", RemoveSelected, grid),
+    ]);
+    bind_data(cx);
+}
+
+fn bind_data(cx: &mut App) {
+    let data = Some(DATA);
+    cx.bind_keys([
+        KeyBinding::new("up", CellUp, data),
+        KeyBinding::new("down", CellDown, data),
+        KeyBinding::new("left", CellLeft, data),
+        KeyBinding::new("right", CellRight, data),
+        KeyBinding::new("pageup", PageUp, data),
+        KeyBinding::new("pagedown", PageDown, data),
+        KeyBinding::new("home", CellFirst, data),
+        KeyBinding::new("end", CellLast, data),
+        KeyBinding::new("enter", CellEdit, data),
+        KeyBinding::new("escape", CellCancel, data),
+        KeyBinding::new("ctrl-c", CopyCell, data),
+        KeyBinding::new("ctrl-shift-c", CopyRow, data),
     ]);
 }
 
@@ -162,6 +196,9 @@ pub const PALETTE: &[PaletteEntry] = &[
     entry("Go to Schema", || Box::new(GoSchema), false),
     entry("Go to Changes", || Box::new(GoChanges), false),
     entry("Go to Versions", || Box::new(GoVersions), false),
+    entry("Go to Migration", || Box::new(GoMigration), false),
+    entry("Next change", || Box::new(NextChange), true),
+    entry("Previous change", || Box::new(PreviousChange), true),
     entry("Go to Diagram", || Box::new(GoDiagram), false),
     entry("Go to Data", || Box::new(GoData), false),
     entry("Go to Health", || Box::new(GoHealth), false),
@@ -174,5 +211,8 @@ pub const PALETTE: &[PaletteEntry] = &[
     entry("Dark theme", || Box::new(UseDark), false),
     entry("System theme", || Box::new(UseSystem), false),
     entry("Help for this page", || Box::new(Help), false),
+    entry("Connect to a database", || Box::new(OpenConnect), false),
+    entry("Disconnect", || Box::new(DisconnectDatabase), false),
+    entry("Show or hide the guide", || Box::new(ToggleGuide), false),
     entry("Quit", || Box::new(Quit), false),
 ];

@@ -29,11 +29,14 @@ impl Run {
         let world = MemoryWorld::new();
         world.put("/work/schema.df", df.as_bytes());
         let client = Client::start(memory_parts(&world, &MemoryShelf::new()));
+        let settings = self.directory.join("config").join("settings.json");
         let mut shell = None;
         let handle = self
             .cx
             .open_window(size, |window, cx| {
-                let view = cx.new(|cx| Shell::new(client, Options::ephemeral(), window, cx));
+                let mut options = Options::ephemeral();
+                options.settings = Some(settings.clone());
+                let view = cx.new(|cx| Shell::new(client, options, window, cx));
                 shell = Some(view.clone());
                 cx.new(|cx| Root::new(view, window, cx))
             })
@@ -153,6 +156,7 @@ fn main() {
     });
     let started = Instant::now();
     states(&mut run);
+    second_part(&mut run);
     println!("done in {} ms", started.elapsed().as_millis());
 }
 
@@ -208,4 +212,57 @@ fn states(run: &mut Run) {
     run.dark(true);
     run.shot(handle, "schema-long-names-dark");
     run.dark(false);
+}
+
+fn second_part(run: &mut Run) {
+    let wide = size(px(1440.), px(900.));
+    let (handle, shell) = run.open(wide, SP2K);
+    run.create(&shell);
+    run.select(&shell, "Customer");
+    run.act(handle, |window, cx| window.press("f1", cx));
+    run.shot(handle, "guide-panel-light");
+    run.act(handle, |window, cx| window.click("go-guide", cx));
+    run.dark(true);
+    run.shot(handle, "guide-dark");
+    run.dark(false);
+    run.act(handle, |window, cx| {
+        window.click("guide-search", cx);
+        window.input("password", cx);
+    });
+    run.shot(handle, "guide-search-light");
+    run.act(handle, |window, cx| window.click("status-connection", cx));
+    run.shot(handle, "connect-light");
+    run.act(handle, |window, cx| {
+        window.click("connect-name", cx);
+        window.input("sports", cx);
+        window.click("connect-place-container", cx);
+        window.click("connect-container", cx);
+        window.input("openedge", cx);
+        window.click("connect-database", cx);
+        window.input("/data/sports", cx);
+        window.click("connect-password", cx);
+        window.input("OE_PASSWORD", cx);
+    });
+    run.dark(true);
+    run.shot(handle, "connect-container-dark");
+    run.dark(false);
+    run.act(handle, |window, cx| window.click("connect-cancel", cx));
+    run.act(handle, |window, cx| window.click("go-settings", cx));
+    run.act(handle, |window, cx| window.click("mcp-on", cx));
+    for _ in 0..50 {
+        run.settle();
+    }
+    run.shot(handle, "settings-light");
+    run.dark(true);
+    run.shot(handle, "settings-dark");
+    run.dark(false);
+    run.act(handle, |window, cx| window.click("mcp-on", cx));
+
+    let (handle, shell) = run.open(size(px(640.), px(480.)), SP2K);
+    run.create(&shell);
+    run.select(&shell, "Order");
+    run.act(handle, |window, cx| window.press("f1", cx));
+    run.shot(handle, "guide-panel-narrow");
+    let (handle, _) = run.open(size(px(900.), px(600.)), SP2K);
+    run.shot(handle, "start-disabled-rail");
 }
