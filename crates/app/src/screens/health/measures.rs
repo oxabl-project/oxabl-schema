@@ -4,8 +4,7 @@
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::chart::LineChart;
+use gpui_kit::component::button::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Hsla, Pixels, Role, SharedString, Window, canvas, div,
@@ -14,7 +13,8 @@ use gpui_kit::{
 use oxabl_schema_api::{Forecast, Telemetry};
 
 use super::HealthScreen;
-use super::series::{self, Point, RATES, Ranked, Rate};
+use super::series::{self, RATES, Ranked};
+use crate::actions::OpenConnect;
 use crate::theme::Look;
 use crate::widgets::{caption, count, quiet};
 
@@ -152,70 +152,6 @@ fn ranking(id: &'static str, title: &'static str, list: &[Ranked], cx: &App) -> 
     part
 }
 
-fn chart(rate: Rate, points: &[Point], cx: &App) -> AnyElement {
-    let look = *Look::global(cx);
-    let measured: Vec<(String, f64)> = points
-        .iter()
-        .filter_map(|p| p.value.map(|v| (series::clock(p.at_ms), v)))
-        .collect();
-    if measured.len() < 2 {
-        return quiet("Not measured yet.", cx).into_any_element();
-    }
-    let latest = measured.last().map_or(0.0, |(_, v)| *v);
-    let label = format!("{}, latest {}", rate.title(), series::number(latest));
-    div()
-        .h(look.grid(36))
-        .child(
-            LineChart::new(measured)
-                .id(SharedString::from(format!("chart-{}", rate.short())))
-                .x(|p: &(String, f64)| SharedString::from(p.0.clone()))
-                .y(|p: &(String, f64)| p.1)
-                .stroke(look.c(|p| p.accent))
-                .tick_margin(6)
-                .linear()
-                .appear(false)
-                .name(rate.short())
-                .accessibility_label(SharedString::from(label)),
-        )
-        .into_any_element()
-}
-
-fn table(rate: Rate, points: &[Point], cx: &App) -> AnyElement {
-    let look = *Look::global(cx);
-    let rows = points.iter().rev().take(series::TOP_MAX * 2).map(|p| {
-        let value = p
-            .value
-            .map_or_else(|| "not measured".to_string(), series::number);
-        div()
-            .id(SharedString::from(format!("{}-{}", rate.short(), p.at_ms)))
-            .role(Role::Row)
-            .aria_label(SharedString::from(format!(
-                "{} {value}",
-                series::clock(p.at_ms)
-            )))
-            .flex()
-            .gap(look.grid(4))
-            .text_sm()
-            .child(
-                div()
-                    .w(look.grid(20))
-                    .child(SharedString::from(series::clock(p.at_ms))),
-            )
-            .child(SharedString::from(value))
-    });
-    div()
-        .id(SharedString::from(format!("table-{}", rate.short())))
-        .test_support()
-        .role(Role::Table)
-        .aria_label(SharedString::from(rate.title()))
-        .max_h(look.grid(36))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .children(rows)
-        .into_any_element()
-}
-
 fn paint_heat(
     bounds: Bounds<Pixels>,
     cells: &[Option<f32>],
@@ -240,66 +176,6 @@ fn paint_heat(
 }
 
 impl HealthScreen {
-    fn rate_card(&self, rate: Rate, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = *Look::global(cx);
-        let points = series::rate(&self.history, rate);
-        let shows_table = self.as_table.contains(&rate);
-        let latest = points.last().and_then(|p| p.value);
-        let latest = latest.map_or_else(|| "not measured".to_string(), series::number);
-        let body = if shows_table {
-            table(rate, &points, cx)
-        } else {
-            chart(rate, &points, cx)
-        };
-        div()
-            .id(SharedString::from(format!("health-{}", rate.short())))
-            .test_support()
-            .role(Role::Figure)
-            .aria_label(SharedString::from(format!("{}: {latest}", rate.title())))
-            .p(look.grid(3))
-            .rounded(look.grid(2))
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .flex()
-            .flex_col()
-            .gap(look.grid(2))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(look.grid(2))
-                    .child(div().flex_1().text_sm().child(rate.title()))
-                    .child(
-                        div()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(SharedString::from(latest)),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!(
-                            "health-as-table-{}",
-                            rate.short()
-                        )))
-                        .small()
-                        .ghost()
-                        .label(if shows_table { "Chart" } else { "Table" })
-                        .accessibility_label(SharedString::from(format!(
-                            "Show {} as a {}",
-                            rate.short(),
-                            if shows_table { "chart" } else { "table" }
-                        )))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(at) = this.as_table.iter().position(|r| *r == rate) {
-                                this.as_table.remove(at);
-                            } else {
-                                this.as_table.push(rate);
-                            }
-                            cx.notify();
-                        })),
-                    ),
-            )
-            .child(body)
-    }
-
     fn areas(&self, cx: &App) -> Part {
         let mut part = section("health-areas", "Area fill", cx);
         let Some(last) = self.history.last() else {
@@ -405,15 +281,90 @@ impl HealthScreen {
         part
     }
 
+    /// What to do next when the page cannot measure everything, in one line.
+    fn next_step(&self, connected: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = *Look::global(cx);
+        let (text, connect) = if connected {
+            (self.unmeasured(cx), false)
+        } else if self.history.is_empty() {
+            (
+                Some("Not connected. Connect to a database to measure it.".to_string()),
+                true,
+            )
+        } else {
+            (
+                Some(
+                    "Not connected. These are the stored measurements; connect to measure again."
+                        .to_string(),
+                ),
+                true,
+            )
+        };
+        let text = text
+            .unwrap_or_else(|| "Measuring every 5 seconds while this page is open.".to_string());
+        div()
+            .id("health-next")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(SharedString::from(text.clone()))
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(SharedString::from(text)),
+            )
+            .when(connect, |d| {
+                d.child(
+                    Button::new("health-connect")
+                        .small()
+                        .outline()
+                        .label("Connect…")
+                        .accessibility_label("Connect to a database")
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(OpenConnect), cx)
+                        }),
+                )
+            })
+    }
+
+    /// The server parameter to raise when tables or indexes are out of its measured range.
+    fn unmeasured(&self, cx: &App) -> Option<String> {
+        let last = self.history.last()?;
+        let tables = last.tables.iter().filter(|t| t.reads.is_none()).count();
+        let indexes = last.indexes.iter().filter(|i| i.reads.is_none()).count();
+        let summary = self.session.read(cx).summary.clone();
+        let (table_count, index_count) =
+            summary.map_or((0, 0), |s| (s.tables.len(), s.index_count as usize));
+        match (tables, indexes) {
+            (0, 0) => None,
+            (0, n) => Some(format!(
+                "{} not measured. Start the database with -indexrangesize {} or more.",
+                if n == 1 {
+                    "1 index is".to_string()
+                } else {
+                    format!("{} indexes are", count(n as u64))
+                },
+                count(index_count as u64)
+            )),
+            (n, _) => Some(format!(
+                "{} not measured. Start the database with -tablerangesize {} and -indexrangesize {} or more.",
+                if n == 1 {
+                    "1 table is".to_string()
+                } else {
+                    format!("{} tables are", count(n as u64))
+                },
+                count(table_count as u64),
+                count(index_count as u64)
+            )),
+        }
+    }
+
     pub(super) fn measures_panel(&self, connected: bool, cx: &mut Context<Self>) -> AnyElement {
         let look = *Look::global(cx);
-        let note = match (connected, self.history.is_empty()) {
-            (true, _) => "Measuring every 5 seconds while this page is open.",
-            (false, true) => {
-                "Not connected, and nothing measured yet. Connect to a database to measure it."
-            }
-            (false, false) => "Not connected. These are the stored measurements.",
-        };
+        let next = self.next_step(connected, cx);
         let waits = self.history.last().map(|t: &Telemetry| t.lock_waits.len());
         let cards: Vec<_> = RATES.iter().map(|rate| self.rate_card(*rate, cx)).collect();
         let tables = series::table_reads(&self.history);
@@ -427,7 +378,7 @@ impl HealthScreen {
             .flex()
             .flex_col()
             .gap(look.grid(6))
-            .child(caption(note, cx))
+            .child(next)
             .children(waits.map(|n| {
                 div()
                     .text_sm()

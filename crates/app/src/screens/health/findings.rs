@@ -8,7 +8,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Role, SharedString, WeakEntity, div, uniform_list,
+    AnyElement, App, Context, Div, ElementId, Role, SharedString, WeakEntity, div, list,
 };
 use oxabl_schema_api::{Command, Finding, FindingLevel, ObjectKind, ObjectName};
 
@@ -24,7 +24,7 @@ const LEVELS: [FindingLevel; 3] = [
     FindingLevel::Hint,
 ];
 
-enum Item {
+pub(super) enum Item {
     Level(FindingLevel, usize),
     Finding(usize),
 }
@@ -69,6 +69,11 @@ fn object_text(object: &ObjectName) -> String {
 }
 
 impl HealthScreen {
+    pub(super) fn rebuild_items(&mut self) {
+        self.items = Rc::new(self.items());
+        self.list.reset(self.items.len());
+    }
+
     fn items(&self) -> Vec<Item> {
         let mut items = Vec::new();
         for level in LEVELS {
@@ -200,18 +205,13 @@ impl HealthScreen {
 
     pub(super) fn findings_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = *Look::global(cx);
-        let items = Rc::new(self.items());
+        let items = self.items.clone();
         let findings = self.findings.clone();
         let this = cx.entity().downgrade();
         let empty = items.is_empty();
-        let list = uniform_list("health-findings", items.len(), {
-            let items = items.clone();
-            move |range, _, cx| {
-                range
-                    .filter_map(|at| items.get(at).map(|item| (at, item)))
-                    .map(|(at, item)| finding_row(at, item, &findings, &this, cx))
-                    .collect()
-            }
+        let list = list(self.list.clone(), move |at, _, cx| match items.get(at) {
+            Some(item) => finding_row(at, item, &findings, &this, cx),
+            None => div().into_any_element(),
         })
         .flex_1();
         let text = if !self.findings_read {
@@ -303,6 +303,7 @@ fn finding_row(
     let finding = match item {
         Item::Level(level, n) => {
             return row
+                .h(look.grid(8))
                 .role(Role::Heading)
                 .aria_label(SharedString::from(format!("{}, {n}", level_name(*level))))
                 .bg(look.c(|p| p.surface))

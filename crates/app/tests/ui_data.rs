@@ -292,6 +292,12 @@ fn data_pages_through_a_table_copies_and_searches(cx: &mut TestAppContext) {
     let (first, _) = page_through(cx, handle, "pageup");
     assert_eq!(first, 1, "the grid came back to the first row");
 
+    search_the_table(cx, handle);
+    open_a_hit(cx, handle);
+}
+
+/// Hits are grouped by table.
+fn search_the_table(cx: &mut TestAppContext, handle: AnyWindowHandle) {
     act(cx, handle, |window, cx| {
         window.click("data-search", cx);
         window.input("red", cx);
@@ -309,7 +315,6 @@ fn data_pages_through_a_table_copies_and_searches(cx: &mut TestAppContext) {
         assert!(head.is_some(), "the hits are grouped by table");
         assert_named(window, "Search");
     });
-    open_a_hit(cx, handle);
 }
 
 /// A hit names its record by its key; Enter opens that record with the
@@ -367,7 +372,7 @@ fn health_shows_findings_measures_and_fixes(cx: &mut TestAppContext) {
     }
     wait_until(cx, handle, "the charts", |window, _| {
         let reads = label(window, "health-Reads");
-        reads.starts_with("Record reads per second: ") && !reads.ends_with("not measured")
+        reads.starts_with("Record reads per second: ") && !reads.contains(": not measured")
     });
     act(cx, handle, |window, _| {
         let heat = label(window, "health-heat-strip");
@@ -375,6 +380,18 @@ fn health_shows_findings_measures_and_fixes(cx: &mut TestAppContext) {
             heat.contains("Busiest: Item") && heat.ends_with("1 not measured."),
             "a table out of the measured range is not counted as 0: {heat}"
         );
+        let next = label(window, "health-next");
+        assert!(
+            next.contains("-tablerangesize 2"),
+            "the page says what to raise: {next}"
+        );
+    });
+    act(cx, handle, |window, cx| {
+        window.click("health-Reads", cx);
+        window.press("left", cx);
+    });
+    wait_until(cx, handle, "a point", |window, _| {
+        label(window, "health-Reads").contains(". At ")
     });
     act(cx, handle, |window, _| assert_named(window, "Health"));
     act(cx, handle, |window, cx| {

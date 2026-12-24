@@ -1,5 +1,6 @@
 //! Findings, live measurements and forecasts.
 
+mod charts;
 mod findings;
 mod measures;
 mod series;
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Role, Task, Window, div};
+use gpui_kit::{Context, Entity, FocusHandle, ListAlignment, ListState, Role, Task, Window, div};
 use oxabl_schema_api::{
     Command, ConnectionState, Finding, FindingLevel, Forecast, Reply, Telemetry,
 };
@@ -45,6 +46,12 @@ pub struct HealthScreen {
     forecasts: Rc<Vec<Forecast>>,
     /// The charts that show as a table.
     as_table: Vec<series::Rate>,
+    /// The point of each chart that the arrow keys moved to.
+    pointed: [Option<usize>; 4],
+    chart_focus: [FocusHandle; 4],
+    /// The rows of the findings list: a heading for each level, then its findings.
+    items: Rc<Vec<findings::Item>>,
+    list: ListState,
     /// What the last fix did, for the person to see and undo.
     fixed: Option<Result<String, String>>,
     sampling: bool,
@@ -77,6 +84,10 @@ impl HealthScreen {
             history: Rc::new(Vec::new()),
             forecasts: Rc::new(Vec::new()),
             as_table: Vec::new(),
+            pointed: [None; 4],
+            chart_focus: std::array::from_fn(|_| cx.focus_handle()),
+            items: Rc::new(Vec::new()),
+            list: ListState::new(0, ListAlignment::Top, gpui_kit::px(200.)),
             fixed: None,
             sampling: false,
             drawn: false,
@@ -101,6 +112,7 @@ impl HealthScreen {
             } else {
                 self.findings = Rc::new(Vec::new());
                 self.findings_read = false;
+                self.rebuild_items();
             }
         }
         if self.sampling && !self.connected(cx) {
@@ -140,6 +152,7 @@ impl HealthScreen {
                     this.update(cx, |screen, cx| {
                         screen.findings = Rc::new(list);
                         screen.findings_read = true;
+                        screen.rebuild_items();
                         cx.notify();
                     })
                     .ok();

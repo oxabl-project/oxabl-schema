@@ -191,7 +191,8 @@ pub fn clock(at_ms: i64) -> String {
 /// A value for people: few digits, no false precision.
 #[must_use]
 pub fn number(value: f64) -> String {
-    if value >= 100.0 {
+    let whole = value.fract() == 0.0 && value.abs() < 1e15;
+    if whole || value >= 100.0 {
         format!("{value:.0}")
     } else if value >= 10.0 {
         format!("{value:.1}")
