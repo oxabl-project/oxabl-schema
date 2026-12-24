@@ -449,7 +449,7 @@ impl Sim {
     }
 
     fn step(&mut self) {
-        let choice = self.rng.below(22);
+        let choice = self.rng.below(24);
         if !self.model.open {
             self.reopen();
             return;
@@ -469,6 +469,7 @@ impl Sim {
             16..=18 => self.apply(),
             19 => self.create(),
             20 => self.simulate_or_drift(),
+            21 => self.save_migration(),
             _ => self.read(),
         }
         self.check_project();
@@ -742,7 +743,14 @@ impl Sim {
             Ok(Reply::Simulation(simulation)) => {
                 let record = record.clone().must();
                 assert_eq!((record.to, record.done), (version, simulation.passed));
-                assert_eq!(record.steps, simulation.steps);
+                let last: Vec<_> = simulation
+                    .steps
+                    .iter()
+                    .filter(|step| step.version == Some(record.to))
+                    .cloned()
+                    .collect();
+                assert_eq!(record.steps, last);
+                assert!(simulation.steps.iter().all(|step| step.version.is_some()));
                 if simulation.passed {
                     self.check_database(version);
                 }
@@ -755,6 +763,19 @@ impl Sim {
         }
         self.model.stopped = record.filter(|r| !r.done).map(|r| r.to);
         assert_eq!(self.draft(), draft, "an apply changed the draft");
+    }
+
+    /// Keeps the generated migration of a version, as a person who read it.
+    fn save_migration(&mut self) {
+        let version = self.version();
+        let save = Command::SaveMigration {
+            version,
+            scripts: Vec::new(),
+            renames: Vec::new(),
+        };
+        if let Err(failure) = self.run(save) {
+            assert_ne!(failure.kind, FailureKind::Invalid, "{failure}");
+        }
     }
 
     /// Connects when the database is not connected, which may fail.
@@ -1001,4 +1022,74 @@ fn a_migration_runs_in_a_test_database_then_in_the_database() {
     );
     let drift = sim.run(apply).unwrap_err();
     assert_eq!(drift.kind, FailureKind::Refused);
+}
+
+fn commit(sim: &mut Sim, edit: Edit, message: &str) {
+    sim.run(Command::Edit { edits: vec![edit] }).must();
+    let commit = Command::Commit {
+        message: message.into(),
+        tag: None,
+    };
+    sim.run(commit).must();
+}
+
+#[test]
+fn the_versions_in_between_run_one_after_the_other() {
+    let mut sim = Sim::new(0);
+    sim.dice
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .armed = false;
+    sim.run(Command::Connect { name: "dev".into() }).must();
+    let first = "ADD TABLE \"Note\"\n  AREA \"Data\"\n\n".to_string();
+    commit(&mut sim, Edit::Add { df: first }, "Add Note");
+    let to_two = Command::ApplyMigration {
+        version: VersionId(2),
+        confirm: "dev".into(),
+    };
+    sim.run(to_two).must();
+    let fax = ObjectName {
+        kind: ObjectKind::Field,
+        table: Some("Customer".into()),
+        name: "Fax".into(),
+    };
+    commit(&mut sim, Edit::Remove { object: fax }, "Drop Fax");
+    let table = "ADD TABLE \"Visit\"\n  AREA \"Data\"\n\n".to_string();
+    commit(&mut sim, Edit::Add { df: table }, "Add Visit");
+    let apply = |confirm: &str| Command::ApplyMigration {
+        version: VersionId(4),
+        confirm: confirm.into(),
+    };
+    let unsaved = sim.run(apply("dev")).unwrap_err();
+    assert!(
+        unsaved
+            .message
+            .starts_with("Version 3 has no saved migration"),
+        "{unsaved}"
+    );
+    let save = Command::SaveMigration {
+        version: VersionId(3),
+        scripts: Vec::new(),
+        renames: Vec::new(),
+    };
+    sim.run(save).must();
+    let wrong = sim.run(apply("prod")).unwrap_err();
+    assert_eq!(wrong.message, "Type dev to apply 2 versions, 3 to 4.");
+    let Ok(Reply::Simulation(applied)) = sim.run(apply("dev")) else {
+        panic!("applied")
+    };
+    assert!(applied.passed, "{applied:?}");
+    let mut versions: Vec<u32> = applied
+        .steps
+        .iter()
+        .filter_map(|s| s.version.map(|v| v.0))
+        .collect();
+    versions.dedup();
+    assert_eq!(versions, [3, 4]);
+    let record = sim.record().must();
+    assert_eq!(
+        (record.from, record.to, record.done),
+        (Some(VersionId(3)), VersionId(4), true)
+    );
+    sim.check_database(VersionId(4));
 }

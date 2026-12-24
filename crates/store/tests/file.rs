@@ -135,6 +135,7 @@ fn applied(connection: &str, steps: usize, done: bool) -> AppliedMigration {
                 passed: true,
                 elapsed_ms: 3,
                 message: None,
+                version: Some(VersionId(2)),
             })
             .collect(),
         done,

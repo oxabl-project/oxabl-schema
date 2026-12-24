@@ -194,6 +194,12 @@ impl SchemaSide {
             Command::ExportMigration { version, directory } => {
                 self.export_migration(*version, directory)
             }
+            Command::ExportPlan {
+                from,
+                to,
+                renames,
+                directory,
+            } => self.export_plan(from, to, renames, directory),
             Command::SimulateMigration { version } => self.simulate(*version),
             Command::ApplyMigration { version, confirm } => self.apply(*version, confirm),
             Command::Findings => Ok(Reply::Findings(self.findings()?.to_vec())),

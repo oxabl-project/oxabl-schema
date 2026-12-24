@@ -10,6 +10,7 @@ pub mod codepage;
 mod database;
 mod edits;
 mod find;
+mod legs;
 mod memory;
 mod migration;
 mod project;
@@ -134,23 +135,42 @@ impl Shared {
     }
 }
 
-/// A migration that runs in a database.
-pub(crate) struct Run {
+/// The migration of one version, from the version before it.
+pub(crate) struct Leg {
     pub version: VersionId,
+    pub from_version: Option<VersionId>,
     pub migration: Migration,
     pub from: Image,
     pub to: Image,
+}
+
+/// Migrations that run in a database, one version after the other.
+pub(crate) struct Run {
+    pub version: VersionId,
+    /// Never empty.
+    pub legs: Vec<Leg>,
+    /// Why the migrations must not run, for a simulation to report.
+    pub problem: Option<String>,
     pub rows: String,
     pub confirm: String,
     /// Where a migration that runs in the connected database is recorded.
     pub record: Option<Record>,
 }
 
+impl Run {
+    pub fn from(&self) -> &Image {
+        &self.legs[0].from
+    }
+
+    pub fn to(&self) -> &Image {
+        &self.legs[self.legs.len() - 1].to
+    }
+}
+
 /// What an apply records, and what it continues.
 pub(crate) struct Record {
     pub store: StoreHandle,
     pub connection: String,
-    pub from: Option<VersionId>,
     /// The record of the connection before this apply.
     pub previous: Option<AppliedMigration>,
 }

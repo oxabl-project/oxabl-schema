@@ -1,14 +1,14 @@
 use std::time::Instant;
 
 use oxabl_schema_api::{
-    AppliedMigration, Event, Failure, FailureKind, Reply, Simulation, SimulationStep,
+    AppliedMigration, Event, Failure, FailureKind, Reply, Simulation, SimulationStep, VersionId,
 };
 use oxabl_schema_image::{Digest, Image};
 use oxabl_schema_link::Cancel;
 
 use crate::database::{Action, DatabaseSide, Planned, differ, planned};
 use crate::schema::storage;
-use crate::{Record, Run, lock};
+use crate::{Leg, Record, Run, lock};
 
 fn refused(message: impl Into<String>) -> Failure {
     Failure::new(FailureKind::Refused, message)
@@ -45,15 +45,15 @@ struct Start {
 }
 
 fn start_of(
-    run: &Run,
+    leg: &Leg,
     record: &Record,
     steps: &[Planned<'_>],
     live: &Image,
 ) -> Result<Start, Failure> {
-    let version = run.version.0;
+    let version = leg.version.0;
     let connection = &record.connection;
     let Some(previous) = &record.previous else {
-        differ(live, &run.from).map_err(|message| {
+        differ(live, &leg.from).map_err(|message| {
             refused(format!(
                 "The database of {connection} is not at the version before {version}. {message}"
             ))
@@ -77,13 +77,13 @@ fn start_of(
             started_ms: None,
         });
     }
-    continue_of(run, previous, steps, live)
+    continue_of(leg, previous, steps, live)
 }
 
 /// Where a migration that stopped goes on: after the steps that passed, or
 /// after one more load when the database shows that it ran.
 fn continue_of(
-    run: &Run,
+    leg: &Leg,
     previous: &AppliedMigration,
     steps: &[Planned<'_>],
     live: &Image,
@@ -100,7 +100,7 @@ fn continue_of(
         ));
     }
     let mut done = previous.steps[..passed].to_vec();
-    if differ(live, &after(&run.from, steps, passed)?).is_ok() {
+    if differ(live, &after(&leg.from, steps, passed)?).is_ok() {
         return Ok(Start {
             at: passed,
             steps: done,
@@ -110,12 +110,13 @@ fn continue_of(
     let next_loads = steps
         .get(passed)
         .is_some_and(|planned| matches!(planned.action, Action::Load(_)));
-    if next_loads && differ(live, &after(&run.from, steps, passed + 1)?).is_ok() {
+    if next_loads && differ(live, &after(&leg.from, steps, passed + 1)?).is_ok() {
         done.push(SimulationStep {
             name: steps[passed].name.clone(),
             passed: true,
             elapsed_ms: 0,
             message: Some("It had run before the migration stopped.".to_string()),
+            version: Some(leg.version),
         });
         return Ok(Start {
             at: passed + 1,
@@ -129,7 +130,7 @@ fn continue_of(
         .map_or("the end", |step| step.name.as_str());
     Err(refused(format!(
         "The database of {} is not where version {} stopped, at {name}. Compare it with the version before.",
-        previous.connection, run.version.0
+        previous.connection, leg.version.0
     )))
 }
 
@@ -138,7 +139,8 @@ fn elapsed_ms(started: Instant) -> u64 {
 }
 
 impl DatabaseSide {
-    /// Runs a migration in the connected database and records each step.
+    /// Runs the migration of each version in the connected database, records
+    /// each step, and stops at the first step that fails.
     pub(crate) fn apply(
         &mut self,
         run: &Run,
@@ -152,14 +154,46 @@ impl DatabaseSide {
                 "The migration has no record.",
             ));
         };
-        let steps = planned(&run.migration);
         let live = self.dump(cancel, events)?;
-        let start = start_of(run, record, &steps, &live)?;
+        let first = planned(&run.legs[0].migration);
+        let mut start = Some(start_of(&run.legs[0], record, &first, &live)?);
+        let mut done = Vec::new();
+        for leg in &run.legs {
+            let applied = self.apply_leg((leg, start.take()), record, cancel, events)?;
+            let passed = applied.done;
+            done.extend(applied.steps);
+            if !passed {
+                break;
+            }
+        }
+        events.push(Event::ConnectionChanged);
+        let passed =
+            done.last().is_some_and(|step| step.passed) && done.iter().all(|step| step.passed);
+        Ok(Reply::Simulation(Simulation {
+            passed,
+            steps: done,
+        }))
+    }
+
+    /// Runs the migration of one version from `start`, or from its first step.
+    fn apply_leg(
+        &mut self,
+        (leg, start): (&Leg, Option<Start>),
+        record: &Record,
+        cancel: &Cancel,
+        events: &mut Vec<Event>,
+    ) -> Result<AppliedMigration, Failure> {
+        let steps = planned(&leg.migration);
+        let start = start.unwrap_or(Start {
+            at: 0,
+            steps: Vec::new(),
+            started_ms: None,
+        });
         let now = self.shared.world().now_ms();
         let mut applied = AppliedMigration {
             connection: record.connection.clone(),
-            from: record.from,
-            to: run.version,
+            from: leg.from_version,
+            to: leg.version,
             started_ms: start.started_ms.unwrap_or(now),
             updated_ms: now,
             steps: start.steps,
@@ -167,19 +201,17 @@ impl DatabaseSide {
             schema_digest: None,
         };
         self.keep(record, &mut applied)?;
-        for planned in &steps[start.at..] {
-            let step = self.step(planned, cancel, events);
+        for planned in &steps[start.at.min(steps.len())..] {
+            let step = self.step(planned, leg.version, cancel, events);
             let passed = step.passed;
             applied.steps.push(step);
             self.keep(record, &mut applied)?;
             if !passed {
-                events.push(Event::ConnectionChanged);
-                return Ok(reply(applied));
+                return Ok(applied);
             }
         }
         self.finish(record, &mut applied, cancel, events)?;
-        events.push(Event::ConnectionChanged);
-        Ok(reply(applied))
+        Ok(applied)
     }
 
     fn finish(
@@ -203,6 +235,7 @@ impl DatabaseSide {
             passed,
             elapsed_ms: elapsed_ms(started),
             message,
+            version: Some(applied.to),
         });
         applied.done = passed;
         self.keep(record, applied)
@@ -217,6 +250,7 @@ impl DatabaseSide {
     fn step(
         &mut self,
         planned: &Planned<'_>,
+        version: VersionId,
         cancel: &Cancel,
         events: &mut Vec<Event>,
     ) -> SimulationStep {
@@ -237,13 +271,7 @@ impl DatabaseSide {
             passed: message.is_none(),
             elapsed_ms: elapsed_ms(started),
             message,
+            version: Some(version),
         }
     }
-}
-
-fn reply(applied: AppliedMigration) -> Reply {
-    Reply::Simulation(Simulation {
-        passed: applied.done,
-        steps: applied.steps,
-    })
 }

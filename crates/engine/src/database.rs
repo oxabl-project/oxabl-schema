@@ -4,6 +4,7 @@ use std::time::Instant;
 use oxabl_schema_api::{
     Access, AttributeChange, ChangeKind, Command, Connection, ConnectionState, Event, Failure,
     FailureKind, Migration, ObjectChange, Reply, ScriptPhase, Simulation, SimulationStep,
+    VersionId,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_link::{Cancel, Dialer, Link, LinkError};
@@ -284,9 +285,8 @@ impl DatabaseSide {
     fn simulate(&mut self, run: &Run, cancel: &Cancel) -> Result<Reply, Failure> {
         let connected = self.shared.connected().ok_or_else(not_connected)?;
         let mut steps = Steps::default();
-        let blockers = &run.migration.blockers;
-        let checked = steps.step("Check the migration", || match blockers.first() {
-            Some(blocker) => Err(format!("A .df file cannot make this change: {blocker}.")),
+        let checked = steps.step("Check the migration", || match &run.problem {
+            Some(problem) => Err(problem.clone()),
             None => Ok(()),
         });
         if checked.is_none() {
@@ -301,7 +301,7 @@ impl DatabaseSide {
             return Ok(steps.reply());
         };
         let link = link.as_mut();
-        let from = run.from.to_df();
+        let from = run.from().to_df();
         let loaded = steps.step("Load the old schema", || load_df(link, &from, cancel));
         let filled = loaded.is_some()
             && steps
@@ -314,7 +314,8 @@ impl DatabaseSide {
                     .and_then(|text| load(&text).map_err(|f| f.message))
             });
             if let Some(image) = dumped {
-                steps.step("Compare with the new version", || differ(&image, &run.to));
+                steps.version = Some(run.version);
+                steps.step("Compare with the new version", || differ(&image, run.to()));
             }
         }
         Ok(steps.reply())
@@ -323,13 +324,16 @@ impl DatabaseSide {
 
 /// Runs the scripts and sections of a migration. `false` when a step failed.
 fn run_migration(steps: &mut Steps, link: &mut dyn Link, run: &Run, cancel: &Cancel) -> bool {
-    for planned in planned(&run.migration) {
-        let done = steps.step(&planned.name, || match planned.action {
-            Action::Script(abl) => run_abl(link, abl, cancel),
-            Action::Load(df) => load_df(link, df, cancel),
-        });
-        if done.is_none() {
-            return false;
+    for leg in &run.legs {
+        steps.version = Some(leg.version);
+        for planned in planned(&leg.migration) {
+            let done = steps.step(&planned.name, || match planned.action {
+                Action::Script(abl) => run_abl(link, abl, cancel),
+                Action::Load(df) => load_df(link, df, cancel),
+            });
+            if done.is_none() {
+                return false;
+            }
         }
     }
     true
@@ -376,6 +380,8 @@ pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
 #[derive(Default)]
 struct Steps {
     list: Vec<SimulationStep>,
+    /// The version of the steps from now on.
+    version: Option<VersionId>,
 }
 
 impl Steps {
@@ -392,6 +398,7 @@ impl Steps {
             passed,
             elapsed_ms,
             message,
+            version: self.version,
         });
         value
     }

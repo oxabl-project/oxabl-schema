@@ -97,6 +97,9 @@ pub struct SimulationStep {
     pub passed: bool,
     pub elapsed_ms: u64,
     pub message: Option<String>,
+    /// The version whose migration the step belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<VersionId>,
 }
 
 /// A migration that ran in a database made for it.

@@ -84,6 +84,13 @@ pub enum Command {
     Migration {
         version: VersionId,
     },
+    /// Writes the files of a planned migration to a directory.
+    ExportPlan {
+        from: VersionRef,
+        to: VersionRef,
+        renames: Vec<RenameHint>,
+        directory: String,
+    },
     ExportMigration {
         version: VersionId,
         directory: String,

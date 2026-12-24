@@ -451,18 +451,23 @@ fn migrate(args: &Arguments) -> Result<u8, String> {
         .ok_or("Name the directory with --out DIR.")?
         .to_string();
     let (client, from, to) = pair(args, "migrate A B --out DIR [--project P]")?;
-    let reply = call(
-        &client,
-        Command::PlanMigration {
-            from,
-            to,
-            renames: Vec::new(),
-        },
-    )?;
-    let Reply::Migration(migration) = reply else {
+    let planned = Command::PlanMigration {
+        from: from.clone(),
+        to: to.clone(),
+        renames: Vec::new(),
+    };
+    let Reply::Migration(migration) = call(&client, planned)? else {
         return Err("The app gave no migration.".into());
     };
-    let written = write_bundle(&migration, Path::new(&out))?;
+    let export = Command::ExportPlan {
+        from,
+        to,
+        renames: Vec::new(),
+        directory: out,
+    };
+    let Reply::Files(written) = call(&client, export)? else {
+        return Err("The app wrote no files.".into());
+    };
     if args.json {
         print_json(&written)?;
     } else {
@@ -474,27 +479,6 @@ fn migrate(args: &Arguments) -> Result<u8, String> {
         }
     }
     Ok(EXIT_OK)
-}
-
-fn write_bundle(migration: &Migration, directory: &Path) -> Result<Vec<String>, String> {
-    let mut written = Vec::new();
-    for file in oxabl_schema_migrate::bundle(migration) {
-        let relative = Path::new(&file.path);
-        let plain = relative
-            .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)));
-        if !plain {
-            return Err(format!("{} is not a plain file name.", file.path));
-        }
-        let path = directory.join(relative);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        std::fs::write(&path, file.text.as_bytes())
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        written.push(path.to_string_lossy().into_owned());
-    }
-    Ok(written)
 }
 
 fn check(args: &Arguments) -> Result<u8, String> {
