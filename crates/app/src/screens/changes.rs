@@ -381,6 +381,49 @@ impl ChangesScreen {
         cx.notify();
     }
 
+    fn save_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = std::env::current_dir().unwrap_or_default();
+        let path = cx.prompt_for_new_path(&directory, Some("changes.md"));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            this.update(cx, |screen, cx| screen.save_review_to(path, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Writes the changes as Markdown at `path` and as one HTML page beside it.
+    pub fn save_review_to(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let Some(changes) = self.changes.clone() else {
+            return;
+        };
+        let from = version_pick::label(&self.from);
+        let to = version_pick::label(&self.to);
+        let markdown = review::markdown(&changes, &from, &to);
+        let page = review::html(&changes, &from, &to);
+        let html_path = path.with_extension("html");
+        let write = cx.background_spawn(async move {
+            std::fs::write(&path, markdown)
+                .and_then(|()| std::fs::write(&html_path, page))
+                .map(|()| (path, html_path))
+                .map_err(|error| format!("Could not save the review: {error}."))
+        });
+        cx.spawn(async move |this, cx| {
+            let written = write.await;
+            this.update(cx, |screen, cx| {
+                screen.notice = Some(match written {
+                    Ok((md, html)) => format!("Saved {} and {}.", md.display(), html.display()),
+                    Err(message) => message,
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Copies the `.df` delta that makes `to` from `from`, in an order that loads.
     pub fn copy_delta(&mut self, cx: &mut Context<Self>) {
         let command = Command::PlanMigration {
@@ -549,6 +592,21 @@ impl ChangesScreen {
             ))
             .child(div().flex_1())
             .child(self.totals(cx))
+            .child(self.export_buttons(cx))
+            .child(
+                Button::new("changes-plan")
+                    .ghost()
+                    .small()
+                    .label("Plan migration")
+                    .disabled(self.rows.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.plan(cx))),
+            )
+    }
+
+    fn export_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
             .child(
                 icon_button(
                     "changes-review",
@@ -559,17 +617,18 @@ impl ChangesScreen {
                 .on_click(cx.listener(|this, _, _, cx| this.copy_review(cx))),
             )
             .child(
+                icon_button(
+                    "changes-save-review",
+                    Icons::Download,
+                    "Save for review, as Markdown and HTML",
+                )
+                .disabled(self.changes.is_none())
+                .on_click(cx.listener(|this, _, w, cx| this.save_review(w, cx))),
+            )
+            .child(
                 icon_button("changes-delta", Icons::FileCode, "Copy the .df delta")
                     .disabled(self.rows.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.copy_delta(cx))),
-            )
-            .child(
-                Button::new("changes-plan")
-                    .ghost()
-                    .small()
-                    .label("Plan migration")
-                    .disabled(self.rows.is_empty())
-                    .on_click(cx.listener(|this, _, _, cx| this.plan(cx))),
             )
     }
 

@@ -1141,12 +1141,14 @@ impl MigrationScreen {
                     .gap(look.grid(2))
                     .child(run_panel::running(*kind, &running, cx))
                     .child(
-                        Button::new("run-stop")
-                            .small()
-                            .outline()
-                            .label("Stop")
-                            .tooltip("Stop after the step that runs gives up")
-                            .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+                        div().flex().child(
+                            Button::new("run-stop")
+                                .small()
+                                .outline()
+                                .label("Stop")
+                                .tooltip("Stop after the step that runs gives up")
+                                .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+                        ),
                     )
                     .into_any_element()
             }

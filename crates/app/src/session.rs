@@ -34,8 +34,8 @@ const RUN_STEPS_MAX: usize = 1_000;
 /// The steps of a simulation or an apply, as the engine tells them while it runs.
 #[derive(Debug, Clone, Default)]
 pub struct Running {
-    /// The step that runs now, and when it started.
-    pub current: Option<(String, Instant)>,
+    /// The step that runs now, its version, and when it started.
+    pub current: Option<(String, Option<VersionId>, Instant)>,
     pub ended: Vec<SimulationStep>,
 }
 
@@ -489,8 +489,8 @@ impl Session {
                 }
                 Ok(Event::ConnectionChanged) => connection = true,
                 Ok(Event::Measured) => {}
-                Ok(Event::StepStarted { name, .. }) => {
-                    self.running.current = Some((name, Instant::now()));
+                Ok(Event::StepStarted { name, version }) => {
+                    self.running.current = Some((name, version, Instant::now()));
                     cx.notify();
                 }
                 Ok(Event::StepEnded { step }) => {

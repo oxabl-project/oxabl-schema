@@ -14,6 +14,7 @@ use oxabl_schema_api::{
 };
 use oxabl_schema_app::screens::Screen;
 use oxabl_schema_app::session::Session;
+use oxabl_schema_app::widgets::review;
 use oxabl_schema_app::{Options, Shell};
 use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
 use oxabl_schema_engine::{Client, MemoryShelf};
@@ -499,4 +500,42 @@ fn run_and_ask(ui: &Ui, cx: &mut TestAppContext) {
             .is_some_and(|text| text.contains("plan_migration") && text.contains("\"2\"")),
         "{copied:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_review_page_is_self_contained_and_follows_the_theme(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.edit(
+        cx,
+        vec![
+            Edit::Set {
+                object: field("Customer", "Name"),
+                attribute: oxabl_schema_api::AttributeEdit {
+                    keyword: "LABEL".into(),
+                    value: Some("<b>Name</b> & \"co\"".into()),
+                },
+            },
+            Edit::Remove {
+                object: field("Customer", "Fax"),
+            },
+        ],
+    );
+    let Reply::Changes(changes) = ui.send(Command::Compare {
+        from: VersionRef::Head,
+        to: VersionRef::Draft,
+        renames: Vec::new(),
+    }) else {
+        panic!("the engine compares");
+    };
+    let page = review::html(&changes, "Newest version", "Working copy");
+    let lower = page.to_lowercase();
+    for refused in ["<script", "http:", "https:", "src=", "href=", "@import", "url("] {
+        assert!(!lower.contains(refused), "the page holds {refused}");
+    }
+    assert!(page.contains("prefers-color-scheme:dark"));
+    assert!(page.contains("&lt;b&gt;Name&lt;/b&gt; &amp; &quot;co&quot;"), "{page}");
+    assert!(!page.contains("<b>Name</b>"));
+    assert!(page.contains(">D</span> Fax"), "{page}");
+    let text = review::markdown(&changes, "Newest version", "Working copy");
+    assert!(text.contains("- **Fax** field (removed)"), "{text}");
 }

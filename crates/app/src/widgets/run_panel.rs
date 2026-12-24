@@ -5,7 +5,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Role, SharedString, div};
-use oxabl_schema_api::{AppliedMigration, SimulationStep};
+use oxabl_schema_api::{AppliedMigration, SimulationStep, VersionId};
 
 use crate::session::Running;
 use crate::theme::Look;
@@ -63,35 +63,20 @@ pub fn advice(kind: RunKind, step: &SimulationStep) -> &'static str {
 /// The steps that ended, the one that runs, and its time so far.
 pub fn running(kind: RunKind, running: &Running, cx: &App) -> AnyElement {
     let look = *Look::global(cx);
-    let current = running.current.as_ref().map(|(name, started)| {
+    let current = running.current.as_ref().map(|(name, version, started)| {
         let seconds = started.elapsed().as_secs();
+        let spinner = gpui_kit::component::Icon::new(IconName::LoaderCircle)
+            .size(look.grid(4))
+            .text_color(look.c(|p| p.accent));
+        let line = row_line(spinner, *version, name, format!("{seconds} s"), cx);
         div()
             .id("run-current")
             .test_support()
             .role(Role::Status)
             .aria_label(SharedString::from(format!("Running {name}, {seconds} s")))
-            .flex()
-            .items_center()
-            .gap(look.grid(2))
-            .text_sm()
             .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .child(
-                gpui_kit::component::Icon::new(IconName::LoaderCircle)
-                    .size(look.grid(4))
-                    .text_color(look.c(|p| p.accent)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(SharedString::from(name.clone())),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(look.c(|p| p.text_muted))
-                    .child(SharedString::from(format!("{seconds} s"))),
-            )
+            .text_sm()
+            .child(line)
     });
     let waiting = current.is_none().then(|| {
         div()
@@ -110,10 +95,12 @@ pub fn running(kind: RunKind, running: &Running, cx: &App) -> AnyElement {
 pub fn ended(kind: RunKind, steps: &[SimulationStep], passed: bool, cx: &App) -> AnyElement {
     let look = *Look::global(cx);
     let failed = steps.iter().find(|step| !step.passed);
-    let summary = match (passed, kind) {
-        (true, RunKind::Simulate) => "Every step passed.",
-        (true, RunKind::Apply) => "Applied. The database is at this version.",
-        (false, _) => "A step failed.",
+    let stopped = failed.is_some_and(|step| step.message.as_deref() == Some("Cancelled."));
+    let summary = match (passed, stopped, kind) {
+        (true, _, RunKind::Simulate) => "Every step passed.",
+        (true, _, RunKind::Apply) => "Applied. The database is at this version.",
+        (false, true, _) => "Stopped.",
+        (false, false, _) => "A step failed.",
     };
     panel(kind)
         .child(
@@ -176,6 +163,54 @@ fn panel(kind: RunKind) -> gpui_kit::Stateful<gpui_kit::Div> {
         .gap(gpui_kit::px(4.))
 }
 
+/// A time as `420 ms` or `4.2 s`.
+fn duration(ms: u64) -> String {
+    if ms < 1_000 {
+        format!("{ms} ms")
+    } else {
+        format!("{}.{} s", ms / 1_000, ms % 1_000 / 100)
+    }
+}
+
+/// One line of a step: a mark, the version, the name and the time, in
+/// columns that line up from row to row.
+fn row_line(
+    mark: impl IntoElement,
+    version: Option<VersionId>,
+    name: &str,
+    time: String,
+    cx: &App,
+) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let version = version.map(|v| format!("v{}", v.0)).unwrap_or_default();
+    div()
+        .flex()
+        .items_center()
+        .gap(look.grid(2))
+        .child(mark)
+        .child(
+            div()
+                .flex_none()
+                .w(look.grid(7))
+                .text_xs()
+                .text_color(look.c(|p| p.text_muted))
+                .child(SharedString::from(version)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(SharedString::from(name.to_string())),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(look.c(|p| p.text_muted))
+                .child(SharedString::from(time)),
+        )
+}
+
 fn step_row(at: usize, step: &SimulationStep, cx: &App) -> impl IntoElement {
     let look = *Look::global(cx);
     let (mark, color, word) = if step.passed {
@@ -191,6 +226,9 @@ fn step_row(at: usize, step: &SimulationStep, cx: &App) -> impl IntoElement {
         Some(message) => format!("{version}{} {word}: {message}", step.name),
         None => format!("{version}{} {word}", step.name),
     };
+    let icon = gpui_kit::component::Icon::new(mark)
+        .size(look.grid(4))
+        .text_color(color);
     div()
         .id(ElementId::NamedInteger("run-step".into(), at as u64))
         .test_support()
@@ -199,43 +237,39 @@ fn step_row(at: usize, step: &SimulationStep, cx: &App) -> impl IntoElement {
         .flex()
         .flex_col()
         .text_sm()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(look.grid(2))
-                .child(
-                    gpui_kit::component::Icon::new(mark)
-                        .size(look.grid(4))
-                        .text_color(color),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(look.c(|p| p.text_muted))
-                        .child(SharedString::from(version)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(SharedString::from(step.name.clone())),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(look.c(|p| p.text_muted))
-                        .child(SharedString::from(format!("{} ms", step.elapsed_ms))),
-                ),
+        .child(row_line(
+            icon,
+            step.version,
+            &step.name,
+            duration(step.elapsed_ms),
+            cx,
+        ))
+        .children(
+            step.message
+                .clone()
+                .map(|message| message_line(at, message, cx)),
         )
-        .children(step.message.clone().map(|message| {
-            div()
-                .pl(look.grid(6))
-                .text_xs()
-                .text_color(look.c(|p| p.text_muted))
-                .child(SharedString::from(message))
+}
+
+/// The first line of what the runtime said, with all of it in a tooltip.
+fn message_line(at: usize, message: String, cx: &App) -> impl IntoElement {
+    let look = *Look::global(cx);
+    let first = message.lines().next().unwrap_or_default().to_string();
+    let more = message.lines().nth(1).is_some();
+    div()
+        .id(ElementId::NamedInteger("run-message".into(), at as u64))
+        .pl(look.grid(15))
+        .text_xs()
+        .text_color(look.c(|p| p.text_muted))
+        .when(more, |this| {
+            this.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(message.clone()).build(window, cx)
+            })
+        })
+        .child(SharedString::from(if more {
+            format!("{first} …")
+        } else {
+            first
         }))
 }
 
