@@ -353,12 +353,35 @@ pub fn package(root: &Path, arguments: &[String]) -> Result<(), Failure> {
         }
         list
     };
+    if windows {
+        console_stays_small(&binaries).map_err(Failure::Failed)?;
+    }
     for archive in &archives {
         let line = checksum_line(archive).map_err(Failure::Failed)?;
         let mut sum = archive.as_os_str().to_owned();
         sum.push(".sha256");
         std::fs::write(&sum, line).map_err(|error| Failure::Failed(error.to_string()))?;
         println!("{}", archive.display());
+    }
+    Ok(())
+}
+
+/// The console program has no GPU code: a bigger one has linked the window by mistake.
+fn console_stays_small(binaries: &[PathBuf]) -> Result<(), String> {
+    const CONSOLE_BYTES_MAX: u64 = 16 * 1024 * 1024;
+    for binary in binaries
+        .iter()
+        .filter(|b| b.ends_with("oxabl-schema-cli.exe"))
+    {
+        let size = std::fs::metadata(binary)
+            .map_err(|error| format!("{}: {error}", binary.display()))?
+            .len();
+        if size > CONSOLE_BYTES_MAX {
+            return Err(format!(
+                "{} has {size} bytes, more than {CONSOLE_BYTES_MAX}: does it link the window?",
+                binary.display()
+            ));
+        }
     }
     Ok(())
 }

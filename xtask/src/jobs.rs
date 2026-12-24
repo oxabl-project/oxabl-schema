@@ -158,7 +158,7 @@ pub fn all(selection: &Selection, simulated: &BTreeSet<String>, target: &Path) -
         fmt_job(selection),
         clippy_job(packages),
         test_job(packages),
-        e2e_job(),
+        e2e_job(target),
         simulation_job(packages, simulated),
         docs_job(target),
         windows_job(packages),
@@ -246,29 +246,52 @@ fn test_job(packages: &Packages) -> Job {
 
 /// The tests of the app with the driver, in a real window: under Xvfb with Mesa's software
 /// Vulkan on Linux, on the desktop of the runner on Windows.
-fn e2e_job() -> Job {
+/// The tests of the app with the driver, in a real window: under Xvfb with Mesa's software
+/// Vulkan on Linux, on the desktop of the runner on Windows. On Linux the screenshots of the main
+/// screens go to `<target>/xtask-ci/shots`.
+fn e2e_job(target: &Path) -> Job {
     let test = ["test", "--locked", "-p", APP, "--features", "driver"];
-    let step = if cfg!(windows) {
-        step("app tests", Command::cargo(&test))
-    } else {
-        let mut args = vec!["-a", "-s", SCREEN, "cargo"];
-        args.extend(test);
-        let mut command = Command::new("xvfb-run", &args);
-        command.env_remove.push("WAYLAND_DISPLAY");
-        if std::env::var_os("VK_ICD_FILENAMES").is_none() {
-            if let Some(icd) = LAVAPIPE_ICDS
-                .iter()
-                .find(|path| PathBuf::from(path).is_file())
-            {
-                command = command.with_env("VK_ICD_FILENAMES", *icd);
-            }
-        }
-        step("app tests under Xvfb", command).needing(XVFB)
-    };
+    if cfg!(windows) {
+        return Job {
+            name: "e2e",
+            steps: vec![step("app tests", Command::cargo(&test))],
+        };
+    }
+    let shots = target.join("xtask-ci/shots").to_string_lossy().into_owned();
+    let shots = [
+        "test",
+        "--locked",
+        "-p",
+        APP,
+        "--test",
+        "shots",
+        "--",
+        shots.as_str(),
+    ];
     Job {
         name: "e2e",
-        steps: vec![step],
+        steps: vec![
+            step("app tests under Xvfb", under_xvfb(&test)).needing(XVFB),
+            step("screenshots under Xvfb", under_xvfb(&shots)).needing(XVFB),
+        ],
     }
+}
+
+/// `cargo` with `args` in a virtual X display, on Mesa's software Vulkan when the machine has it.
+fn under_xvfb(args: &[&str]) -> Command {
+    let mut all = vec!["-a", "-s", SCREEN, "cargo"];
+    all.extend(args);
+    let mut command = Command::new("xvfb-run", &all);
+    command.env_remove.push("WAYLAND_DISPLAY");
+    if std::env::var_os("VK_ICD_FILENAMES").is_none() {
+        if let Some(icd) = LAVAPIPE_ICDS
+            .iter()
+            .find(|path| PathBuf::from(path).is_file())
+        {
+            command = command.with_env("VK_ICD_FILENAMES", *icd);
+        }
+    }
+    command
 }
 
 fn simulation_job(packages: &Packages, simulated: &BTreeSet<String>) -> Job {

@@ -64,7 +64,8 @@ jobs:
     if: needs.plan.outputs.release == 'true'
     # The oldest supported Ubuntu, so the binary needs no newer glibc than it has.
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    # A fat-LTO build of the window program.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-rust
@@ -87,7 +88,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.release == 'true'
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-rust

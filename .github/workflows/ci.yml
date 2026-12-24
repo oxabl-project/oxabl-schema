@@ -95,7 +95,7 @@ jobs:
     needs: changes
     if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'clippy')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
@@ -128,7 +128,7 @@ jobs:
     needs: changes
     if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'e2e')
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -141,9 +141,17 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           linux-packages: "true"
-      # On Linux the app runs under Xvfb with Mesa's software Vulkan.
+      # On Linux the app runs under Xvfb with Mesa's software Vulkan, and the job takes
+      # screenshots of the main screens.
       - run: ./scripts/xtask-ci.sh e2e
         shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Linux'
+        with:
+          name: screenshots
+          path: target/xtask-ci/shots
+          retention-days: 7
+          if-no-files-found: ignore
 
   simulation:
     name: Simulation
@@ -178,7 +186,7 @@ jobs:
     needs: changes
     if: needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'windows')
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
