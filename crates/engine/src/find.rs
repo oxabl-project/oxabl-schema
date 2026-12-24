@@ -10,6 +10,9 @@ use crate::catalog::{Catalog, Parsed};
 /// The most matches of one search.
 pub const FIND_LIMIT_MAX: u32 = 1_000;
 
+/// The most threads of one search.
+const FIND_THREADS_MAX: usize = 4;
+
 /// The most bytes of a search text.
 pub const FIND_TEXT_MAX: usize = 256;
 
@@ -63,28 +66,28 @@ impl Finder {
             .objects()
             .map(|object| self.entries_of(object, catalog))
             .collect();
-        let mut best: BinaryHeap<Reverse<(i64, usize, usize)>> =
-            BinaryHeap::with_capacity(limit + 1);
-        for (list_at, list) in lists.iter().enumerate() {
-            for (entry_at, entry) in list.iter().enumerate() {
-                if entry.mask & mask != mask {
-                    continue;
-                }
-                let Some(score) = score(&query, entry) else {
-                    continue;
-                };
-                if best.len() == limit && best.peek().is_some_and(|low| low.0.0 >= score) {
-                    continue;
-                }
-                best.push(Reverse((score, list_at, entry_at)));
-                if best.len() > limit {
-                    best.pop();
-                }
-            }
-        }
-        let mut found: Vec<(i64, &Entry)> = best
+        let threads = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .clamp(1, FIND_THREADS_MAX);
+        let chunk = lists.len().div_ceil(threads).max(1);
+        let query = query.as_slice();
+        let tops: Vec<Vec<Key>> = std::thread::scope(|scope| {
+            let workers: Vec<_> = lists
+                .chunks(chunk)
+                .enumerate()
+                .map(|(at, part)| scope.spawn(move || top(part, at * chunk, query, mask, limit)))
+                .collect();
+            workers
+                .into_iter()
+                .filter_map(|worker| worker.join().ok())
+                .collect()
+        });
+        let mut keys: Vec<Key> = tops.into_iter().flatten().collect();
+        keys.sort_unstable_by(|a, b| b.cmp(a));
+        keys.truncate(limit);
+        let mut found: Vec<(i64, &Entry)> = keys
             .into_iter()
-            .map(|Reverse((score, list_at, entry_at))| (score, &lists[list_at][entry_at]))
+            .map(|(score, Reverse(list_at), Reverse(entry_at))| (score, &lists[list_at][entry_at]))
             .collect();
         found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.text.cmp(&b.1.text)));
         found
@@ -92,7 +95,7 @@ impl Finder {
             .map(|(_, entry)| SearchMatch {
                 object: (*entry.object).clone(),
                 text: entry.text.to_string(),
-                ranges: ranges(&query, &entry.lower),
+                ranges: ranges(query, &entry.lower),
             })
             .collect()
     }
@@ -121,6 +124,37 @@ impl Finder {
         self.entries.insert(*object.digest(), Arc::clone(&entries));
         entries
     }
+}
+
+/// A match: higher scores first, then the earlier place.
+type Key = (i64, Reverse<usize>, Reverse<usize>);
+
+/// The best `limit` matches in `lists`, whose first list is number `first`.
+fn top(lists: &[Arc<[Entry]>], first: usize, query: &[u8], mask: u64, limit: usize) -> Vec<Key> {
+    let mut best: BinaryHeap<Reverse<Key>> = BinaryHeap::with_capacity(limit + 1);
+    for (offset, list) in lists.iter().enumerate() {
+        for (entry_at, entry) in list.iter().enumerate() {
+            if entry.mask & mask != mask {
+                continue;
+            }
+            let full = best.len() == limit;
+            if full && best.peek().is_some_and(|low| low.0.0 >= ceiling(entry)) {
+                continue;
+            }
+            let Some(score) = score(query, entry) else {
+                continue;
+            };
+            let key = (score, Reverse(first + offset), Reverse(entry_at));
+            if best.len() == limit && best.peek().is_some_and(|low| low.0 >= key) {
+                continue;
+            }
+            best.push(Reverse(key));
+            if best.len() > limit {
+                best.pop();
+            }
+        }
+    }
+    best.into_iter().map(|Reverse(key)| key).collect()
 }
 
 fn table_entries(table: &oxabl_schema::Table, list: &mut Vec<Entry>) {
@@ -206,6 +240,11 @@ fn score(query: &[u8], entry: &Entry) -> Option<i64> {
     } else {
         subsequence_score(query, text)?
     };
+    Some(base + weight(entry))
+}
+
+/// What the source, the kind and the length of the text add to a score.
+fn weight(entry: &Entry) -> i64 {
     let source = match entry.source {
         Source::Name => 0,
         Source::Label => 700,
@@ -217,8 +256,15 @@ fn score(query: &[u8], entry: &Entry) -> Option<i64> {
         ObjectKind::Field => 50,
         ObjectKind::Index => 0,
     };
-    let length = i64::try_from(text.len()).unwrap_or(i64::MAX).min(400);
-    Some(base - source + kind - length / 2)
+    let length = i64::try_from(entry.lower.len())
+        .unwrap_or(i64::MAX)
+        .min(400);
+    kind - source - length / 2
+}
+
+/// The highest score that the entry can have.
+fn ceiling(entry: &Entry) -> i64 {
+    3_000 + weight(entry)
 }
 
 fn subsequence_score(query: &[u8], text: &[u8]) -> Option<i64> {

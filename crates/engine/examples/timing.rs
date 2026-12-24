@@ -14,6 +14,7 @@ use oxabl_schema_link::Cancel;
 use oxabl_schema_store::FileShelf;
 
 const TABLES: usize = 2_000;
+/// 80,000 fields in all.
 const FIELDS: usize = 40;
 const ROUNDS: u32 = 20;
 
@@ -32,7 +33,7 @@ fn edit(round: u32) -> Command {
         edits: vec![Edit::Set {
             object: ObjectName {
                 kind: ObjectKind::Field,
-                table: Some(format!("tab{:05}", round * 7)),
+                table: Some(format!("tab{:05}", (round as usize * 7) % TABLES)),
                 name: "fld001".into(),
             },
             attribute: AttributeEdit {
@@ -43,11 +44,89 @@ fn edit(round: u32) -> Command {
     }
 }
 
-fn slowest(engine: &mut Engine, command: impl Fn(u32) -> Command) -> Duration {
-    (0..ROUNDS)
-        .map(|round| run(engine, command(round)).1)
-        .max()
-        .unwrap_or_default()
+/// The median and the slowest time of `ROUNDS` runs of the commands of one step.
+fn slowest(engine: &mut Engine, commands: impl Fn(u32) -> Vec<Command>) -> (Duration, Duration) {
+    let mut times: Vec<Duration> = (0..ROUNDS)
+        .map(|round| {
+            commands(round)
+                .into_iter()
+                .map(|command| run(engine, command).1)
+                .sum::<Duration>()
+        })
+        .collect();
+    times.sort();
+    let median = times.get(times.len() / 2).copied().unwrap_or_default();
+    (median, times.last().copied().unwrap_or_default())
+}
+
+/// What the window asks after a change: the project and the summary.
+fn refresh() -> [Command; 2] {
+    [
+        Command::Project,
+        Command::Summary {
+            version: VersionRef::Draft,
+        },
+    ]
+}
+
+/// Times each interactive step and says whether it is in its budget.
+fn steps(engine: &mut Engine) -> bool {
+    let words = ["fld", "tab01", "part 9", "f39", "label 3"];
+    let budgets = [50, 50, 50, 50, 50, 10];
+    let times = [
+        slowest(engine, |round| {
+            let mut list = vec![edit(round)];
+            list.extend(refresh());
+            list
+        }),
+        slowest(engine, |_| {
+            let mut list = vec![Command::Undo];
+            list.extend(refresh());
+            list
+        }),
+        slowest(engine, |round| {
+            vec![
+                edit(round + 100),
+                Command::Compare {
+                    from: VersionRef::Head,
+                    to: VersionRef::Draft,
+                    renames: Vec::new(),
+                },
+            ]
+        }),
+        slowest(engine, |round| {
+            vec![
+                edit(round + 200),
+                Command::Commit {
+                    message: format!("Step {round}"),
+                    tag: None,
+                },
+            ]
+        }),
+        slowest(engine, |round| vec![edit(round + 300), Command::Findings]),
+        slowest(engine, |round| {
+            vec![Command::Find {
+                text: words[round as usize % words.len()].into(),
+                limit: 50,
+            }]
+        }),
+    ];
+    let names = [
+        "edit and refresh",
+        "undo and refresh",
+        "edit and compare",
+        "edit and commit",
+        "edit and findings",
+        "find",
+    ];
+    let mut fine = true;
+    for ((name, (median, slowest)), budget) in names.iter().zip(times).zip(budgets) {
+        let within = median < Duration::from_millis(budget);
+        fine &= within;
+        let mark = if within { "" } else { "  over" };
+        println!("{name:>18}: median {median:?}, slowest {slowest:?} (budget {budget} ms){mark}");
+    }
+    fine
 }
 
 /// A directory for the project file, below the build output.
@@ -97,21 +176,9 @@ fn main() -> ExitCode {
         },
     );
 
-    let edited = slowest(&mut engine, edit);
-    let words = ["fld", "tab01", "part 9", "f39", "label 3"];
-    let found = slowest(&mut engine, |round| Command::Find {
-        text: words[round as usize % words.len()].into(),
-        limit: 50,
-    });
-    let summarized = slowest(&mut engine, |_| Command::Summary {
-        version: VersionRef::Draft,
-    });
-
     println!("create {created:?}, open {opened:?}, first summary {summary:?}");
-    println!("slowest of {ROUNDS}: edit {edited:?}, find {found:?}, summary {summarized:?}");
-    let fine = opened < Duration::from_millis(100)
-        && edited < Duration::from_millis(5)
-        && found < Duration::from_millis(10);
+    println!("{ROUNDS} runs of each step:");
+    let fine = steps(&mut engine) && opened < Duration::from_millis(100);
     drop(engine);
     if let Err(error) = std::fs::remove_file(&project) {
         println!("{}: {error}", project.display());

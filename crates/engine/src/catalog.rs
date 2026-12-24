@@ -27,6 +27,8 @@ pub enum Parsed {
 #[derive(Default)]
 pub struct Catalog {
     parsed: HashMap<Digest, Arc<Parsed>>,
+    /// The objects parsed so far.
+    pub count: u64,
 }
 
 impl Catalog {
@@ -39,6 +41,7 @@ impl Catalog {
             self.parsed.clear();
         }
         self.parsed.insert(*object.digest(), Arc::clone(&parsed));
+        self.count += 1;
         Some(parsed)
     }
 
@@ -76,6 +79,7 @@ impl Catalog {
         }
         for (digest, model) in parsed {
             self.parsed.insert(digest, Arc::new(model));
+            self.count += 1;
         }
     }
 
