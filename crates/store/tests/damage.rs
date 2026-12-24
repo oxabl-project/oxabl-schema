@@ -428,3 +428,47 @@ fn many(tables: usize, label: &str) -> Image {
     }
     Image::from_df(&text).must("the schema loads").image
 }
+
+#[test]
+fn measurements_keep_the_newest_within_their_limits() {
+    let by_count = Limits {
+        telemetry_samples: 5,
+        ..Limits::default()
+    };
+    let (_directory, mut store, path) = project(by_count);
+    for taken in 0..8 {
+        store.record(&telemetry(taken)).must("a measurement");
+    }
+    let kept: Vec<i64> = store
+        .history(100)
+        .must("the history")
+        .iter()
+        .map(|t| t.taken_ms)
+        .collect();
+    assert_eq!(kept, [3, 4, 5, 6, 7]);
+    drop(store);
+    let mut again = FileShelf { limits: by_count }
+        .open(&path)
+        .must("the project opens");
+    assert_eq!(again.history(2).must("the history").len(), 2);
+    drop(again);
+    let by_bytes = Limits {
+        telemetry_bytes: 1,
+        ..Limits::default()
+    };
+    let (_directory, mut store, _path) = project(by_bytes);
+    for taken in 0..4 {
+        store.record(&telemetry(taken)).must("a measurement");
+    }
+    let kept: Vec<i64> = store
+        .history(100)
+        .must("the history")
+        .iter()
+        .map(|t| t.taken_ms)
+        .collect();
+    assert_eq!(
+        kept,
+        [3],
+        "the newest stays even when it alone passes the limit"
+    );
+}
