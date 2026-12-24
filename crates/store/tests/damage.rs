@@ -55,6 +55,7 @@ fn applied() -> AppliedMigration {
             elapsed_ms: 3,
             message: None,
             version: Some(VersionId(2)),
+            todo: None,
         }],
         done: true,
         schema_digest: Some("00ff".into()),
@@ -364,16 +365,75 @@ fn damage_before_a_large_record_is_found() {
         .must("a commit");
     let start = store.stats().file_bytes;
     store.commit(&big, &version("big", None)).must("a commit");
+    let end = store.stats().file_bytes;
     store
         .commit(&image("after"), &version("after", None))
         .must("a commit");
     drop(store);
     let mut bytes = std::fs::read(&path).must("the file");
     assert!(bytes.len() > 3 * 1024 * 1024 / 2, "{} bytes", bytes.len());
-    let at = usize::try_from(start).must("a small file") + 40;
+    let at = usize::try_from(start + (end - start) / 2).must("a small file");
     bytes[at] ^= 0x20;
     assert!(matches!(
         read_bytes(&bytes).err(),
         Some(StoreError::Damaged(_))
     ));
+}
+
+#[test]
+fn compaction_waits_until_garbage_is_half_the_file() {
+    let limits = Limits {
+        garbage_bytes: 1024,
+        ..Limits::default()
+    };
+    let (_directory, mut store, _path) = project(limits);
+    store
+        .commit(&many(200, "base"), &version("base", None))
+        .must("a commit");
+    let base = store.stats().file_bytes;
+    let mut largest = 0;
+    for round in 0..200 {
+        let draft = image(&format!("draft {round}"));
+        store.save_draft(Some(&draft)).must("a draft");
+        largest = largest.max(store.stats().file_bytes);
+    }
+    assert!(
+        largest >= 2 * base,
+        "{largest} bytes: it compacted before the garbage was half of {base}"
+    );
+    assert!(
+        largest <= 2 * base + 4 * 1024,
+        "{largest} bytes after {base}"
+    );
+}
+
+#[test]
+fn many_like_tables_take_little_room() {
+    let (_directory, mut store, _path) = project(Limits::default());
+    store
+        .commit(&many(400, "one"), &version("one", None))
+        .must("a commit");
+    let stats = store.stats();
+    assert!(
+        stats.file_bytes * 8 < stats.full_bytes,
+        "{} bytes for {} of text",
+        stats.file_bytes,
+        stats.full_bytes
+    );
+}
+
+/// A schema of `tables` tables that differ in little but their names.
+fn many(tables: usize, label: &str) -> Image {
+    let mut text = String::new();
+    for table in 0..tables {
+        text.push_str(&format!(
+            "ADD TABLE \"t{table}\"\n  DUMP-NAME \"t{table}\"\n\n"
+        ));
+        for field in 0..8 {
+            text.push_str(&format!(
+                "ADD FIELD \"f{field}\" OF \"t{table}\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  LABEL \"{label} {field}\"\n  ORDER {field}0\n\n"
+            ));
+        }
+    }
+    Image::from_df(&text).must("the schema loads").image
 }
