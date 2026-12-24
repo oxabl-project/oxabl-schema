@@ -1,0 +1,77 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Deploy the new programs.
+3. Load `3-post-deploy.df` with the Data Dictionary.
+4. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG007 Item.Price: The validation changes. Recompile the programs that use it.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "UPDATE FIELD \"Price\" OF \"Item\"\n  VALEXP \"Price >= 0\"\n  VALMSG \"The price is negative.\"\n\n",
+  "down": "UPDATE FIELD \"Price\" OF \"Item\"\n  VALEXP ?\n  VALMSG \"\"\n\n",
+  "sections": [
+    {
+      "kind": "post_deploy",
+      "df": "UPDATE FIELD \"Price\" OF \"Item\"\n  VALEXP \"Price >= 0\"\n  VALMSG \"The price is negative.\"\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG007",
+      "level": "caution",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Price"
+      },
+      "title": "The validation changes. Recompile the programs that use it.",
+      "online": true,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the post-deploy section",
+      "action": {
+        "action": "load",
+        "section": "post_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+UPDATE FIELD "Price" OF "Item"
+  VALEXP "Price >= 0"
+  VALMSG "The price is negative."
+
+
+=== down.df ===
+UPDATE FIELD "Price" OF "Item"
+  VALEXP ?
+  VALMSG ""
+
+
+=== 3-post-deploy.df ===
+UPDATE FIELD "Price" OF "Item"
+  VALEXP "Price >= 0"
+  VALMSG "The price is negative."
+
+

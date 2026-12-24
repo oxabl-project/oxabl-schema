@@ -1,0 +1,74 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "ADD INDEX \"Code\" ON \"Item\" \n  AREA \"Index\"\n  INDEX-FIELD \"Code\" ASCENDING \n\nUPDATE INACTIVE INDEX \"Code\" OF \"Item\"\n\n",
+  "down": "DROP INDEX \"Code\" ON \"Item\"\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "ADD INDEX \"Code\" ON \"Item\" \n  AREA \"Index\"\n  INDEX-FIELD \"Code\" ASCENDING \n\nUPDATE INACTIVE INDEX \"Code\" OF \"Item\"\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG004",
+      "level": "safe",
+      "object": {
+        "kind": "index",
+        "table": "Item",
+        "name": "Code"
+      },
+      "title": "New inactive index.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+ADD INDEX "Code" ON "Item" 
+  AREA "Index"
+  INDEX-FIELD "Code" ASCENDING 
+
+UPDATE INACTIVE INDEX "Code" OF "Item"
+
+
+=== down.df ===
+DROP INDEX "Code" ON "Item"
+
+
+=== 1-pre-deploy.df ===
+ADD INDEX "Code" ON "Item" 
+  AREA "Index"
+  INDEX-FIELD "Code" ASCENDING 
+
+UPDATE INACTIVE INDEX "Code" OF "Item"
+
+

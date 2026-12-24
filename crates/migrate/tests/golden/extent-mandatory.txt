@@ -1,0 +1,141 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Run `during/01-fill-item-tags.p`.
+3. Deploy the new programs.
+4. Load `3-post-deploy.df` with the Data Dictionary.
+5. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG019 Item.Tags: The field becomes mandatory. A script fills unknown values first.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "UPDATE FIELD \"Tags\" OF \"Item\"\n  MANDATORY\n\n",
+  "down": "UPDATE FIELD \"Tags\" OF \"Item\"\n  NULL-ALLOWED\n\n",
+  "sections": [
+    {
+      "kind": "post_deploy",
+      "df": "UPDATE FIELD \"Tags\" OF \"Item\"\n  MANDATORY\n\n"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "fill-item-tags",
+      "phase": "during",
+      "abl": "/* Fills the unknown values of Item.Tags before the field becomes mandatory. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iFailed AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nFOR EACH bRead NO-LOCK:\n  CREATE ttBatch.\n  ttBatch.rRow = ROWID(bRead).\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      DO iElement = 1 TO EXTENT(bWrite.Tags):\n        IF bWrite.Tags[iElement] = ? THEN\n          bWrite.Tags[iElement] = \"\".\n      END.\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\n  MESSAGE \"Rows done:\" iDone.\nEND PROCEDURE.\n",
+      "generated": true
+    }
+  ],
+  "risks": [
+    {
+      "code": "MG019",
+      "level": "caution",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Tags"
+      },
+      "title": "The field becomes mandatory. A script fills unknown values first.",
+      "online": true,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Run fill-item-tags",
+      "action": {
+        "action": "script",
+        "name": "fill-item-tags"
+      }
+    },
+    {
+      "name": "Load the post-deploy section",
+      "action": {
+        "action": "load",
+        "section": "post_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+UPDATE FIELD "Tags" OF "Item"
+  MANDATORY
+
+
+=== down.df ===
+UPDATE FIELD "Tags" OF "Item"
+  NULL-ALLOWED
+
+
+=== 3-post-deploy.df ===
+UPDATE FIELD "Tags" OF "Item"
+  MANDATORY
+
+
+=== during/01-fill-item-tags.p ===
+/* Fills the unknown values of Item.Tags before the field becomes mandatory. Safe to run again. */
+BLOCK-LEVEL ON ERROR UNDO, THROW.
+
+DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.
+ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT
+       cDates = SESSION:DATE-FORMAT.
+SESSION:NUMERIC-FORMAT = "AMERICAN".
+SESSION:DATE-FORMAT = "mdy".
+
+DEFINE TEMP-TABLE ttBatch NO-UNDO
+  FIELD rRow AS ROWID.
+
+DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iDone AS INT64 NO-UNDO.
+DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
+DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+
+DEFINE BUFFER bRead FOR Item.
+DEFINE BUFFER bWrite FOR Item.
+
+FOR EACH bRead NO-LOCK:
+  CREATE ttBatch.
+  ttBatch.rRow = ROWID(bRead).
+  iSeen = iSeen + 1.
+  IF iSeen MODULO 100 = 0 THEN
+    RUN writeBatch.
+END.
+RUN writeBatch.
+MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
+SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+SESSION:DATE-FORMAT = cDates.
+
+PROCEDURE writeBatch:
+  DO TRANSACTION:
+    FOR EACH ttBatch:
+      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      IF NOT AVAILABLE bWrite THEN
+        NEXT.
+      DO iElement = 1 TO EXTENT(bWrite.Tags):
+        IF bWrite.Tags[iElement] = ? THEN
+          bWrite.Tags[iElement] = "".
+      END.
+      iDone = iDone + 1.
+    END.
+  END.
+  EMPTY TEMP-TABLE ttBatch.
+  MESSAGE "Rows done:" iDone.
+END PROCEDURE.
+

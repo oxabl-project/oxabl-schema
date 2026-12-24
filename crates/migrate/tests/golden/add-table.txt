@@ -1,0 +1,93 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "ADD TABLE \"Supplier\"\n  AREA \"Data\"\n  DUMP-NAME \"supplier\"\n\nADD FIELD \"SupplierNum\" OF \"Supplier\" AS integer \n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  POSITION 2\n  ORDER 10\n\nADD INDEX \"SupplierNum\" ON \"Supplier\" \n  AREA \"Index\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"SupplierNum\" ASCENDING \n\n",
+  "down": "DROP TABLE \"Supplier\"\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "ADD TABLE \"Supplier\"\n  AREA \"Data\"\n  DUMP-NAME \"supplier\"\n\nADD FIELD \"SupplierNum\" OF \"Supplier\" AS integer \n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  POSITION 2\n  ORDER 10\n\nADD INDEX \"SupplierNum\" ON \"Supplier\" \n  AREA \"Index\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"SupplierNum\" ASCENDING \n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG001",
+      "level": "safe",
+      "object": {
+        "kind": "table",
+        "name": "Supplier"
+      },
+      "title": "New table.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+ADD TABLE "Supplier"
+  AREA "Data"
+  DUMP-NAME "supplier"
+
+ADD FIELD "SupplierNum" OF "Supplier" AS integer 
+  FORMAT ">>>>9"
+  INITIAL "0"
+  POSITION 2
+  ORDER 10
+
+ADD INDEX "SupplierNum" ON "Supplier" 
+  AREA "Index"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "SupplierNum" ASCENDING 
+
+
+=== down.df ===
+DROP TABLE "Supplier"
+
+
+=== 1-pre-deploy.df ===
+ADD TABLE "Supplier"
+  AREA "Data"
+  DUMP-NAME "supplier"
+
+ADD FIELD "SupplierNum" OF "Supplier" AS integer 
+  FORMAT ">>>>9"
+  INITIAL "0"
+  POSITION 2
+  ORDER 10
+
+ADD INDEX "SupplierNum" ON "Supplier" 
+  AREA "Index"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "SupplierNum" ASCENDING 
+
+

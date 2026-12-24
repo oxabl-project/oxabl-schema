@@ -1,0 +1,84 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "UPDATE FIELD \"ItemNum\" OF \"Item\" AS int64\n  MAX-WIDTH 8\n\n",
+  "down": "DROP INDEX \"ItemNum\" ON \"Item\"\n\nDROP FIELD \"ItemNum\" OF \"Item\"\n\nADD FIELD \"ItemNum\" OF \"Item\" AS integer \n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  LABEL \"Item\"\n  POSITION 2\n  ORDER 10\n\nADD INDEX \"ItemNum\" ON \"Item\" \n  AREA \"Index\"\n  UNIQUE\n  INDEX-FIELD \"ItemNum\" ASCENDING \n\nUPDATE PRIMARY INDEX \"ItemNum\" ON \"Item\"\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "UPDATE FIELD \"ItemNum\" OF \"Item\" AS int64\n  MAX-WIDTH 8\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG017",
+      "level": "safe",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "ItemNum"
+      },
+      "title": "Integer to int64 runs online and keeps the values.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+UPDATE FIELD "ItemNum" OF "Item" AS int64
+  MAX-WIDTH 8
+
+
+=== down.df ===
+DROP INDEX "ItemNum" ON "Item"
+
+DROP FIELD "ItemNum" OF "Item"
+
+ADD FIELD "ItemNum" OF "Item" AS integer 
+  FORMAT ">>>>9"
+  INITIAL "0"
+  LABEL "Item"
+  POSITION 2
+  ORDER 10
+
+ADD INDEX "ItemNum" ON "Item" 
+  AREA "Index"
+  UNIQUE
+  INDEX-FIELD "ItemNum" ASCENDING 
+
+UPDATE PRIMARY INDEX "ItemNum" ON "Item"
+
+
+=== 1-pre-deploy.df ===
+UPDATE FIELD "ItemNum" OF "Item" AS int64
+  MAX-WIDTH 8
+
+

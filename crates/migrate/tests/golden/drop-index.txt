@@ -1,0 +1,73 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Deploy the new programs.
+3. Load `3-post-deploy.df` with the Data Dictionary.
+4. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG013 Item.Name: The index is dropped. Recompile the programs that name it.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "DROP INDEX \"Name\" ON \"Item\"\n\n",
+  "down": "ADD INDEX \"Name\" ON \"Item\" \n  AREA \"Index\"\n  INDEX-FIELD \"Name\" ASCENDING \n\n",
+  "sections": [
+    {
+      "kind": "post_deploy",
+      "df": "DROP INDEX \"Name\" ON \"Item\"\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG013",
+      "level": "caution",
+      "object": {
+        "kind": "index",
+        "table": "Item",
+        "name": "Name"
+      },
+      "title": "The index is dropped. Recompile the programs that name it.",
+      "online": true,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the post-deploy section",
+      "action": {
+        "action": "load",
+        "section": "post_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+DROP INDEX "Name" ON "Item"
+
+
+=== down.df ===
+ADD INDEX "Name" ON "Item" 
+  AREA "Index"
+  INDEX-FIELD "Name" ASCENDING 
+
+
+=== 3-post-deploy.df ===
+DROP INDEX "Name" ON "Item"
+
+

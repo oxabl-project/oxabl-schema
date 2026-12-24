@@ -1,0 +1,178 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Run `during/01-copy-item-price.p`.
+4. Deploy the new programs.
+5. Stop the clients. Load `4-offline.df` with the Data Dictionary.
+6. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG015 Item.Price: decimal to character. The data moves through the new field Price-mig; run the copy script between the steps.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "ADD FIELD \"Price-mig\" OF \"Item\" AS character \n  FORMAT \"x(12)\"\n  INITIAL \"\"\n  ORDER 70\n\nDROP FIELD \"Price\" OF \"Item\"\n\nRENAME FIELD \"Price-mig\" OF \"Item\" TO \"Price\"\n\nUPDATE FIELD \"Price\" OF \"Item\"\n  ORDER 30\n\n",
+  "down": "DROP FIELD \"Price\" OF \"Item\"\n\nADD FIELD \"Price\" OF \"Item\" AS decimal \n  FORMAT \"->>,>>9.99\"\n  INITIAL \"0\"\n  POSITION 4\n  DECIMALS 2\n  ORDER 30\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "ADD FIELD \"Price-mig\" OF \"Item\" AS character \n  FORMAT \"x(12)\"\n  INITIAL \"\"\n  ORDER 70\n\n"
+    },
+    {
+      "kind": "offline",
+      "df": "DROP FIELD \"Price\" OF \"Item\"\n\nRENAME FIELD \"Price-mig\" OF \"Item\" TO \"Price\"\n\nUPDATE FIELD \"Price\" OF \"Item\"\n  ORDER 30\n\n"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "copy-item-price",
+      "phase": "during",
+      "abl": "/* Copies Item.Price (decimal) to Item.Price-mig (character). Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iFailed AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nFOR EACH bRead NO-LOCK:\n  CREATE ttBatch.\n  ttBatch.rRow = ROWID(bRead).\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      ASSIGN bWrite.Price-mig = STRING(bWrite.Price) NO-ERROR.\n      IF ERROR-STATUS:ERROR THEN\n        iFailed = iFailed + 1.\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\n  MESSAGE \"Rows done:\" iDone.\nEND PROCEDURE.\n",
+      "generated": true
+    }
+  ],
+  "risks": [
+    {
+      "code": "MG015",
+      "level": "caution",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Price"
+      },
+      "title": "decimal to character. The data moves through the new field Price-mig; run the copy script between the steps.",
+      "online": false,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    },
+    {
+      "name": "Run copy-item-price",
+      "action": {
+        "action": "script",
+        "name": "copy-item-price"
+      }
+    },
+    {
+      "name": "Load the offline section",
+      "action": {
+        "action": "load",
+        "section": "offline"
+      }
+    }
+  ]
+}
+=== up.df ===
+ADD FIELD "Price-mig" OF "Item" AS character 
+  FORMAT "x(12)"
+  INITIAL ""
+  ORDER 70
+
+DROP FIELD "Price" OF "Item"
+
+RENAME FIELD "Price-mig" OF "Item" TO "Price"
+
+UPDATE FIELD "Price" OF "Item"
+  ORDER 30
+
+
+=== down.df ===
+DROP FIELD "Price" OF "Item"
+
+ADD FIELD "Price" OF "Item" AS decimal 
+  FORMAT "->>,>>9.99"
+  INITIAL "0"
+  POSITION 4
+  DECIMALS 2
+  ORDER 30
+
+
+=== 1-pre-deploy.df ===
+ADD FIELD "Price-mig" OF "Item" AS character 
+  FORMAT "x(12)"
+  INITIAL ""
+  ORDER 70
+
+
+=== 4-offline.df ===
+DROP FIELD "Price" OF "Item"
+
+RENAME FIELD "Price-mig" OF "Item" TO "Price"
+
+UPDATE FIELD "Price" OF "Item"
+  ORDER 30
+
+
+=== during/01-copy-item-price.p ===
+/* Copies Item.Price (decimal) to Item.Price-mig (character). Safe to run again. */
+BLOCK-LEVEL ON ERROR UNDO, THROW.
+
+DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.
+ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT
+       cDates = SESSION:DATE-FORMAT.
+SESSION:NUMERIC-FORMAT = "AMERICAN".
+SESSION:DATE-FORMAT = "mdy".
+
+DEFINE TEMP-TABLE ttBatch NO-UNDO
+  FIELD rRow AS ROWID.
+
+DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iDone AS INT64 NO-UNDO.
+DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
+DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+
+DEFINE BUFFER bRead FOR Item.
+DEFINE BUFFER bWrite FOR Item.
+
+FOR EACH bRead NO-LOCK:
+  CREATE ttBatch.
+  ttBatch.rRow = ROWID(bRead).
+  iSeen = iSeen + 1.
+  IF iSeen MODULO 100 = 0 THEN
+    RUN writeBatch.
+END.
+RUN writeBatch.
+MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
+SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+SESSION:DATE-FORMAT = cDates.
+
+PROCEDURE writeBatch:
+  DO TRANSACTION:
+    FOR EACH ttBatch:
+      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      IF NOT AVAILABLE bWrite THEN
+        NEXT.
+      ASSIGN bWrite.Price-mig = STRING(bWrite.Price) NO-ERROR.
+      IF ERROR-STATUS:ERROR THEN
+        iFailed = iFailed + 1.
+      iDone = iDone + 1.
+    END.
+  END.
+  EMPTY TEMP-TABLE ttBatch.
+  MESSAGE "Rows done:" iDone.
+END PROCEDURE.
+

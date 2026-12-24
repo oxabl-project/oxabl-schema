@@ -1,0 +1,182 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Run `during/01-copy-item-tags.p`.
+4. Deploy the new programs.
+5. Stop the clients. Load `4-offline.df` with the Data Dictionary.
+6. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG018 Item.Tags: character extent 3 to character extent 5. The data moves through the new field Tags-mig; run the copy script between the steps.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "ADD FIELD \"Tags-mig\" OF \"Item\" AS character \n  FORMAT \"x(10)\"\n  INITIAL \"\"\n  EXTENT 5\n  ORDER 70\n\nDROP FIELD \"Tags\" OF \"Item\"\n\nRENAME FIELD \"Tags-mig\" OF \"Item\" TO \"Tags\"\n\nUPDATE FIELD \"Tags\" OF \"Item\"\n  ORDER 50\n\n",
+  "down": "DROP FIELD \"Tags\" OF \"Item\"\n\nADD FIELD \"Tags\" OF \"Item\" AS character \n  FORMAT \"x(10)\"\n  INITIAL \"\"\n  POSITION 6\n  EXTENT 3\n  ORDER 50\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "ADD FIELD \"Tags-mig\" OF \"Item\" AS character \n  FORMAT \"x(10)\"\n  INITIAL \"\"\n  EXTENT 5\n  ORDER 70\n\n"
+    },
+    {
+      "kind": "offline",
+      "df": "DROP FIELD \"Tags\" OF \"Item\"\n\nRENAME FIELD \"Tags-mig\" OF \"Item\" TO \"Tags\"\n\nUPDATE FIELD \"Tags\" OF \"Item\"\n  ORDER 50\n\n"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "copy-item-tags",
+      "phase": "during",
+      "abl": "/* Copies Item.Tags (character extent 3) to Item.Tags-mig (character extent 5). Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iFailed AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nFOR EACH bRead NO-LOCK:\n  CREATE ttBatch.\n  ttBatch.rRow = ROWID(bRead).\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      DO iElement = 1 TO 3:\n        ASSIGN bWrite.Tags-mig[iElement] = bWrite.Tags[iElement] NO-ERROR.\n        IF ERROR-STATUS:ERROR THEN\n          iFailed = iFailed + 1.\n      END.\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\n  MESSAGE \"Rows done:\" iDone.\nEND PROCEDURE.\n",
+      "generated": true
+    }
+  ],
+  "risks": [
+    {
+      "code": "MG018",
+      "level": "caution",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Tags"
+      },
+      "title": "character extent 3 to character extent 5. The data moves through the new field Tags-mig; run the copy script between the steps.",
+      "online": false,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    },
+    {
+      "name": "Run copy-item-tags",
+      "action": {
+        "action": "script",
+        "name": "copy-item-tags"
+      }
+    },
+    {
+      "name": "Load the offline section",
+      "action": {
+        "action": "load",
+        "section": "offline"
+      }
+    }
+  ]
+}
+=== up.df ===
+ADD FIELD "Tags-mig" OF "Item" AS character 
+  FORMAT "x(10)"
+  INITIAL ""
+  EXTENT 5
+  ORDER 70
+
+DROP FIELD "Tags" OF "Item"
+
+RENAME FIELD "Tags-mig" OF "Item" TO "Tags"
+
+UPDATE FIELD "Tags" OF "Item"
+  ORDER 50
+
+
+=== down.df ===
+DROP FIELD "Tags" OF "Item"
+
+ADD FIELD "Tags" OF "Item" AS character 
+  FORMAT "x(10)"
+  INITIAL ""
+  POSITION 6
+  EXTENT 3
+  ORDER 50
+
+
+=== 1-pre-deploy.df ===
+ADD FIELD "Tags-mig" OF "Item" AS character 
+  FORMAT "x(10)"
+  INITIAL ""
+  EXTENT 5
+  ORDER 70
+
+
+=== 4-offline.df ===
+DROP FIELD "Tags" OF "Item"
+
+RENAME FIELD "Tags-mig" OF "Item" TO "Tags"
+
+UPDATE FIELD "Tags" OF "Item"
+  ORDER 50
+
+
+=== during/01-copy-item-tags.p ===
+/* Copies Item.Tags (character extent 3) to Item.Tags-mig (character extent 5). Safe to run again. */
+BLOCK-LEVEL ON ERROR UNDO, THROW.
+
+DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.
+ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT
+       cDates = SESSION:DATE-FORMAT.
+SESSION:NUMERIC-FORMAT = "AMERICAN".
+SESSION:DATE-FORMAT = "mdy".
+
+DEFINE TEMP-TABLE ttBatch NO-UNDO
+  FIELD rRow AS ROWID.
+
+DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iDone AS INT64 NO-UNDO.
+DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
+DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+
+DEFINE BUFFER bRead FOR Item.
+DEFINE BUFFER bWrite FOR Item.
+
+FOR EACH bRead NO-LOCK:
+  CREATE ttBatch.
+  ttBatch.rRow = ROWID(bRead).
+  iSeen = iSeen + 1.
+  IF iSeen MODULO 100 = 0 THEN
+    RUN writeBatch.
+END.
+RUN writeBatch.
+MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
+SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+SESSION:DATE-FORMAT = cDates.
+
+PROCEDURE writeBatch:
+  DO TRANSACTION:
+    FOR EACH ttBatch:
+      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      IF NOT AVAILABLE bWrite THEN
+        NEXT.
+      DO iElement = 1 TO 3:
+        ASSIGN bWrite.Tags-mig[iElement] = bWrite.Tags[iElement] NO-ERROR.
+        IF ERROR-STATUS:ERROR THEN
+          iFailed = iFailed + 1.
+      END.
+      iDone = iDone + 1.
+    END.
+  END.
+  EMPTY TEMP-TABLE ttBatch.
+  MESSAGE "Rows done:" iDone.
+END PROCEDURE.
+

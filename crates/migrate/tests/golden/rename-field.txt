@@ -1,0 +1,80 @@
+=== likely renames ===
+[RenameHint { object: ObjectName { kind: Field, table: Some("Item"), name: "Code" }, new_name: "Sku" }]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Deploy the new programs.
+3. Load `3-post-deploy.df` with the Data Dictionary.
+4. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG009 Item.Sku: Renamed from Code. Recompile the programs that use it.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [
+    {
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Code"
+      },
+      "new_name": "Sku"
+    }
+  ],
+  "up": "RENAME FIELD \"Code\" OF \"Item\" TO \"Sku\"\n\n",
+  "down": "RENAME FIELD \"Sku\" OF \"Item\" TO \"Code\"\n\n",
+  "sections": [
+    {
+      "kind": "post_deploy",
+      "df": "RENAME FIELD \"Code\" OF \"Item\" TO \"Sku\"\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG009",
+      "level": "caution",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Sku"
+      },
+      "title": "Renamed from Code. Recompile the programs that use it.",
+      "online": true,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the post-deploy section",
+      "action": {
+        "action": "load",
+        "section": "post_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+RENAME FIELD "Code" OF "Item" TO "Sku"
+
+
+=== down.df ===
+RENAME FIELD "Sku" OF "Item" TO "Code"
+
+
+=== 3-post-deploy.df ===
+RENAME FIELD "Code" OF "Item" TO "Sku"
+
+

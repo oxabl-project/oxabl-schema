@@ -1,0 +1,132 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Run `before/01-export-note.p`.
+3. Deploy the new programs.
+4. Load `3-post-deploy.df` with the Data Dictionary.
+5. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG012 Note: The table and its rows are dropped.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "DROP TABLE \"Note\"\n\n",
+  "down": "ADD TABLE \"Note\"\n  AREA \"Data\"\n  DUMP-NAME \"note\"\n\nADD FIELD \"NoteNum\" OF \"Note\" AS integer \n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  POSITION 2\n  ORDER 10\n\nADD FIELD \"Body\" OF \"Note\" AS character \n  FORMAT \"x(60)\"\n  INITIAL \"\"\n  POSITION 3\n  ORDER 20\n\nADD INDEX \"NoteNum\" ON \"Note\" \n  AREA \"Index\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"NoteNum\" ASCENDING \n\n",
+  "sections": [
+    {
+      "kind": "post_deploy",
+      "df": "DROP TABLE \"Note\"\n\n"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "export-note",
+      "phase": "before",
+      "abl": "/* Writes the rows of Note to note.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"note.d\").\nFOR EACH Note NO-LOCK:\n  EXPORT STREAM sOut Note.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"note.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "generated": true
+    }
+  ],
+  "risks": [
+    {
+      "code": "MG012",
+      "level": "data_loss",
+      "object": {
+        "kind": "table",
+        "name": "Note"
+      },
+      "title": "The table and its rows are dropped.",
+      "online": false,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Run export-note",
+      "action": {
+        "action": "script",
+        "name": "export-note"
+      }
+    },
+    {
+      "name": "Load the post-deploy section",
+      "action": {
+        "action": "load",
+        "section": "post_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+DROP TABLE "Note"
+
+
+=== down.df ===
+ADD TABLE "Note"
+  AREA "Data"
+  DUMP-NAME "note"
+
+ADD FIELD "NoteNum" OF "Note" AS integer 
+  FORMAT ">>>>9"
+  INITIAL "0"
+  POSITION 2
+  ORDER 10
+
+ADD FIELD "Body" OF "Note" AS character 
+  FORMAT "x(60)"
+  INITIAL ""
+  POSITION 3
+  ORDER 20
+
+ADD INDEX "NoteNum" ON "Note" 
+  AREA "Index"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "NoteNum" ASCENDING 
+
+
+=== 3-post-deploy.df ===
+DROP TABLE "Note"
+
+
+=== before/01-export-note.p ===
+/* Writes the rows of Note to note.d before the table is dropped. Optional. */
+BLOCK-LEVEL ON ERROR UNDO, THROW.
+
+DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.
+ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT
+       cDates = SESSION:DATE-FORMAT.
+SESSION:NUMERIC-FORMAT = "AMERICAN".
+SESSION:DATE-FORMAT = "mdy".
+
+DEFINE VARIABLE iRows AS INT64 NO-UNDO.
+DEFINE STREAM sOut.
+
+OUTPUT STREAM sOut TO VALUE("note.d").
+FOR EACH Note NO-LOCK:
+  EXPORT STREAM sOut Note.
+  iRows = iRows + 1.
+  IF iRows MODULO 10000 = 0 THEN
+    MESSAGE "Rows written:" iRows.
+END.
+OUTPUT STREAM sOut CLOSE.
+MESSAGE "Done:" iRows "rows written to" "note.d".
+SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+SESSION:DATE-FORMAT = cDates.
+

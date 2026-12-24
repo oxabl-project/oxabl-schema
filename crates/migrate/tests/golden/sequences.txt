@@ -1,0 +1,91 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "ADD SEQUENCE \"NextNote\"\n  INITIAL 1\n  INCREMENT 1\n  CYCLE-ON-LIMIT no\n\nUPDATE SEQUENCE \"NextItem\"\n  INCREMENT 2\n\n",
+  "down": "UPDATE SEQUENCE \"NextItem\"\n  INCREMENT 1\n\nDROP SEQUENCE \"NextNote\"\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "ADD SEQUENCE \"NextNote\"\n  INITIAL 1\n  INCREMENT 1\n  CYCLE-ON-LIMIT no\n\nUPDATE SEQUENCE \"NextItem\"\n  INCREMENT 2\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG028",
+      "level": "safe",
+      "object": {
+        "kind": "sequence",
+        "name": "NextItem"
+      },
+      "title": "INCREMENT changes. Online, with a short schema lock.",
+      "online": true,
+      "recompile": false
+    },
+    {
+      "code": "MG002",
+      "level": "safe",
+      "object": {
+        "kind": "sequence",
+        "name": "NextNote"
+      },
+      "title": "New sequence.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+ADD SEQUENCE "NextNote"
+  INITIAL 1
+  INCREMENT 1
+  CYCLE-ON-LIMIT no
+
+UPDATE SEQUENCE "NextItem"
+  INCREMENT 2
+
+
+=== down.df ===
+UPDATE SEQUENCE "NextItem"
+  INCREMENT 1
+
+DROP SEQUENCE "NextNote"
+
+
+=== 1-pre-deploy.df ===
+ADD SEQUENCE "NextNote"
+  INITIAL 1
+  INCREMENT 1
+  CYCLE-ON-LIMIT no
+
+UPDATE SEQUENCE "NextItem"
+  INCREMENT 2
+
+

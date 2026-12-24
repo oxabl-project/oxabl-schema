@@ -1,0 +1,78 @@
+=== likely renames ===
+[RenameHint { object: ObjectName { kind: Table, table: None, name: "Note" }, new_name: "Memo" }]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Deploy the new programs.
+3. Stop the clients. Load `4-offline.df` with the Data Dictionary.
+4. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG010 Memo: Renamed from Note. Recompile the programs that use it.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [
+    {
+      "object": {
+        "kind": "table",
+        "name": "Note"
+      },
+      "new_name": "Memo"
+    }
+  ],
+  "up": "RENAME TABLE \"Note\" TO \"Memo\"\n\n",
+  "down": "RENAME TABLE \"Memo\" TO \"Note\"\n\n",
+  "sections": [
+    {
+      "kind": "offline",
+      "df": "RENAME TABLE \"Note\" TO \"Memo\"\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG010",
+      "level": "caution",
+      "object": {
+        "kind": "table",
+        "name": "Memo"
+      },
+      "title": "Renamed from Note. Recompile the programs that use it.",
+      "online": false,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the offline section",
+      "action": {
+        "action": "load",
+        "section": "offline"
+      }
+    }
+  ]
+}
+=== up.df ===
+RENAME TABLE "Note" TO "Memo"
+
+
+=== down.df ===
+RENAME TABLE "Memo" TO "Note"
+
+
+=== 4-offline.df ===
+RENAME TABLE "Note" TO "Memo"
+
+

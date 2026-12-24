@@ -1,0 +1,60 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Deploy the new programs.
+3. Build the index: `proutil <db> -C idxactivate Item.Name`. It runs online on a served database.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG005 Item.Name: Build the index after the post-deploy step: proutil <db> -C idxactivate Item.Name. It may run online on recent releases.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "",
+  "down": "UPDATE INACTIVE INDEX \"Name\" OF \"Item\"\n\n",
+  "sections": [],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG005",
+      "level": "caution",
+      "object": {
+        "kind": "index",
+        "table": "Item",
+        "name": "Name"
+      },
+      "title": "Build the index after the post-deploy step: proutil <db> -C idxactivate Item.Name. It may run online on recent releases.",
+      "online": false,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Build the index Item.Name",
+      "action": {
+        "action": "activate_index",
+        "table": "Item",
+        "index": "Name"
+      }
+    }
+  ]
+}
+=== up.df ===
+
+=== down.df ===
+UPDATE INACTIVE INDEX "Name" OF "Item"
+
+

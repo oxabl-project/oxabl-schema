@@ -1,0 +1,74 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "ADD FIELD \"Weight\" OF \"Item\" AS decimal \n  FORMAT \">>9.99\"\n  INITIAL \"0\"\n  DECIMALS 2\n  ORDER 60\n\n",
+  "down": "DROP FIELD \"Weight\" OF \"Item\"\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "ADD FIELD \"Weight\" OF \"Item\" AS decimal \n  FORMAT \">>9.99\"\n  INITIAL \"0\"\n  DECIMALS 2\n  ORDER 60\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG003",
+      "level": "safe",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Weight"
+      },
+      "title": "New field. Old programs keep working.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+ADD FIELD "Weight" OF "Item" AS decimal 
+  FORMAT ">>9.99"
+  INITIAL "0"
+  DECIMALS 2
+  ORDER 60
+
+
+=== down.df ===
+DROP FIELD "Weight" OF "Item"
+
+
+=== 1-pre-deploy.df ===
+ADD FIELD "Weight" OF "Item" AS decimal 
+  FORMAT ">>9.99"
+  INITIAL "0"
+  DECIMALS 2
+  ORDER 60
+
+

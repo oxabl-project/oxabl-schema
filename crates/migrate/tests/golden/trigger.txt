@@ -1,0 +1,72 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Put the new trigger procedures in place, then load `2-trigger.df` with the Data Dictionary.
+3. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG008 Item: The triggers change. Online only when every client runs 12.2 or later.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "UPDATE TABLE \"Item\"\n  TABLE-TRIGGER \"WRITE\" NO-OVERRIDE PROCEDURE \"trig/item-write.p\" CRC \"?\"\n\n",
+  "down": "UPDATE TABLE \"Item\"\n  TABLE-TRIGGER \"WRITE\" DELETE\n\n",
+  "sections": [
+    {
+      "kind": "trigger",
+      "df": "UPDATE TABLE \"Item\"\n  TABLE-TRIGGER \"WRITE\" NO-OVERRIDE PROCEDURE \"trig/item-write.p\" CRC \"?\"\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG008",
+      "level": "caution",
+      "object": {
+        "kind": "table",
+        "name": "Item"
+      },
+      "title": "The triggers change. Online only when every client runs 12.2 or later.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the trigger section",
+      "action": {
+        "action": "load",
+        "section": "trigger"
+      }
+    }
+  ]
+}
+=== up.df ===
+UPDATE TABLE "Item"
+  TABLE-TRIGGER "WRITE" NO-OVERRIDE PROCEDURE "trig/item-write.p" CRC "?"
+
+
+=== down.df ===
+UPDATE TABLE "Item"
+  TABLE-TRIGGER "WRITE" DELETE
+
+
+=== 2-trigger.df ===
+UPDATE TABLE "Item"
+  TABLE-TRIGGER "WRITE" NO-OVERRIDE PROCEDURE "trig/item-write.p" CRC "?"
+
+

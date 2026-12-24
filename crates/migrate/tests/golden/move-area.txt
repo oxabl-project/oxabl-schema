@@ -1,0 +1,58 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Deploy the new programs.
+3. Move the data: `proutil <db> -C tablemove Note Notes`. A .df does not move data.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG025 Note: Move it after the offline step: proutil <db> -C tablemove Note Notes. A .df does not move data.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "",
+  "down": "",
+  "sections": [],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG025",
+      "level": "caution",
+      "object": {
+        "kind": "table",
+        "name": "Note"
+      },
+      "title": "Move it after the offline step: proutil <db> -C tablemove Note Notes. A .df does not move data.",
+      "online": false,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Move Note to Notes",
+      "action": {
+        "action": "move",
+        "table": "Note",
+        "index": null,
+        "area": "Notes"
+      }
+    }
+  ]
+}
+=== up.df ===
+
+=== down.df ===
+

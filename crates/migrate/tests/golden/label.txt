@@ -1,0 +1,69 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "UPDATE FIELD \"ItemNum\" OF \"Item\"\n  LABEL \"Item number\"\n\n",
+  "down": "UPDATE FIELD \"ItemNum\" OF \"Item\"\n  LABEL \"Item\"\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "UPDATE FIELD \"ItemNum\" OF \"Item\"\n  LABEL \"Item number\"\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG006",
+      "level": "safe",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "ItemNum"
+      },
+      "title": "LABEL changes. Online, with a short schema lock.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+UPDATE FIELD "ItemNum" OF "Item"
+  LABEL "Item number"
+
+
+=== down.df ===
+UPDATE FIELD "ItemNum" OF "Item"
+  LABEL "Item"
+
+
+=== 1-pre-deploy.df ===
+UPDATE FIELD "ItemNum" OF "Item"
+  LABEL "Item number"
+
+

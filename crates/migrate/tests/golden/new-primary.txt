@@ -1,0 +1,148 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Run `during/01-check-item-code.p`.
+3. Deploy the new programs.
+4. Stop the clients. Load `4-offline.df` with the Data Dictionary.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG023 Item.Code: New active index on a table that has rows. It is built offline.
+- MG029 Item.Code: A new unique index. A script lists duplicate values first.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "ADD INDEX \"Code\" ON \"Item\" \n  AREA \"Index\"\n  UNIQUE\n  INDEX-FIELD \"Code\" ASCENDING \n\nUPDATE PRIMARY INDEX \"Code\" ON \"Item\"\n\n",
+  "down": "UPDATE PRIMARY INDEX \"ItemNum\" ON \"Item\"\n\nDROP INDEX \"Code\" ON \"Item\"\n\n",
+  "sections": [
+    {
+      "kind": "offline",
+      "df": "ADD INDEX \"Code\" ON \"Item\" \n  AREA \"Index\"\n  UNIQUE\n  INDEX-FIELD \"Code\" ASCENDING \n\nUPDATE PRIMARY INDEX \"Code\" ON \"Item\"\n\n"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "check-item-code",
+      "phase": "during",
+      "abl": "/* Lists the rows of Item that the unique index Code would refuse. Changes nothing. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE VARIABLE iFound AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\nDEFINE VARIABLE cText AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cKey AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.\n\nFOR EACH Item NO-LOCK BY CAPS(Item.Code):\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows read:\" iRows.\n  IF Item.Code = ? THEN\n    NEXT.\n  cText = cLast.\n  cKey = CAPS(Item.Code).\n  cLast = cKey.\n  IF COMPARE(cKey, \"=\", cText, \"CASE-SENSITIVE\") THEN DO:\n    iFound = iFound + 1.\n    IF iFound <= 1000 THEN\n      MESSAGE \"Duplicate:\" cKey STRING(ROWID(Item)).\n  END.\nEND.\nMESSAGE \"Done:\" iRows \"rows read,\" iFound \"duplicates.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "generated": true
+    }
+  ],
+  "risks": [
+    {
+      "code": "MG023",
+      "level": "caution",
+      "object": {
+        "kind": "index",
+        "table": "Item",
+        "name": "Code"
+      },
+      "title": "New active index on a table that has rows. It is built offline.",
+      "online": false,
+      "recompile": false
+    },
+    {
+      "code": "MG029",
+      "level": "caution",
+      "object": {
+        "kind": "index",
+        "table": "Item",
+        "name": "Code"
+      },
+      "title": "A new unique index. A script lists duplicate values first.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Run check-item-code",
+      "action": {
+        "action": "script",
+        "name": "check-item-code"
+      }
+    },
+    {
+      "name": "Load the offline section",
+      "action": {
+        "action": "load",
+        "section": "offline"
+      }
+    }
+  ]
+}
+=== up.df ===
+ADD INDEX "Code" ON "Item" 
+  AREA "Index"
+  UNIQUE
+  INDEX-FIELD "Code" ASCENDING 
+
+UPDATE PRIMARY INDEX "Code" ON "Item"
+
+
+=== down.df ===
+UPDATE PRIMARY INDEX "ItemNum" ON "Item"
+
+DROP INDEX "Code" ON "Item"
+
+
+=== 4-offline.df ===
+ADD INDEX "Code" ON "Item" 
+  AREA "Index"
+  UNIQUE
+  INDEX-FIELD "Code" ASCENDING 
+
+UPDATE PRIMARY INDEX "Code" ON "Item"
+
+
+=== during/01-check-item-code.p ===
+/* Lists the rows of Item that the unique index Code would refuse. Changes nothing. */
+BLOCK-LEVEL ON ERROR UNDO, THROW.
+
+DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.
+ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT
+       cDates = SESSION:DATE-FORMAT.
+SESSION:NUMERIC-FORMAT = "AMERICAN".
+SESSION:DATE-FORMAT = "mdy".
+
+DEFINE VARIABLE iRows AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
+DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE cText AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cKey AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.
+
+FOR EACH Item NO-LOCK BY CAPS(Item.Code):
+  iRows = iRows + 1.
+  IF iRows MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iRows.
+  IF Item.Code = ? THEN
+    NEXT.
+  cText = cLast.
+  cKey = CAPS(Item.Code).
+  cLast = cKey.
+  IF COMPARE(cKey, "=", cText, "CASE-SENSITIVE") THEN DO:
+    iFound = iFound + 1.
+    IF iFound <= 1000 THEN
+      MESSAGE "Duplicate:" cKey STRING(ROWID(Item)).
+  END.
+END.
+MESSAGE "Done:" iRows "rows read," iFound "duplicates.".
+SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+SESSION:DATE-FORMAT = cDates.
+

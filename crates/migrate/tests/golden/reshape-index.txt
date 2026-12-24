@@ -1,0 +1,85 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Deploy the new programs.
+3. Stop the clients. Load `4-offline.df` with the Data Dictionary.
+4. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG021 Item.Name: The fields or the kind of the index change. It is built again offline.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "DROP INDEX \"Name\" ON \"Item\"\n\nADD INDEX \"Name\" ON \"Item\" \n  AREA \"Index\"\n  INDEX-FIELD \"Name\" ASCENDING \n  INDEX-FIELD \"Code\" ASCENDING \n\n",
+  "down": "DROP INDEX \"Name\" ON \"Item\"\n\nADD INDEX \"Name\" ON \"Item\" \n  AREA \"Index\"\n  INDEX-FIELD \"Name\" ASCENDING \n\n",
+  "sections": [
+    {
+      "kind": "offline",
+      "df": "DROP INDEX \"Name\" ON \"Item\"\n\nADD INDEX \"Name\" ON \"Item\" \n  AREA \"Index\"\n  INDEX-FIELD \"Name\" ASCENDING \n  INDEX-FIELD \"Code\" ASCENDING \n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG021",
+      "level": "caution",
+      "object": {
+        "kind": "index",
+        "table": "Item",
+        "name": "Name"
+      },
+      "title": "The fields or the kind of the index change. It is built again offline.",
+      "online": false,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the offline section",
+      "action": {
+        "action": "load",
+        "section": "offline"
+      }
+    }
+  ]
+}
+=== up.df ===
+DROP INDEX "Name" ON "Item"
+
+ADD INDEX "Name" ON "Item" 
+  AREA "Index"
+  INDEX-FIELD "Name" ASCENDING 
+  INDEX-FIELD "Code" ASCENDING 
+
+
+=== down.df ===
+DROP INDEX "Name" ON "Item"
+
+ADD INDEX "Name" ON "Item" 
+  AREA "Index"
+  INDEX-FIELD "Name" ASCENDING 
+
+
+=== 4-offline.df ===
+DROP INDEX "Name" ON "Item"
+
+ADD INDEX "Name" ON "Item" 
+  AREA "Index"
+  INDEX-FIELD "Name" ASCENDING 
+  INDEX-FIELD "Code" ASCENDING 
+
+

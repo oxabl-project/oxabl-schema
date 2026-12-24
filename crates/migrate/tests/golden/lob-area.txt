@@ -1,0 +1,57 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Deploy the new programs.
+3. OpenEdge cannot move the LOB field Item.Photo to Notes: dump Item, load it again with the new area, and choose to go on.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG025 Item.Photo: OpenEdge cannot move a LOB field to another area, and tablemove leaves it: dump and load the table.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "",
+  "down": "",
+  "sections": [],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG025",
+      "level": "caution",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Photo"
+      },
+      "title": "OpenEdge cannot move a LOB field to another area, and tablemove leaves it: dump and load the table.",
+      "online": false,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Dump and load Item for Photo",
+      "action": {
+        "action": "for_person",
+        "text": "OpenEdge cannot move the LOB field Item.Photo to Notes: dump Item, load it again with the new area, and choose to go on."
+      }
+    }
+  ]
+}
+=== up.df ===
+
+=== down.df ===
+

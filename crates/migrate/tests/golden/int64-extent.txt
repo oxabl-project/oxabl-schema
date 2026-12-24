@@ -1,0 +1,73 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "UPDATE FIELD \"Score\" OF \"Item\" AS int64\n\n",
+  "down": "DROP FIELD \"Score\" OF \"Item\"\n\nADD FIELD \"Score\" OF \"Item\" AS integer \n  FORMAT \">>>9\"\n  INITIAL \"0\"\n  POSITION 7\n  EXTENT 3\n  ORDER 60\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "UPDATE FIELD \"Score\" OF \"Item\" AS int64\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG017",
+      "level": "safe",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Score"
+      },
+      "title": "Integer to int64 runs online and keeps the values.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+UPDATE FIELD "Score" OF "Item" AS int64
+
+
+=== down.df ===
+DROP FIELD "Score" OF "Item"
+
+ADD FIELD "Score" OF "Item" AS integer 
+  FORMAT ">>>9"
+  INITIAL "0"
+  POSITION 7
+  EXTENT 3
+  ORDER 60
+
+
+=== 1-pre-deploy.df ===
+UPDATE FIELD "Score" OF "Item" AS int64
+
+

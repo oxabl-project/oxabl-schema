@@ -1,0 +1,117 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Run `before/01-export-item-code.p`.
+3. Deploy the new programs.
+4. Stop the clients. Load `4-offline.df` with the Data Dictionary.
+5. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG011 Item.Code: The field and its data are dropped. It runs offline.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "DROP FIELD \"Code\" OF \"Item\"\n\n",
+  "down": "ADD FIELD \"Code\" OF \"Item\" AS character \n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  POSITION 5\n  ORDER 40\n\n",
+  "sections": [
+    {
+      "kind": "offline",
+      "df": "DROP FIELD \"Code\" OF \"Item\"\n\n"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "export-item-code",
+      "phase": "before",
+      "abl": "/* Writes Item.Code with the key of each row to Item-Code.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"Item-Code.d\").\nFOR EACH Item NO-LOCK:\n  EXPORT STREAM sOut Item.ItemNum Item.Code.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Item-Code.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "generated": true
+    }
+  ],
+  "risks": [
+    {
+      "code": "MG011",
+      "level": "data_loss",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Code"
+      },
+      "title": "The field and its data are dropped. It runs offline.",
+      "online": false,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Run export-item-code",
+      "action": {
+        "action": "script",
+        "name": "export-item-code"
+      }
+    },
+    {
+      "name": "Load the offline section",
+      "action": {
+        "action": "load",
+        "section": "offline"
+      }
+    }
+  ]
+}
+=== up.df ===
+DROP FIELD "Code" OF "Item"
+
+
+=== down.df ===
+ADD FIELD "Code" OF "Item" AS character 
+  FORMAT "x(8)"
+  INITIAL ""
+  POSITION 5
+  ORDER 40
+
+
+=== 4-offline.df ===
+DROP FIELD "Code" OF "Item"
+
+
+=== before/01-export-item-code.p ===
+/* Writes Item.Code with the key of each row to Item-Code.d before its data is lost. Optional. */
+BLOCK-LEVEL ON ERROR UNDO, THROW.
+
+DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.
+ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT
+       cDates = SESSION:DATE-FORMAT.
+SESSION:NUMERIC-FORMAT = "AMERICAN".
+SESSION:DATE-FORMAT = "mdy".
+
+DEFINE VARIABLE iRows AS INT64 NO-UNDO.
+DEFINE STREAM sOut.
+
+OUTPUT STREAM sOut TO VALUE("Item-Code.d").
+FOR EACH Item NO-LOCK:
+  EXPORT STREAM sOut Item.ItemNum Item.Code.
+  iRows = iRows + 1.
+  IF iRows MODULO 10000 = 0 THEN
+    MESSAGE "Rows written:" iRows.
+END.
+OUTPUT STREAM sOut CLOSE.
+MESSAGE "Done:" iRows "rows written to" "Item-Code.d".
+SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+SESSION:DATE-FORMAT = cDates.
+

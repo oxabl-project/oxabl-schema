@@ -1,0 +1,137 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Run `before/01-width-item-price.p`.
+3. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+4. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG026 Item.Price: The format or width gets narrower. A script lists the values that do not fit.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "UPDATE FIELD \"Price\" OF \"Item\"\n  FORMAT \">>9.99\"\n\n",
+  "down": "UPDATE FIELD \"Price\" OF \"Item\"\n  FORMAT \"->>,>>9.99\"\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "UPDATE FIELD \"Price\" OF \"Item\"\n  FORMAT \">>9.99\"\n\n"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "width-item-price",
+      "phase": "before",
+      "abl": "/* Lists the values of Item.Price that do not fit the new width. Changes nothing. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE VARIABLE iFound AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\nDEFINE VARIABLE cText AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cKey AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.\n\nFOR EACH Item NO-LOCK:\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows read:\" iRows.\n  cText = \"\".\n  cKey = STRING(Item.Price, \">>9.99\") NO-ERROR.\n  IF ERROR-STATUS:ERROR THEN\n    cText = \"wide\".\n  IF cText = \"wide\" THEN DO:\n    iFound = iFound + 1.\n    IF iFound <= 1000 THEN\n      MESSAGE \"Too wide:\" STRING(ROWID(Item)).\n  END.\nEND.\nMESSAGE \"Done:\" iRows \"rows read,\" iFound \"values too wide.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "generated": true
+    }
+  ],
+  "risks": [
+    {
+      "code": "MG026",
+      "level": "caution",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Price"
+      },
+      "title": "The format or width gets narrower. A script lists the values that do not fit.",
+      "online": true,
+      "recompile": false
+    },
+    {
+      "code": "MG006",
+      "level": "safe",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Price"
+      },
+      "title": "FORMAT changes. Online, with a short schema lock.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Run width-item-price",
+      "action": {
+        "action": "script",
+        "name": "width-item-price"
+      }
+    },
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+UPDATE FIELD "Price" OF "Item"
+  FORMAT ">>9.99"
+
+
+=== down.df ===
+UPDATE FIELD "Price" OF "Item"
+  FORMAT "->>,>>9.99"
+
+
+=== 1-pre-deploy.df ===
+UPDATE FIELD "Price" OF "Item"
+  FORMAT ">>9.99"
+
+
+=== before/01-width-item-price.p ===
+/* Lists the values of Item.Price that do not fit the new width. Changes nothing. */
+BLOCK-LEVEL ON ERROR UNDO, THROW.
+
+DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.
+ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT
+       cDates = SESSION:DATE-FORMAT.
+SESSION:NUMERIC-FORMAT = "AMERICAN".
+SESSION:DATE-FORMAT = "mdy".
+
+DEFINE VARIABLE iRows AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
+DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE cText AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cKey AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.
+
+FOR EACH Item NO-LOCK:
+  iRows = iRows + 1.
+  IF iRows MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iRows.
+  cText = "".
+  cKey = STRING(Item.Price, ">>9.99") NO-ERROR.
+  IF ERROR-STATUS:ERROR THEN
+    cText = "wide".
+  IF cText = "wide" THEN DO:
+    iFound = iFound + 1.
+    IF iFound <= 1000 THEN
+      MESSAGE "Too wide:" STRING(ROWID(Item)).
+  END.
+END.
+MESSAGE "Done:" iRows "rows read," iFound "values too wide.".
+SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+SESSION:DATE-FORMAT = cDates.
+

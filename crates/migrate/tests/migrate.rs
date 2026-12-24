@@ -522,3 +522,34 @@ fn random_edits_of_a_schema_plan_and_prove() {
         "the steps did not load for seeds {fallbacks:?}"
     );
 }
+
+/// Every file of the bundle of each case, and the renames that the plan guesses, against
+/// `tests/golden/<case>.txt`, which a person read. `OXS_BLESS=1` writes them again after a
+/// change that is meant.
+#[test]
+fn every_bundle_is_what_a_person_read() {
+    let base = read("base.df").expect("the base is there");
+    let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let bless = std::env::var_os("OXS_BLESS").is_some();
+    let mut differ = Vec::new();
+    for &(name, ..) in CASES {
+        let from = load(&read(&format!("{name}.from.df")).unwrap_or_else(|| base.clone()));
+        let to = load(&read(&format!("{name}.df")).expect("the case is there"));
+        let migration = plan_of(&from, &to, &renames_of(name));
+        let mut text = format!("=== likely renames ===\n{:?}\n", likely_renames(&from, &to));
+        for file in bundle(&migration) {
+            text.push_str(&format!("=== {} ===\n{}\n", file.path, file.text));
+        }
+        let path = golden.join(format!("{name}.txt"));
+        if bless {
+            std::fs::create_dir_all(&golden).expect("a golden folder");
+            std::fs::write(&path, &text).expect("a golden file");
+        } else if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            differ.push(name);
+        }
+    }
+    assert!(
+        differ.is_empty(),
+        "these bundles differ from tests/golden: {differ:?}; read the change, then OXS_BLESS=1"
+    );
+}
