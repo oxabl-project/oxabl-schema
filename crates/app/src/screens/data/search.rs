@@ -14,6 +14,8 @@ use oxabl_schema_api::{
 use oxabl_schema_link::{Cancel, HITS_MAX};
 
 use super::DataScreen;
+use super::hits::{Keys, marked};
+use crate::actions::{CellCancel, CellDown, CellEdit, CellUp, DATA};
 use crate::theme::Look;
 use crate::widgets::{caption, count, quiet};
 
@@ -34,7 +36,12 @@ pub(super) struct Search {
     items: Rc<Vec<Item>>,
     note: Option<String>,
     /// Counts the searches, so that the answer of a stopped one is dropped.
-    id: u64,
+    pub(super) id: u64,
+    pub(super) keys: Keys,
+    /// The text that the hits hold.
+    text: String,
+    /// The item under the cursor.
+    cursor: usize,
 }
 
 impl Search {
@@ -62,18 +69,25 @@ fn grouped(hits: &[SearchHit]) -> Vec<Item> {
     items
 }
 
+/// `1 hit`, `2 hits`.
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", count(n as u64), if n == 1 { one } else { many })
+}
+
 fn summary(result: &SearchResult) -> String {
     let tables = result.indexed.len() + result.scanned.len();
     let mut text = format!(
-        "{} hits in {} tables, {} ms.",
-        count(result.hits.len() as u64),
-        count(tables as u64),
+        "{} in {}, {} ms.",
+        counted(result.hits.len(), "hit", "hits"),
+        counted(tables, "table", "tables"),
         count(result.elapsed_ms)
     );
     if !result.scanned.is_empty() {
+        let n = result.scanned.len();
         text.push_str(&format!(
-            " {} tables have no word index and were read in part.",
-            count(result.scanned.len() as u64)
+            " {} no word index and {} read in part.",
+            counted(n, "table has", "tables have"),
+            if n == 1 { "was" } else { "were" }
         ));
     }
     text
@@ -97,6 +111,7 @@ impl DataScreen {
             (Some(table), false) => vec![table.clone()],
             _ => Vec::new(),
         };
+        self.search.text = text.clone();
         let query = SearchQuery {
             text,
             tables,
@@ -116,6 +131,8 @@ impl DataScreen {
         self.search.result = None;
         self.search.items = Rc::new(Vec::new());
         self.search.note = None;
+        self.search.keys = Keys::default();
+        self.search.cursor = 0;
         cx.notify();
     }
 
@@ -136,6 +153,12 @@ impl DataScreen {
         match answer {
             Ok(Reply::SearchRows(result)) => {
                 self.search.items = Rc::new(grouped(&result.hits));
+                self.search.cursor = self
+                    .search
+                    .items
+                    .iter()
+                    .position(|i| matches!(i, Item::Hit(_)))
+                    .unwrap_or(0);
                 self.search.result = Some(result);
             }
             Ok(_) => {}
@@ -153,9 +176,50 @@ impl DataScreen {
         cx.notify();
     }
 
-    fn open_hit(&mut self, table: String, cx: &mut Context<Self>) {
+    /// Opens the record of a hit in the grid, with the cursor on the field that holds the text.
+    fn open_hit(&mut self, at: usize, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+        let Some(Item::Hit(hit)) = self.search.items.get(at) else {
+            return;
+        };
+        let hit = hit.clone();
         self.close_search(cx);
-        self.choose_table(table, cx);
+        self.choose_table(hit.table.clone(), cx);
+        self.reload_at(hit.rowid, hit.field, cx);
+        window.focus(&self.focus, cx);
+    }
+
+    fn step_hit(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let items = self.search.items.clone();
+        let mut at = self.search.cursor;
+        for _ in 0..items.len() {
+            let next = at.saturating_add_signed(delta);
+            if next >= items.len() || next == at {
+                break;
+            }
+            at = next;
+            if matches!(items[at], Item::Hit(_)) {
+                self.search.cursor = at;
+                self.hits_scroll
+                    .scroll_to_item(at, gpui_kit::ScrollStrategy::Nearest);
+                break;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Reads the records of the hits in view.
+    fn hits_in_view(&mut self, first: usize, last: usize, cx: &mut Context<Self>) {
+        let items = self.search.items.clone();
+        let hits: Vec<SearchHit> = items
+            .iter()
+            .skip(first)
+            .take(last.saturating_sub(first) + 1)
+            .filter_map(|i| match i {
+                Item::Hit(hit) => Some(hit.clone()),
+                Item::Table { .. } => None,
+            })
+            .collect();
+        self.want_keys(&hits, cx);
     }
 
     pub(super) fn search_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -270,31 +334,51 @@ impl DataScreen {
         let items = self.search.items.clone();
         let empty =
             items.is_empty() && self.search.running.is_none() && self.search.result.is_some();
-        let this = cx.entity().downgrade();
+        let this = cx.entity();
         let list = uniform_list("data-hits", items.len(), move |range, _, cx| {
+            let (first, last) = (range.start, range.end.saturating_sub(1));
+            if range.len() > 1 {
+                let weak = this.downgrade();
+                cx.defer(move |cx| {
+                    weak.update(cx, |screen, cx| screen.hits_in_view(first, last, cx))
+                        .ok();
+                });
+            }
+            let screen = this.read(cx);
+            let weak = this.downgrade();
             range
                 .filter_map(|at| items.get(at).map(|item| (at, item)))
-                .map(|(at, item)| hit_row(at, item, &this, cx))
+                .map(|(at, item)| hit_row((at, item), screen, &weak, cx))
                 .collect()
         })
+        .track_scroll(&self.hits_scroll)
         .flex_1();
+        let head = self.results_head(cx);
         div()
             .id("data-results")
             .test_support()
+            .key_context(DATA)
+            .track_focus(&self.hits_focus)
             .role(Role::List)
             .aria_label("Search hits")
             .size_full()
             .flex()
             .flex_col()
-            .child(self.results_head(cx))
+            .on_action(cx.listener(|this, _: &CellUp, _, cx| this.step_hit(-1, cx)))
+            .on_action(cx.listener(|this, _: &CellDown, _, cx| this.step_hit(1, cx)))
+            .on_action(cx.listener(|this, _: &CellEdit, window, cx| {
+                this.open_hit(this.search.cursor, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CellCancel, _, cx| this.close_search(cx)))
+            .child(head)
             .when(empty, |d| d.child(quiet("No rows hold that text.", cx)))
             .child(list)
     }
 }
 
 fn hit_row(
-    at: usize,
-    item: &Item,
+    (at, item): (usize, &Item),
+    screen: &DataScreen,
     this: &gpui_kit::WeakEntity<DataScreen>,
     cx: &App,
 ) -> gpui_kit::AnyElement {
@@ -303,7 +387,6 @@ fn hit_row(
         .id(ElementId::NamedInteger("data-hit".into(), at as u64))
         .test_support()
         .w_full()
-        .h(look.grid(7))
         .px(look.grid(3))
         .flex()
         .items_center()
@@ -311,41 +394,82 @@ fn hit_row(
         .text_sm();
     match item {
         Item::Table { name, hits } => row
+            .h(look.grid(8))
             .role(Role::Heading)
-            .aria_label(SharedString::from(format!("{name}, {hits} hits")))
+            .aria_label(SharedString::from(format!(
+                "{name}, {}",
+                counted(*hits, "hit", "hits")
+            )))
             .bg(look.c(|p| p.surface))
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .child(SharedString::from(name.clone()))
-            .child(caption(format!("{} hits", count(*hits as u64)), cx))
+            .child(caption(counted(*hits, "hit", "hits"), cx))
             .into_any_element(),
         Item::Hit(hit) => {
-            let table = hit.table.clone();
+            let selected = screen.search.cursor == at;
+            let key = screen.search.keys.of(&hit.rowid).unwrap_or("").to_string();
             let this = this.clone();
-            row.role(Role::ListItem)
-                .aria_label(SharedString::from(format!("{} {}", hit.field, hit.text)))
+            row.h(look.grid(8))
+                .role(Role::ListItem)
+                .aria_label(SharedString::from(format!(
+                    "{key} {}: {}",
+                    hit.field, hit.text
+                )))
+                .aria_selected(selected)
                 .cursor_pointer()
-                .hover(|s| s.bg(look.c(|p| p.hover)))
+                .when(selected, |d| d.bg(look.c(|p| p.selection)))
+                .when(!selected, |d| d.hover(|s| s.bg(look.c(|p| p.hover))))
                 .child(
                     div()
-                        .w(look.grid(40))
+                        .w(look.grid(56))
+                        .flex_none()
+                        .truncate()
+                        .child(SharedString::from(if key.is_empty() {
+                            "…".to_string()
+                        } else {
+                            key
+                        })),
+                )
+                .child(
+                    div()
+                        .w(look.grid(32))
                         .flex_none()
                         .truncate()
                         .text_color(look.c(|p| p.text_muted))
                         .child(SharedString::from(hit.field.clone())),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(SharedString::from(hit.text.clone())),
-                )
-                .on_click(move |_, _, cx| {
-                    let table = table.clone();
-                    this.update(cx, |screen, cx| screen.open_hit(table, cx))
+                .child(found_text(marked(&hit.text, &screen.search.text), cx))
+                .on_click(move |_, window, cx| {
+                    this.update(cx, |screen, cx| screen.open_hit(at, window, cx))
                         .ok();
                 })
                 .into_any_element()
         }
     }
+}
+
+/// The text of a hit with the found part marked by a tint, weight and underline.
+fn found_text(
+    (before, found, after): (String, String, String),
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let look = *Look::global(cx);
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(SharedString::from(before))
+        .child(
+            div()
+                .flex_none()
+                .rounded(look.grid(1))
+                .bg(look.c(|p| p.selection))
+                .border_b_1()
+                .border_color(look.c(|p| p.accent))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(SharedString::from(found)),
+        )
+        .child(div().truncate().child(SharedString::from(after)))
 }

@@ -1,6 +1,7 @@
 //! The rows of the connected database: a table at a time, or a search over many.
 
 mod grid;
+mod hits;
 mod pages;
 mod search;
 
@@ -54,6 +55,10 @@ pub struct DataScreen {
     query: u64,
     error: Option<String>,
     elapsed_ms: u64,
+    /// The column to put the cursor on once the next page is there.
+    want_column: Option<String>,
+    /// Whether `tables` needs to show `table` again.
+    table_dirty: bool,
     row: usize,
     column: usize,
     show_row: bool,
@@ -62,6 +67,8 @@ pub struct DataScreen {
     focus: FocusHandle,
     search: Search,
     search_input: Entity<InputState>,
+    hits_focus: FocusHandle,
+    hits_scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -104,6 +111,8 @@ impl DataScreen {
             query: 0,
             error: None,
             elapsed_ms: 0,
+            want_column: None,
+            table_dirty: false,
             row: 0,
             column: 0,
             show_row: false,
@@ -112,6 +121,8 @@ impl DataScreen {
             focus: cx.focus_handle(),
             search: Search::default(),
             search_input,
+            hits_focus: cx.focus_handle(),
+            hits_scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         screen.sync(window, cx);
@@ -162,6 +173,7 @@ impl DataScreen {
             return;
         }
         self.table = Some(name.clone());
+        self.table_dirty = true;
         self.view = None;
         self.index = None;
         self.hidden.clear();
@@ -206,6 +218,16 @@ impl DataScreen {
     }
 
     fn sync_order(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.table_dirty) {
+            let at = self.table.as_ref().and_then(|t| {
+                self.table_names
+                    .iter()
+                    .position(|n| n.as_ref() == t.as_str())
+            });
+            self.tables.update(cx, |state, cx| {
+                state.set_selected_index(at.map(IndexPath::new), window, cx);
+            });
+        }
         if !std::mem::take(&mut self.order_dirty) {
             return;
         }
@@ -366,9 +388,10 @@ fn subscribe(
         cx.subscribe_in(
             search_input,
             window,
-            |this, _, event: &InputEvent, _, cx| {
+            |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
                     this.start_search(cx);
+                    window.focus(&this.hits_focus, cx);
                 }
             },
         ),

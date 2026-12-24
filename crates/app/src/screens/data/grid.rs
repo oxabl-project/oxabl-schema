@@ -31,6 +31,13 @@ const CELL_CHARS_MAX: usize = 200;
 /// Below this width the row view floats over the grid.
 const NARROW_PX: f32 = 900.0;
 
+/// The width of a column, and whether its values align right, as numbers do.
+#[derive(Debug, Clone, Copy)]
+struct Column {
+    width: Pixels,
+    right: bool,
+}
+
 /// The text of a value, and whether it is the unknown value.
 fn shown(value: &ColumnValue) -> (&str, bool) {
     match value {
@@ -62,6 +69,52 @@ impl DataScreen {
         self.query += 1;
         self.load(PageDirection::Next, None, cx);
         cx.notify();
+    }
+
+    /// Reads the rows from one record on, with the cursor on it and on `field`.
+    pub(super) fn reload_at(&mut self, rowid: String, field: String, cx: &mut Context<Self>) {
+        let Some(table) = self.table.clone() else {
+            return;
+        };
+        self.reload(cx);
+        if let Some((_, cancel)) = self.loading.take() {
+            cancel.cancel();
+        }
+        self.query += 1;
+        self.want_column = Some(field);
+        let id = self.query;
+        let query = RowQuery {
+            table,
+            fields: Vec::new(),
+            index: None,
+            cursor: Some(rowid),
+            direction: PageDirection::Previous,
+            limit: 1,
+        };
+        let this = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.send_cancellable(Command::Rows { query }, cx, move |_, answer, cx| {
+                let before = match answer {
+                    Ok(Reply::Rows(page)) => Ok(page.rows.first().map(|r| r.rowid.clone())),
+                    Ok(_) => Ok(None),
+                    Err(failure) => Err(failure.message),
+                };
+                // The session is being updated here; the next read goes after it.
+                cx.defer(move |cx| {
+                    this.update(cx, |screen, cx| {
+                        if screen.query != id {
+                            return;
+                        }
+                        match before {
+                            Ok(cursor) => screen.load(PageDirection::Next, cursor, cx),
+                            Err(message) => screen.error = Some(message),
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                });
+            });
+        });
     }
 
     fn load(&mut self, direction: PageDirection, cursor: Option<String>, cx: &mut Context<Self>) {
@@ -115,6 +168,16 @@ impl DataScreen {
                 self.elapsed_ms = page.elapsed_ms;
                 let shift = self.pages.put(page, direction);
                 self.shifted(shift);
+                if let Some(field) = self.want_column.take() {
+                    let base = |f: &String| f.split('[').next().unwrap_or(f).to_lowercase();
+                    let want = field.to_lowercase();
+                    self.column = self
+                        .pages
+                        .fields
+                        .iter()
+                        .position(|f| base(f) == want)
+                        .unwrap_or(0);
+                }
             }
             Ok(_) => {}
             Err(failure) => self.error = Some(failure.message),
@@ -186,29 +249,28 @@ impl DataScreen {
         cx.write_to_clipboard(ClipboardItem::new_string(text.join("\t")));
     }
 
-    fn widths(&self, cx: &App) -> Rc<Vec<Pixels>> {
+    fn widths(&self, cx: &App) -> Rc<Vec<Column>> {
         let look = *Look::global(cx);
-        let steps = |field: &str| {
+        let column = |field: &str| {
             let base = field.split('[').next().unwrap_or(field);
             let found = self
                 .view
                 .as_ref()
                 .and_then(|v| v.fields.iter().find(|f| f.name.eq_ignore_ascii_case(base)));
-            match found.map(|f| f.data_type.as_str()) {
-                Some("character" | "clob") => 56,
-                Some("logical") => 18,
-                Some("date") => 26,
-                Some("integer" | "int64" | "recid") => 24,
-                _ => 32,
+            let (steps, right) = match found.map(|f| f.data_type.as_str()) {
+                Some("character" | "clob") => (56, false),
+                Some("logical") => (18, false),
+                Some("date" | "datetime" | "datetime-tz") => (26, false),
+                Some("integer" | "int64" | "recid") => (24, true),
+                Some("decimal") => (32, true),
+                _ => (32, false),
+            };
+            Column {
+                width: look.grid(steps),
+                right,
             }
         };
-        Rc::new(
-            self.pages
-                .fields
-                .iter()
-                .map(|f| look.grid(steps(f)))
-                .collect(),
-        )
+        Rc::new(self.pages.fields.iter().map(|f| column(f)).collect())
     }
 
     pub(super) fn rows_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -293,7 +355,7 @@ impl DataScreen {
     fn grid(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = *Look::global(cx);
         let widths = self.widths(cx);
-        let total: Pixels = widths.iter().copied().fold(gpui_kit::px(0.), |a, b| a + b);
+        let total: Pixels = widths.iter().fold(gpui_kit::px(0.), |a, c| a + c.width);
         let this = cx.entity();
         let count = self.pages.len();
         let list = uniform_list("data-rows", count, {
@@ -353,7 +415,7 @@ impl DataScreen {
             )
     }
 
-    fn header(&self, widths: &[Pixels], cx: &App) -> impl IntoElement + use<> {
+    fn header(&self, widths: &[Column], cx: &App) -> impl IntoElement + use<> {
         let look = *Look::global(cx);
         div()
             .id("data-header")
@@ -370,15 +432,16 @@ impl DataScreen {
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .text_color(look.c(|p| p.text_muted))
             .children(self.pages.fields.iter().zip(widths).enumerate().map(
-                |(at, (name, width))| {
+                |(at, (name, column))| {
                     div()
                         .id(("data-column-head", at as u64))
                         .role(Role::ColumnHeader)
                         .aria_label(SharedString::from(name.clone()))
-                        .w(*width)
+                        .w(column.width)
                         .flex_none()
                         .px(look.grid(2))
                         .truncate()
+                        .when(column.right, |d| d.text_right())
                         .child(SharedString::from(name.clone()))
                 },
             ))
@@ -387,7 +450,7 @@ impl DataScreen {
     fn row_element(
         &self,
         (at, row): (usize, &Row),
-        widths: &Rc<Vec<Pixels>>,
+        widths: &Rc<Vec<Column>>,
         this: &Entity<DataScreen>,
         cx: &App,
     ) -> AnyElement {
@@ -409,9 +472,9 @@ impl DataScreen {
             .when(selected, |d| d.bg(look.c(|p| p.selection)))
             .when(!selected, |d| d.hover(|s| s.bg(look.c(|p| p.hover))))
             .children(row.values.iter().zip(widths.iter()).enumerate().map(
-                |(column, (value, width))| {
+                |(column, (value, shape))| {
                     let this = this.clone();
-                    self.cell((at, column), value, *width, cx)
+                    self.cell((at, column), value, *shape, cx)
                         .on_click(move |event, window, cx| {
                             this.update(cx, |screen, cx| {
                                 screen.row = at;
@@ -432,7 +495,7 @@ impl DataScreen {
         &self,
         (row, column): (usize, usize),
         value: &ColumnValue,
-        width: Pixels,
+        shape: Column,
         cx: &App,
     ) -> ObservedElement<Stateful<Div>> {
         let look = *Look::global(cx);
@@ -449,12 +512,13 @@ impl DataScreen {
             .role(Role::Cell)
             .aria_label(SharedString::from(format!("{name} {}", spoken(value))))
             .aria_selected(at_cursor)
-            .w(width)
+            .w(shape.width)
             .flex_none()
             .h_full()
             .px(look.grid(2))
             .flex()
             .items_center()
+            .when(shape.right, |d| d.justify_end())
             .min_w_0()
             .when(at_cursor, |d| {
                 d.border_1()

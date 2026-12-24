@@ -309,6 +309,31 @@ fn data_pages_through_a_table_copies_and_searches(cx: &mut TestAppContext) {
         assert!(head.is_some(), "the hits are grouped by table");
         assert_named(window, "Search");
     });
+    open_a_hit(cx, handle);
+}
+
+/// A hit names its record by its key; Enter opens that record with the
+/// cursor on the field that holds the text.
+fn open_a_hit(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    wait_until(cx, handle, "the keys of the hits", |window, _| {
+        label(window, ElementId::NamedInteger("data-hit".into(), 2))
+            .starts_with("ItemNum 8 Note: red paint")
+    });
+    act(cx, handle, |window, cx| {
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    wait_until(cx, handle, "the record", |window, _| {
+        column(window, 0).first().map(String::as_str) == Some("ItemNum 8")
+    });
+    act(cx, handle, |window, _| {
+        let at = window
+            .elements()
+            .into_iter()
+            .find(|e| e.role() == Some(Role::Cell) && e.selected() == Some(true))
+            .and_then(|e| e.label().map(str::to_string));
+        assert_eq!(at.as_deref(), Some("Note red paint"));
+    });
 }
 
 #[gpui_kit::test]
