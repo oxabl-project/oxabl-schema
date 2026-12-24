@@ -110,6 +110,7 @@ pub fn plan(
         scripts: merge(generated, scripts),
         risks,
         blockers: outcome.blockers,
+        steps: Vec::new(),
     }
 }
 

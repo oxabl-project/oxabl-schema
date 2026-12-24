@@ -61,8 +61,48 @@ pub struct MigrationSection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScriptPhase {
+    /// On the old schema, ahead of any load: exports and checks.
     Before,
+    /// After the pre-deploy section, ahead of the post-deploy section: copies
+    /// and fills of new fields.
+    During,
+    /// After every other step.
     After,
+}
+
+/// What one step of a migration does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum StepAction {
+    Load {
+        section: SectionKind,
+    },
+    /// Runs the script of this name.
+    Script {
+        name: String,
+    },
+    /// Builds an index that a section added inactive.
+    ActivateIndex {
+        table: String,
+        index: String,
+    },
+    /// Moves a table, or an index when `index` is set, to another area.
+    Move {
+        table: String,
+        index: Option<String>,
+        area: String,
+    },
+    /// Something that no tool of the app can do. The text says what.
+    ForPerson {
+        text: String,
+    },
+}
+
+/// One step of a migration, in the order of [`Migration::steps`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationStep {
+    pub name: String,
+    pub action: StepAction,
 }
 
 /// An ABL program that moves or fills data around a schema change.
@@ -89,6 +129,10 @@ pub struct Migration {
     pub risks: Vec<Risk>,
     /// Changes that no `.df` directive can make.
     pub blockers: Vec<String>,
+    /// Every step in the order that it runs. The app, the files of a bundle
+    /// and every client follow this order.
+    #[serde(default)]
+    pub steps: Vec<MigrationStep>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

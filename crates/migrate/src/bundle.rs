@@ -16,6 +16,7 @@ pub(crate) fn section_file(kind: SectionKind) -> &'static str {
 fn script_files(scripts: &[MigrationScript], phase: ScriptPhase) -> Vec<BundleFile> {
     let folder = match phase {
         ScriptPhase::Before => "before",
+        ScriptPhase::During => "during",
         ScriptPhase::After => "after",
     };
     (scripts.iter())
