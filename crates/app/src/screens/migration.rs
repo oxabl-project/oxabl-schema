@@ -119,6 +119,10 @@ pub struct MigrationScreen {
     editor: Entity<EditorState>,
     editor_for: Option<Step>,
     versions: Rc<Vec<VersionInfo>>,
+    /// What the scripts in view belong to.
+    shown: Option<Target>,
+    /// How many times the person changed a script.
+    edits: u64,
     /// The path and the revision of the project that the screen shows.
     revision: Option<(String, u64)>,
     /// The path of the project that the edited scripts belong to.
@@ -168,6 +172,8 @@ impl MigrationScreen {
             revision: None,
             edits_of: None,
             request: 0,
+            shown: None,
+            edits: 0,
             records: Vec::new(),
             steps_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -312,6 +318,7 @@ impl MigrationScreen {
                 self.notice = Some(EDITS_LEFT.to_string());
             }
             self.target = None;
+            self.shown = None;
             self.dirty = false;
         }
         if self.target.is_none() {
@@ -382,6 +389,12 @@ impl MigrationScreen {
             return;
         }
         self.loading = false;
+        // The person typed after the request: the text stays until it is saved or let go.
+        if self.dirty && self.shown == self.target {
+            cx.notify();
+            return;
+        }
+        self.shown = self.target.clone();
         match reply {
             Ok(Reply::Migration(migration)) if self.migration.as_deref() == Some(&*migration) => {}
             Ok(Reply::Migration(migration)) => {
@@ -421,6 +434,7 @@ impl MigrationScreen {
             self.edits_of = self.revision.as_ref().map(|(path, _)| path.clone());
         }
         self.dirty = true;
+        self.edits = self.edits.wrapping_add(1);
         cx.notify();
     }
 
@@ -487,10 +501,11 @@ impl MigrationScreen {
             renames: self.renames(),
         };
         let this = cx.entity().downgrade();
+        let saved = self.edits;
         self.session.update(cx, |session, cx| {
             session.send(command, cx, move |_, _, cx| {
                 this.update(cx, |screen, cx| {
-                    screen.dirty = false;
+                    screen.dirty &= screen.edits != saved;
                     screen.notice = Some(format!("Saved with version {}.", version.0));
                     cx.notify();
                 })

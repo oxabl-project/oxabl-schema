@@ -10,7 +10,7 @@ use gpui_kit::{
     base::Root, px, size,
 };
 use oxabl_schema_api::{
-    Command, Edit, ObjectKind, ObjectName, Reply, RiskLevel, VersionId, VersionRef,
+    Command, Edit, MigrationScript, ObjectKind, ObjectName, Reply, RiskLevel, VersionId, VersionRef,
 };
 use oxabl_schema_app::screens::Screen;
 use oxabl_schema_app::session::{Session, Show};
@@ -461,8 +461,8 @@ fn migration_shows_risks_saves_an_edited_script_and_reports_a_test_run(cx: &mut 
 }
 
 /// Types into the script until its step says Edited, and saves nothing.
-fn edit_script(ui: &Ui, cx: &mut TestAppContext, script: &str) {
-    let at = (0..64_u64)
+fn step_of(ui: &Ui, cx: &mut TestAppContext, script: &str) -> u64 {
+    (0..64_u64)
         .find(|at| {
             let label = cx
                 .update_window(ui.handle, |_, window, _| {
@@ -471,7 +471,11 @@ fn edit_script(ui: &Ui, cx: &mut TestAppContext, script: &str) {
                 .unwrap_or_default();
             label.contains(script)
         })
-        .unwrap_or_else(|| panic!("the script is a step"));
+        .unwrap_or_else(|| panic!("the script is a step"))
+}
+
+fn edit_script(ui: &Ui, cx: &mut TestAppContext, script: &str) {
+    let at = step_of(ui, cx, script);
     ui.act(cx, |window, cx| {
         window.click(ElementId::NamedInteger("step".into(), at), cx);
         window.press("enter", cx);
@@ -997,4 +1001,74 @@ fn a_close_by_an_assistant_during_a_command_of_the_window_is_shown(cx: &mut Test
     ui.wait(cx, "the start page", |window, _| {
         window.try_find("start").is_some()
     });
+}
+
+/// Types into the script in view before any answer of the engine reaches the window.
+fn type_at_once(ui: &Ui, cx: &mut TestAppContext, text: &str) {
+    cx.update_window(ui.handle, |_, window, cx| window.input(text, cx))
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+fn stored_scripts(ui: &Ui) -> Vec<MigrationScript> {
+    let Reply::Migration(migration) = ui.send(Command::Migration {
+        version: VersionId(2),
+    }) else {
+        panic!("the engine gives the migration");
+    };
+    migration.scripts
+}
+
+#[gpui_kit::test]
+fn what_is_typed_while_a_new_plan_is_on_its_way_stays(cx: &mut TestAppContext) {
+    let (ui, script) = on_the_migration_of_version_2(cx);
+    let at = step_of(&ui, cx, &script);
+    ui.act(cx, |window, cx| {
+        window.click(ElementId::NamedInteger("step".into(), at), cx);
+        window.press("enter", cx);
+    });
+    let mut scripts = stored_scripts(&ui);
+    for script in &mut scripts {
+        script.abl.push_str("/* by the assistant */\n");
+        script.generated = false;
+    }
+    ui.send(Command::SaveMigration {
+        version: VersionId(2),
+        scripts,
+        renames: Vec::new(),
+    });
+    let session = ui.session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| s.show(Show::Migration(VersionId(2)), cx));
+    });
+    type_at_once(&ui, cx, "/* checked */\n");
+    cx.run_until_parked();
+    ask_to_leave(&ui, cx, show_version_1);
+    ui.act(cx, |window, cx| window.click("scripts-save", cx));
+    ui.wait(cx, "the other version", |window, _| {
+        window.try_find_by_label("To: Version 1").is_some()
+    });
+    let kept = |s: &MigrationScript| s.name == script && s.abl.contains("/* checked */");
+    assert!(stored_scripts(&ui).iter().any(kept));
+}
+
+#[gpui_kit::test]
+fn what_is_typed_while_a_save_runs_is_still_not_saved(cx: &mut TestAppContext) {
+    let (ui, script) = on_the_migration_of_version_2(cx);
+    edit_script(&ui, cx, &script);
+    let at = step_of(&ui, cx, &script);
+    cx.update_window(ui.handle, |_, window, cx| {
+        window.click("migration-save", cx);
+        window.click(ElementId::NamedInteger("step".into(), at), cx);
+        window.press("enter", cx);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    type_at_once(&ui, cx, "/* later */\n");
+    cx.run_until_parked();
+    ask_to_leave(&ui, cx, show_version_1);
+    ui.act(cx, |window, cx| window.click("scripts-save", cx));
+    ui.wait(cx, "the other version", |window, _| {
+        window.try_find_by_label("To: Version 1").is_some()
+    });
+    let kept = |s: &MigrationScript| s.name == script && s.abl.contains("/* later */");
+    assert!(stored_scripts(&ui).iter().any(kept));
 }
