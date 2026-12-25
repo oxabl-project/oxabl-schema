@@ -21,6 +21,9 @@ jobs:
     name: Plan
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      checks: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
@@ -30,11 +33,26 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-rust
       - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           version=$(cargo xtask version --print)
           release=true
           if git rev-parse --quiet --verify "refs/tags/v$version" >/dev/null; then release=false; fi
+          if [[ $release == true ]]; then
+            if [[ $GITHUB_REF != refs/heads/master ]]; then
+              echo "::error::A release is made from master only, not from $GITHUB_REF."
+              exit 1
+            fi
+            passed=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/check-runs?check_name=CI&per_page=100" \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")] | length')
+            if [[ $passed -lt 1 ]]; then
+              echo "::error::The check CI did not pass on $GITHUB_SHA."
+              exit 1
+            fi
+          fi
           echo "version $version, release $release"
           {
             echo "version=$version"
