@@ -71,6 +71,31 @@ pub trait World: Send {
     /// The connections that the person saved.
     fn connections(&self) -> Result<Vec<Connection>, String>;
     fn save_connections(&self, connections: &[Connection]) -> Result<(), String>;
+    /// The connections with the names that they had before. A world that does
+    /// not keep earlier names gives none.
+    fn saved(&self) -> Result<Vec<Saved>, String> {
+        Ok(self
+            .connections()?
+            .into_iter()
+            .map(|connection| Saved {
+                connection,
+                earlier_names: Vec::new(),
+            })
+            .collect())
+    }
+    /// Saves the connections with their earlier names, all or nothing.
+    fn keep_saved(&self, saved: &[Saved]) -> Result<(), String> {
+        let list: Vec<Connection> = saved.iter().map(|s| s.connection.clone()).collect();
+        self.save_connections(&list)
+    }
+}
+
+/// A saved connection and the names that it had before. A project that
+/// recorded an apply under an earlier name finds the record by it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Saved {
+    pub connection: Connection,
+    pub earlier_names: Vec<String>,
 }
 
 pub struct Parts {

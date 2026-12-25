@@ -1,18 +1,20 @@
 //! Saved connections: a new one, and a change of one that may rename it.
 
 use oxabl_schema_api::{
-    AppliedMigration, Connection, ConnectionState, Failure, FailureKind, Reply, VersionId,
+    AppliedMigration, Connection, ConnectionState, Failure, FailureKind, Reply,
 };
 
 use crate::database::CONNECTIONS_MAX;
-use crate::schema::{Work, storage};
-use crate::{Shared, lock};
+use crate::{Saved, Shared};
+
+/// The most earlier names that one connection remembers.
+pub(crate) const EARLIER_NAMES_MAX: usize = 16;
 
 fn invalid(message: impl Into<String>) -> Failure {
     Failure::new(FailureKind::Invalid, message)
 }
 
-fn world(message: String) -> Failure {
+pub(crate) fn world(message: String) -> Failure {
     Failure::new(FailureKind::Storage, message)
 }
 
@@ -34,57 +36,84 @@ fn same_name(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
+/// Refuses `name` when another connection holds it as an earlier name: the
+/// apply records of projects that are not open may still carry it.
+pub(crate) fn not_earlier(list: &[Saved], name: &str, own: Option<usize>) -> Result<(), Failure> {
+    let holder = list.iter().enumerate().find(|(at, saved)| {
+        Some(*at) != own
+            && saved
+                .earlier_names
+                .iter()
+                .any(|earlier| same_name(earlier, name))
+    });
+    match holder {
+        Some((_, saved)) => Err(invalid(format!(
+            "{name} is an earlier name of the connection {}. Pick another name.",
+            saved.connection.name
+        ))),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn add(shared: &Shared, connection: Connection) -> Result<Reply, Failure> {
     let connection = checked(connection)?;
-    let mut list = shared.world().connections().map_err(world)?;
+    let mut list = shared.world().saved().map_err(world)?;
     if list
         .iter()
-        .any(|old| same_name(&old.name, &connection.name))
+        .any(|old| same_name(&old.connection.name, &connection.name))
     {
         return Err(in_use(&connection.name));
     }
+    not_earlier(&list, &connection.name, None)?;
     if list.len() >= CONNECTIONS_MAX {
         return Err(invalid("There are too many connections."));
     }
-    list.push(connection);
-    shared.world().save_connections(&list).map_err(world)?;
+    list.push(Saved {
+        connection,
+        earlier_names: Vec::new(),
+    });
+    shared.world().keep_saved(&list).map_err(world)?;
     Ok(Reply::Done)
 }
 
 pub(crate) fn replace(
     shared: &Shared,
-    work: Option<&Work>,
     name: &str,
     connection: Connection,
 ) -> Result<Reply, Failure> {
     let connection = checked(connection)?;
-    let mut list = shared.world().connections().map_err(world)?;
-    let Some(at) = list.iter().position(|old| old.name == name) else {
+    let mut list = shared.world().saved().map_err(world)?;
+    let Some(at) = list.iter().position(|old| old.connection.name == name) else {
         return Err(Failure::new(
             FailureKind::NotFound,
             format!("There is no connection {name}."),
         ));
     };
-    let renamed = connection.name != name;
-    if renamed {
+    if connection.name != name {
         if list
             .iter()
             .enumerate()
-            .any(|(other, old)| other != at && same_name(&old.name, &connection.name))
+            .any(|(other, old)| other != at && same_name(&old.connection.name, &connection.name))
         {
             return Err(in_use(&connection.name));
         }
+        not_earlier(&list, &connection.name, Some(at))?;
         if holds(&shared.state(), name) {
             return Err(invalid(format!(
                 "Disconnect {name} before you change its name."
             )));
         }
-        if let Some(work) = work {
-            move_records(work, name, &connection.name)?;
+        let earlier = &mut list[at].earlier_names;
+        earlier.retain(|old| !same_name(old, &connection.name));
+        if earlier.len() >= EARLIER_NAMES_MAX {
+            return Err(invalid(format!(
+                "{name} has been renamed too often. Save it as a new connection."
+            )));
         }
+        earlier.push(name.to_string());
     }
-    list[at] = connection;
-    shared.world().save_connections(&list).map_err(world)?;
+    list[at].connection = connection;
+    shared.world().keep_saved(&list).map_err(world)?;
     Ok(Reply::Done)
 }
 
@@ -96,38 +125,43 @@ fn holds(state: &ConnectionState, name: &str) -> bool {
     }
 }
 
-/// What stands in the place of a record that moved to another name: no
-/// version, no steps. A connection that takes the old name starts as a new one.
-fn moved_away(connection: &str) -> AppliedMigration {
-    AppliedMigration {
-        connection: connection.to_string(),
-        from: None,
-        to: VersionId(0),
-        started_ms: 0,
-        updated_ms: 0,
-        steps: Vec::new(),
-        done: false,
-        schema_digest: None,
-    }
-}
-
-/// Whether the record is the mark that [`moved_away`] leaves.
+/// Whether the record is the mark that an older version of the app left in
+/// the place of a record that it moved to another name.
 pub(crate) fn is_moved_away(record: &AppliedMigration) -> bool {
-    record.to == VersionId(0) && record.steps.is_empty() && !record.done
+    record.to == oxabl_schema_api::VersionId(0) && record.steps.is_empty() && !record.done
 }
 
-/// Keeps the records of the project under the new name, so that a migration
-/// that stopped is still asked about, and leaves none under the old one.
-fn move_records(work: &Work, from: &str, to: &str) -> Result<(), Failure> {
-    let mut store = lock(&work.store);
-    let records = store.applied().map_err(storage)?;
-    for mut record in records
-        .into_iter()
-        .filter(|record| record.connection == from)
-    {
-        record.connection = to.to_string();
-        store.record_applied(&record).map_err(storage)?;
-        store.record_applied(&moved_away(from)).map_err(storage)?;
+/// The newest record of each saved connection under its current name, found
+/// under the connection's name or any earlier name of it, and the records of
+/// no saved connection as they are.
+pub(crate) fn by_connection(
+    list: &[Saved],
+    records: Vec<AppliedMigration>,
+) -> Vec<AppliedMigration> {
+    let mut newest: Vec<Option<AppliedMigration>> = vec![None; list.len()];
+    let mut rest = Vec::new();
+    for record in records.into_iter().filter(|record| !is_moved_away(record)) {
+        let held = |saved: &Saved| saved.connection.name == record.connection;
+        let at = list.iter().position(held).or_else(|| {
+            list.iter()
+                .position(|saved| saved.earlier_names.contains(&record.connection))
+        });
+        let Some(at) = at else {
+            rest.push(record);
+            continue;
+        };
+        let current = &list[at].connection.name;
+        let wins = newest[at].as_ref().is_none_or(|old| {
+            record.updated_ms > old.updated_ms
+                || (record.updated_ms == old.updated_ms && record.connection == *current)
+        });
+        if wins {
+            newest[at] = Some(AppliedMigration {
+                connection: current.clone(),
+                ..record
+            });
+        }
     }
-    Ok(())
+    rest.extend(newest.into_iter().flatten());
+    rest
 }

@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use oxabl_schema_api::Connection;
 
-use crate::World;
+use crate::{Saved, World};
 
 /// The most bytes of a file that the app reads.
 pub const READ_BYTES_MAX: u64 = oxabl_schema_image::DF_BYTES_MAX as u64;
@@ -123,14 +123,26 @@ fn temporary_beside(path: &Path, private: bool) -> Result<(PathBuf, std::fs::Fil
     ))
 }
 
+/// Gives a new file the permissions of the file that it will replace. On
+/// Windows only the read-only flag is copied: the access list of the old file
+/// cannot be read without `unsafe`, and the new file takes the list of its folder.
+fn same_permissions(path: &Path, file: &std::fs::File) -> std::io::Result<()> {
+    match std::fs::metadata(path) {
+        Ok(old) if old.is_file() => file.set_permissions(old.permissions()),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// Writes a file beside `path`, then moves it over `path`.
 fn write_whole(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| io_text(parent, &e))?;
     }
     let (temporary, mut file) = temporary_beside(path, private)?;
-    let written = file
-        .write_all(bytes)
+    let written = same_permissions(path, &file)
+        .and_then(|()| file.write_all(bytes))
         .and_then(|()| file.sync_all())
         .map_err(|e| io_text(&temporary, &e));
     drop(file);
@@ -174,18 +186,78 @@ impl World for RealWorld {
     }
 
     fn connections(&self) -> Result<Vec<Connection>, String> {
-        let path = self.connections_path()?;
-        match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| format!("{} has an error: {error}", path.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(io_text(&path, &error)),
-        }
+        Ok(self
+            .saved()?
+            .into_iter()
+            .map(|saved| saved.connection)
+            .collect())
     }
 
     fn save_connections(&self, connections: &[Connection]) -> Result<(), String> {
+        let kept = self.saved()?;
+        let saved: Vec<Saved> = connections
+            .iter()
+            .map(|connection| Saved {
+                connection: connection.clone(),
+                earlier_names: kept
+                    .iter()
+                    .find(|old| old.connection.name == connection.name)
+                    .map(|old| old.earlier_names.clone())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        self.keep_saved(&saved)
+    }
+
+    fn saved(&self) -> Result<Vec<Saved>, String> {
         let path = self.connections_path()?;
-        let text = serde_json::to_vec_pretty(connections).map_err(|error| error.to_string())?;
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(io_text(&path, &error)),
+        };
+        let broken = |error: serde_json::Error| format!("{} has an error: {error}", path.display());
+        let values: Vec<serde_json::Value> = serde_json::from_slice(&bytes).map_err(broken)?;
+        values
+            .into_iter()
+            .map(|value| unpack(value).map_err(broken))
+            .collect()
+    }
+
+    fn keep_saved(&self, saved: &[Saved]) -> Result<(), String> {
+        let path = self.connections_path()?;
+        let values: Result<Vec<serde_json::Value>, serde_json::Error> =
+            saved.iter().map(pack).collect();
+        let text = serde_json::to_vec_pretty(&values.map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?;
         write_whole(&path, &text, true)
     }
+}
+
+/// The key of the earlier names inside the object of a connection, so that a
+/// list from before the app kept them reads as it is.
+const EARLIER_KEY: &str = "earlier_names";
+
+fn unpack(mut value: serde_json::Value) -> Result<Saved, serde_json::Error> {
+    let earlier = value
+        .as_object_mut()
+        .and_then(|object| object.remove(EARLIER_KEY));
+    Ok(Saved {
+        connection: serde_json::from_value(value)?,
+        earlier_names: match earlier {
+            Some(names) => serde_json::from_value(names)?,
+            None => Vec::new(),
+        },
+    })
+}
+
+fn pack(saved: &Saved) -> Result<serde_json::Value, serde_json::Error> {
+    let mut value = serde_json::to_value(&saved.connection)?;
+    if let (false, Some(object)) = (saved.earlier_names.is_empty(), value.as_object_mut()) {
+        object.insert(
+            EARLIER_KEY.to_string(),
+            serde_json::to_value(&saved.earlier_names)?,
+        );
+    }
+    Ok(value)
 }

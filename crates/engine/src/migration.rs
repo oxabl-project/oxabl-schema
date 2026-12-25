@@ -11,7 +11,7 @@ use oxabl_schema_migrate::{Side, bundle, plan};
 use oxabl_schema_store::StoredMigration;
 
 use crate::catalog::Parsed;
-use crate::connections::is_moved_away;
+use crate::connections::{by_connection, world};
 use crate::schema::{Answer, Miss, SchemaSide, storage};
 use crate::{DatabaseJob, Leg, Record, Run, StoreHandle, lock};
 
@@ -247,11 +247,11 @@ impl SchemaSide {
         };
         let connection = connected.connection.name;
         let store = Arc::clone(&self.work()?.store);
-        let previous = lock(&store)
-            .applied()
-            .map_err(storage)?
+        let records = lock(&store).applied().map_err(storage)?;
+        let saved = self.shared.world().saved().map_err(world)?;
+        let previous = by_connection(&saved, records)
             .into_iter()
-            .find(|record| record.connection == connection && !is_moved_away(record));
+            .find(|record| record.connection == connection);
         Ok(Some((connection, store, previous)))
     }
 

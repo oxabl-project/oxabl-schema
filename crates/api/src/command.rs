@@ -172,9 +172,9 @@ pub enum Command {
     AddConnection {
         connection: Connection,
     },
-    /// Changes the saved connection `name` into `connection`. A new name moves
-    /// the records of applied migrations with it, and is refused when another
-    /// connection has it or when the database is connected.
+    /// Changes the saved connection `name` into `connection`. A new name keeps
+    /// the records of applied migrations in every project, and is refused when
+    /// another connection has it or had it, or when the database is connected.
     ReplaceConnection {
         name: String,
         connection: Connection,

@@ -48,7 +48,7 @@ The app does not keep the `CAN-` attributes, `LABEL-SA` and `VALMSG-SA` of a tab
 
 Open **Versions**, pick a version and choose **Export .df**. The app writes the file in the code page that the schema came with. See [Versions and tags](versions.md).
 
-An export never replaces a project: the app refuses a name that ends in `.oxs` and any file that is a project, also through a link. The app reads only plain files, so a version from a file cannot name a pipe or a device.
+An export never replaces a project: the app refuses a name that ends in `.oxs` and any file that is a project, also through a link. The app reads only plain files, so a version from a file cannot name a pipe or a device. An export over a file that is there keeps its permissions (on Windows, only the read-only flag; the new file takes the access of its folder).
 
 ## Export a report
 

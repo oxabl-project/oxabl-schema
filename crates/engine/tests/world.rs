@@ -7,7 +7,7 @@ use std::process::Command as Process;
 
 use common::Must;
 use oxabl_schema_api::{Access, Connection};
-use oxabl_schema_engine::{RealWorld, World};
+use oxabl_schema_engine::{RealWorld, Saved, World};
 
 const FILE_BYTES_MAX: u64 = 256 * 1024 * 1024;
 
@@ -130,6 +130,46 @@ fn saved_connections_come_back_and_stay_private() {
     std::fs::remove_dir(&file).must();
     let beside = file.parent().must();
     assert_eq!(std::fs::read_dir(beside).must().count(), 0);
+}
+
+#[test]
+fn earlier_names_are_kept_in_the_list_and_an_older_list_has_none() {
+    let root = folder("earlier");
+    let file = root.join("connections.json");
+    let world = RealWorld {
+        connections_file: Some(file.clone()),
+    };
+    world.save_connections(&[connection("dev")]).must();
+    let older = std::fs::read_to_string(&file).must();
+    assert!(!older.contains("earlier_names"), "{older}");
+    assert_eq!(world.saved().must()[0].earlier_names, Vec::<String>::new());
+
+    let renamed = Saved {
+        connection: connection("qa"),
+        earlier_names: vec!["dev".into()],
+    };
+    world.keep_saved(std::slice::from_ref(&renamed)).must();
+    assert_eq!(world.saved().must(), [renamed]);
+    world.save_connections(&[connection("qa")]).must();
+    assert_eq!(world.saved().must()[0].earlier_names, ["dev"]);
+    assert_eq!(world.connections().must(), [connection("qa")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_is_replaced_keeps_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = folder("modes");
+    let world = RealWorld::new();
+    for mode in [0o600, 0o640, 0o755] {
+        let path = root.join(format!("a{mode:o}.df"));
+        std::fs::write(&path, "old").must();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).must();
+        world.write(&path, b"new").must();
+        assert_eq!(world.read(&path).must(), b"new");
+        let kept = std::fs::metadata(&path).must().permissions().mode();
+        assert_eq!(kept & 0o777, mode, "{mode:o}");
+    }
 }
 
 #[test]

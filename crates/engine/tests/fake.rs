@@ -4,7 +4,9 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use common::Must;
@@ -13,7 +15,7 @@ use oxabl_schema_api::{
     PageDirection, Reply, RowQuery, ScriptPhase, SearchQuery, Simulation, VersionId,
 };
 use oxabl_schema_engine::synthetic::MemoryWorld;
-use oxabl_schema_engine::{Client, MemoryShelf, Parts};
+use oxabl_schema_engine::{Client, MemoryShelf, Parts, Saved, World};
 use oxabl_schema_link::AblDialer;
 
 const FAKE: &str = "OXSFAKE=";
@@ -195,8 +197,12 @@ fn version_with(client: &Client, field: &str, script: Option<&str>) -> VersionId
 fn start(directory: &str) -> Client {
     let world = MemoryWorld::new();
     world.put("shop.df", &std::fs::read(fixture("shop.df")).must());
+    start_in(directory, Box::new(world))
+}
+
+fn start_in(directory: &str, world: Box<dyn World>) -> Client {
     let client = Client::start(Parts {
-        world: Box::new(world),
+        world,
         shelf: Box::new(MemoryShelf::new()),
         dialer: Box::new(AblDialer::new()),
     });
@@ -616,27 +622,143 @@ fn a_name_in_use_is_refused_and_a_rename_takes_the_apply_records_with_it() {
     assert!(refusal(&client, asked).contains("say whether it ran"));
 
     call(&client, Command::Disconnect);
+    let again = Connection {
+        name: "dev".into(),
+        ..dev.clone()
+    };
+    let add = Command::AddConnection {
+        connection: again.clone(),
+    };
+    assert!(refusal(&client, add).contains("earlier name"));
+    let save = Command::SaveConnection {
+        connection: again.clone(),
+    };
+    assert!(refusal(&client, save).contains("earlier name"));
+    let take = Command::ReplaceConnection {
+        name: "spare".into(),
+        connection: again,
+    };
+    assert!(refusal(&client, take).contains("earlier name"));
+    assert_eq!(saved_names(&client), ["prod", "spare"]);
+}
+
+/// A world that refuses to save the connections while `broken` holds.
+struct Flaky {
+    inner: MemoryWorld,
+    broken: Arc<AtomicBool>,
+}
+
+impl World for Flaky {
+    fn now_ms(&self) -> i64 {
+        self.inner.now_ms()
+    }
+    fn author(&self) -> String {
+        self.inner.author()
+    }
+    fn read(&self, path: &Path) -> Result<Vec<u8>, String> {
+        self.inner.read(path)
+    }
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        self.inner.write(path, bytes)
+    }
+    fn connections(&self) -> Result<Vec<Connection>, String> {
+        self.inner.connections()
+    }
+    fn save_connections(&self, connections: &[Connection]) -> Result<(), String> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err("The disk is full.".into());
+        }
+        self.inner.save_connections(connections)
+    }
+    fn saved(&self) -> Result<Vec<Saved>, String> {
+        self.inner.saved()
+    }
+    fn keep_saved(&self, saved: &[Saved]) -> Result<(), String> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err("The disk is full.".into());
+        }
+        self.inner.keep_saved(saved)
+    }
+}
+
+/// A project whose apply of the second version stopped under the name `dev`,
+/// with the database disconnected.
+fn stopped_under_dev(name: &str, broken: &Arc<AtomicBool>) -> (Client, VersionId, Connection) {
+    let directory = folder(name);
+    let world = MemoryWorld::new();
+    world.put("shop.df", &std::fs::read(fixture("shop.df")).must());
+    let flaky = Flaky {
+        inner: world,
+        broken: Arc::clone(broken),
+    };
+    let client = start_in(&directory, Box::new(flaky));
+    let second = version_with(&client, "Color", Some("CREATE Item ItemNum=99 Name=Zed"));
+    connect(&client, &directory, Some("crash@RUN"));
+    assert!(!apply(&client, second.0).passed);
+    connect(&client, &directory, None);
+    call(&client, Command::Disconnect);
+    let Reply::Connections(saved) = call(&client, Command::Connections) else {
+        panic!("the connections")
+    };
+    (client, second, saved.into_iter().next().must())
+}
+
+fn rename_to(dev: &Connection, name: &str) -> Command {
+    rename_of("dev", dev, name)
+}
+
+fn rename_of(from: &str, dev: &Connection, name: &str) -> Command {
+    Command::ReplaceConnection {
+        name: from.into(),
+        connection: Connection {
+            name: name.into(),
+            ..dev.clone()
+        },
+    }
+}
+
+fn asks_whether_it_ran(client: &Client, name: &str, version: VersionId) {
+    call(client, Command::Connect { name: name.into() });
+    let message = refusal(client, apply_with(version, name));
+    assert!(message.contains("say whether it ran"), "{message}");
+}
+
+#[test]
+fn a_stopped_apply_is_found_under_the_new_name_in_a_project_that_was_not_open() {
+    let broken = Arc::new(AtomicBool::new(false));
+    let (client, second, dev) = stopped_under_dev("engine-fake-rename-away", &broken);
+    let other = Command::CreateProject {
+        path: "other.oxs".into(),
+        df: Some("shop.df".into()),
+    };
+    call(&client, other);
+    call(&client, rename_to(&dev, "qa"));
+    assert_eq!(saved_names(&client), ["qa"]);
     call(
         &client,
-        Command::AddConnection {
-            connection: Connection {
-                name: "dev".into(),
-                ..dev.clone()
-            },
+        Command::OpenProject {
+            path: "shop.oxs".into(),
         },
     );
-    call(&client, Command::Connect { name: "dev".into() });
-    let taken = Command::ApplyMigration {
-        version: second,
-        confirm: "dev".into(),
-        script_ran: None,
-    };
-    if let Err(failure) = client.call(taken) {
-        assert!(
-            !failure.message.contains("say whether it ran"),
-            "a new connection took over the record of the old one: {failure}"
-        );
-    }
+    asks_whether_it_ran(&client, "qa", second);
+}
+
+#[test]
+fn a_rename_that_cannot_be_saved_leaves_the_records_and_a_retry_ends_right() {
+    let broken = Arc::new(AtomicBool::new(false));
+    let (client, second, dev) = stopped_under_dev("engine-fake-rename-fails", &broken);
+    broken.store(true, Ordering::SeqCst);
+    assert!(refusal(&client, rename_to(&dev, "qa")).contains("disk is full"));
+    assert!(refusal(&client, rename_to(&dev, "qa")).contains("disk is full"));
+    assert_eq!(saved_names(&client), ["dev"]);
+    assert!(!record(&client).done);
+
+    broken.store(false, Ordering::SeqCst);
+    call(&client, rename_to(&dev, "qa"));
+    assert_eq!(saved_names(&client), ["qa"]);
+    let kept = record(&client);
+    assert_eq!((kept.connection.as_str(), kept.done), ("qa", false));
+    asks_whether_it_ran(&client, "qa", second);
 }
 
 fn refused(client: &Client, command: Command) -> String {

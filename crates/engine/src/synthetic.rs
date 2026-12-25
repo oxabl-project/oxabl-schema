@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use oxabl_schema_api::Connection;
 use oxabl_schema_link::{Cancel, Dialer, Link, LinkError};
 
-use crate::{MemoryShelf, Parts, World, lock};
+use crate::{MemoryShelf, Parts, Saved, World, lock};
 
 /// The most tables of a synthetic schema.
 pub const TABLES_MAX: usize = 20_000;
@@ -95,7 +95,7 @@ fn table_df(text: &mut String, table: usize, fields: usize, rng: &mut Rng) {
 #[derive(Clone, Default)]
 pub struct MemoryWorld {
     files: Arc<Mutex<HashMap<PathBuf, Vec<u8>>>>,
-    connections: Arc<Mutex<Vec<Connection>>>,
+    connections: Arc<Mutex<Vec<Saved>>>,
     clock_ms: Arc<Mutex<i64>>,
 }
 
@@ -139,11 +139,35 @@ impl World for MemoryWorld {
     }
 
     fn connections(&self) -> Result<Vec<Connection>, String> {
-        Ok(lock(&self.connections).clone())
+        Ok(lock(&self.connections)
+            .iter()
+            .map(|saved| saved.connection.clone())
+            .collect())
     }
 
     fn save_connections(&self, connections: &[Connection]) -> Result<(), String> {
-        *lock(&self.connections) = connections.to_vec();
+        let kept = lock(&self.connections).clone();
+        let saved: Vec<Saved> = connections
+            .iter()
+            .map(|connection| Saved {
+                connection: connection.clone(),
+                earlier_names: kept
+                    .iter()
+                    .find(|old| old.connection.name == connection.name)
+                    .map(|old| old.earlier_names.clone())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        *lock(&self.connections) = saved;
+        Ok(())
+    }
+
+    fn saved(&self) -> Result<Vec<Saved>, String> {
+        Ok(lock(&self.connections).clone())
+    }
+
+    fn keep_saved(&self, saved: &[Saved]) -> Result<(), String> {
+        *lock(&self.connections) = saved.to_vec();
         Ok(())
     }
 }

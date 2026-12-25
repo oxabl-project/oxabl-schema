@@ -240,8 +240,7 @@ impl SchemaSide {
             } => self.apply(*version, confirm, *script_ran),
             Command::EndApply { version, confirm } => self.end_apply(*version, confirm),
             Command::ReplaceConnection { name, connection } => {
-                connections::replace(&self.shared, self.work.as_ref(), name, connection.clone())
-                    .map_err(Into::into)
+                connections::replace(&self.shared, name, connection.clone()).map_err(Into::into)
             }
             Command::Findings => Ok(Reply::Findings(self.findings()?.to_vec())),
             Command::Fix { code, object } => self.fix(code, object, events),
@@ -249,9 +248,11 @@ impl SchemaSide {
             Command::History { limit } => self.history(*limit),
             Command::StoreStats => Ok(Reply::StoreStats(self.work()?.store().stats())),
             Command::Applied => {
-                let mut applied = self.work()?.store().applied().map_err(storage)?;
-                applied.retain(|record| !crate::connections::is_moved_away(record));
-                Ok(Reply::Applied(applied))
+                let applied = self.work()?.store().applied().map_err(storage)?;
+                let saved = self.shared.world().saved().map_err(connections::world)?;
+                Ok(Reply::Applied(crate::connections::by_connection(
+                    &saved, applied,
+                )))
             }
             _ => Err(Failure::new(FailureKind::Invalid, "This command is not ready.").into()),
         }

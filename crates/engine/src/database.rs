@@ -10,7 +10,7 @@ use oxabl_schema_link::{Cancel, Dialer, Link, LinkError, Storage};
 
 use crate::connections;
 use crate::exports::Exports;
-use crate::{Connected, DatabaseJob, Run, SchemaJob, Shared, Step};
+use crate::{Connected, DatabaseJob, Run, Saved, SchemaJob, Shared, Step};
 
 /// The most saved connections.
 pub const CONNECTIONS_MAX: usize = 256;
@@ -120,6 +120,10 @@ impl DatabaseSide {
         }
     }
 
+    fn saved(&self) -> Result<Vec<Saved>, Failure> {
+        self.shared.world().saved().map_err(world_failure)
+    }
+
     fn connections(&self) -> Result<Vec<Connection>, Failure> {
         self.shared.world().connections().map_err(world_failure)
     }
@@ -132,29 +136,38 @@ impl DatabaseSide {
                 "A connection needs a name and a command.",
             ));
         }
-        let mut list = self.connections()?;
+        let mut list = self.saved()?;
         let full = list.len() >= CONNECTIONS_MAX;
-        match list.iter_mut().find(|old| old.name == connection.name) {
-            Some(old) => *old = connection,
+        match list
+            .iter_mut()
+            .find(|old| old.connection.name == connection.name)
+        {
+            Some(old) => old.connection = connection,
             None if full => {
                 return Err(failure(
                     FailureKind::Invalid,
                     "There are too many connections.",
                 ));
             }
-            None => list.push(connection),
+            None => {
+                connections::not_earlier(&list, &connection.name, None)?;
+                list.push(Saved {
+                    connection,
+                    earlier_names: Vec::new(),
+                });
+            }
         }
         self.shared
             .world()
-            .save_connections(&list)
+            .keep_saved(&list)
             .map_err(world_failure)?;
         Ok(Reply::Done)
     }
 
     fn remove_connection(&mut self, name: &str) -> Result<Reply, Failure> {
-        let mut list = self.connections()?;
+        let mut list = self.saved()?;
         let before = list.len();
-        list.retain(|old| old.name != name);
+        list.retain(|old| old.connection.name != name);
         if list.len() == before {
             return Err(failure(
                 FailureKind::NotFound,
@@ -163,7 +176,7 @@ impl DatabaseSide {
         }
         self.shared
             .world()
-            .save_connections(&list)
+            .keep_saved(&list)
             .map_err(world_failure)?;
         Ok(Reply::Done)
     }
