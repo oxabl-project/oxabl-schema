@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use oxabl_common::FileId;
 use oxabl_schema::{
-    LineEnd, PrintOptions, Schema, SchemaLoader, Table, print_sequence, print_table, trailer,
-    trailer_count,
+    LineEnd, PrintOptions, Schema, SchemaLoader, Sequence, Table, print_sequence, print_table,
+    trailer, trailer_count,
 };
 
 pub use attribute::attribute_text;
@@ -136,34 +136,30 @@ impl Image {
         codepage: Option<String>,
         careful: bool,
     ) -> Result<(Image, Vec<String>), ImageError> {
-        let sequences = schema.sequences().map(|sequence| {
-            (
-                ObjectKey::sequence(&sequence.display_name),
-                print_sequence(sequence),
+        let sources: Vec<Source> = schema
+            .sequences()
+            .map(Source::Sequence)
+            .chain(
+                schema
+                    .tables()
+                    .filter(|(id, _)| !id.is_builtin())
+                    .map(|(_, table)| Source::Table(table)),
             )
-        });
-        let tables = schema
-            .tables()
-            .filter(|(id, _)| !id.is_builtin())
-            .map(|(_, table)| (ObjectKey::table(&table.display_name), print_table(table)));
+            .collect();
         let mut objects = BTreeMap::new();
         let mut problems = Vec::new();
-        for (key, text) in sequences.chain(tables) {
-            if key.name().is_empty() {
-                problems.push("An object without a name was left out.".to_owned());
-                continue;
-            }
-            let Some(text) = canonical::settle(&key, text, careful) else {
-                problems.push(format!(
-                    "{} was left out: its text does not read back the same.",
-                    key.name()
-                ));
-                continue;
+        for settled in settle_all(&sources, careful) {
+            let object = match settled {
+                Ok(object) => object,
+                Err(problem) => {
+                    problems.push(problem);
+                    continue;
+                }
             };
             if objects.len() == OBJECTS_MAX {
                 return Err(ImageError::TooManyObjects);
             }
-            objects.insert(key.clone(), Arc::new(Object::new(key, text)));
+            objects.insert(object.key().clone(), Arc::new(object));
         }
         Ok((Image { objects, codepage }, problems))
     }
@@ -266,6 +262,69 @@ impl Image {
                 .map(|object| object.digest().as_bytes().as_slice()),
         )
     }
+}
+
+/// The most threads that print the objects of one schema.
+const THREADS_MAX: usize = 8;
+
+/// The fewest objects that are worth a thread.
+const THREAD_OBJECTS_MIN: usize = 64;
+
+#[derive(Clone, Copy)]
+enum Source<'s> {
+    Sequence(&'s Sequence),
+    Table(&'s Table),
+}
+
+impl Source<'_> {
+    /// The object, or the problem that leaves it out.
+    fn settle(self, careful: bool) -> Result<Object, String> {
+        let (key, text) = match self {
+            Source::Sequence(sequence) => (
+                ObjectKey::sequence(&sequence.display_name),
+                print_sequence(sequence),
+            ),
+            Source::Table(table) => (ObjectKey::table(&table.display_name), print_table(table)),
+        };
+        if key.name().is_empty() {
+            return Err("An object without a name was left out.".to_owned());
+        }
+        match canonical::settle(&key, text, careful) {
+            Some(text) => Ok(Object::new(key, text)),
+            None => Err(format!(
+                "{} was left out: its text does not read back the same.",
+                key.name()
+            )),
+        }
+    }
+}
+
+/// Settles every source, in order, on as many threads as the count is worth.
+fn settle_all(sources: &[Source], careful: bool) -> Vec<Result<Object, String>> {
+    let settle = |part: &[Source]| -> Vec<_> { part.iter().map(|s| s.settle(careful)).collect() };
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = cores
+        .min(THREADS_MAX)
+        .min(sources.len() / THREAD_OBJECTS_MIN);
+    if threads < 2 {
+        return settle(sources);
+    }
+    let parts: Vec<_> = std::thread::scope(|scope| {
+        let running: Vec<_> = sources
+            .chunks(sources.len().div_ceil(threads))
+            .map(|part| scope.spawn(move || settle(part)))
+            .collect();
+        running
+            .into_iter()
+            .map(std::thread::ScopedJoinHandle::join)
+            .collect()
+    });
+    let mut settled = Vec::with_capacity(sources.len());
+    for part in parts {
+        settled.extend(part.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+    }
+    assert_eq!(settled.len(), sources.len());
+    settled
 }
 
 fn schema_of<'t>(texts: impl Iterator<Item = &'t str>) -> Schema {
