@@ -1307,7 +1307,7 @@ fn check_database(call: &Call<'_>, command: &mut Command) -> Option<Result<(), S
         Command::Connect { name } => {
             let Ok(Reply::Connections(connections)) = protocol::run(call, Command::Connections)?
             else {
-                return Some(Ok(()));
+                return Some(Err("The list of connections could not be read.".into()));
             };
             let develop = connections
                 .iter()

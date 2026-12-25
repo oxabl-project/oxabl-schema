@@ -448,10 +448,7 @@ fn a_link_that_leads_nowhere_and_a_folder_that_cannot_be_read_are_refused() {
     let plan = json!({ "from": "empty", "to": "head", "directory": "closed" });
     let answer = rig.fails("export_plan", &plan);
     mode(0o700).must("a folder that opens again");
-    assert_eq!(
-        answer["message"],
-        "closed is a folder that cannot be read."
-    );
+    assert_eq!(answer["message"], "closed is a folder that cannot be read.");
     assert!(!closed.join("up.df").exists());
     std::fs::remove_dir_all(&outside).ok();
 }
