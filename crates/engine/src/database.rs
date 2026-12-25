@@ -180,6 +180,8 @@ impl DatabaseSide {
         }))
     }
 
+    /// Dials `name`. The connection before it stays until the new one works,
+    /// unless it is the same, whose database may let only one session in.
     fn connect(
         &mut self,
         name: &str,
@@ -196,43 +198,51 @@ impl DatabaseSide {
                     format!("There is no connection {name}."),
                 )
             })?;
-        self.disconnect(events);
+        let before = self.shared.state();
+        let again = matches!(&before, ConnectionState::Connected { name: old, .. } if *old == connection.name);
+        if again || self.link.is_none() {
+            self.disconnect(events);
+        }
         self.shared.set_state(ConnectionState::Connecting {
             name: connection.name.clone(),
         });
         self.shared.announce(Event::ConnectionChanged, events);
-        match self.dialer.dial(&connection, cancel) {
-            Ok(link) => {
-                let facts = link.facts().clone();
-                let state = ConnectionState::Connected {
-                    name: connection.name.clone(),
-                    access: connection.access,
-                    facts: facts.clone(),
-                };
-                self.shared.set_state(state.clone());
-                self.shared.set_connected(Some(Connected {
-                    access: connection.access,
-                    connection,
-                    facts,
-                }));
-                self.link = Some(link);
-                events.push(Event::ConnectionChanged);
-                Ok(Reply::ConnectionState(state))
+        let dialed = self.dialer.dial(&connection, cancel);
+        events.push(Event::ConnectionChanged);
+        let error = match dialed {
+            Ok(link) => return Ok(self.connected(connection, link)),
+            Err(error) => error,
+        };
+        let failure = link_failure(&error);
+        let state = if self.link.is_some() {
+            before
+        } else if error == LinkError::Cancelled {
+            ConnectionState::Disconnected
+        } else {
+            ConnectionState::Failed {
+                name: name.to_string(),
+                message: failure.message.clone(),
             }
-            Err(error) => {
-                let failure = link_failure(&error);
-                self.shared.set_state(if error == LinkError::Cancelled {
-                    ConnectionState::Disconnected
-                } else {
-                    ConnectionState::Failed {
-                        name: name.to_string(),
-                        message: failure.message.clone(),
-                    }
-                });
-                events.push(Event::ConnectionChanged);
-                Err(failure)
-            }
-        }
+        };
+        self.shared.set_state(state);
+        Err(failure)
+    }
+
+    fn connected(&mut self, connection: Connection, link: Box<dyn Link>) -> Reply {
+        let facts = link.facts().clone();
+        let state = ConnectionState::Connected {
+            name: connection.name.clone(),
+            access: connection.access,
+            facts: facts.clone(),
+        };
+        self.shared.set_state(state.clone());
+        self.shared.set_connected(Some(Connected {
+            access: connection.access,
+            connection,
+            facts,
+        }));
+        self.link = Some(link);
+        Reply::ConnectionState(state)
     }
 
     fn disconnect(&mut self, events: &mut Vec<Event>) {
@@ -253,13 +263,13 @@ impl DatabaseSide {
     ) -> Result<T, Failure> {
         let link = self.link.as_deref_mut().ok_or_else(not_connected)?;
         request(link).map_err(|error| {
-            if let LinkError::Lost(message) = &error {
+            if let LinkError::Lost(message) | LinkError::Start(message) = &error {
                 let name = self.shared.connected().map(|c| c.connection.name);
                 self.link = None;
                 self.shared.set_connected(None);
                 self.shared.set_state(ConnectionState::Failed {
                     name: name.unwrap_or_default(),
-                    message: message.clone(),
+                    message: lost(message),
                 });
                 events.push(Event::ConnectionChanged);
             }
@@ -595,17 +605,18 @@ fn check_limit(limit: u32) -> Result<(), Failure> {
     Ok(())
 }
 
+fn lost(message: &str) -> String {
+    format!("The connection was lost. {message}")
+}
+
+/// The failure of a link error. Its message is a plain sentence, and after
+/// a blank line what the runtime printed.
 pub fn link_failure(error: &LinkError) -> Failure {
     match error {
-        LinkError::Start(message) => failure(
-            FailureKind::Database,
-            format!("The database did not start: {message}"),
-        ),
-        LinkError::Lost(message) => failure(
-            FailureKind::Database,
-            format!("The connection was lost: {message}"),
-        ),
-        LinkError::Refused(message) => failure(FailureKind::Database, message.clone()),
+        LinkError::Start(message) | LinkError::Refused(message) | LinkError::Slow(message) => {
+            failure(FailureKind::Database, message.clone())
+        }
+        LinkError::Lost(message) => failure(FailureKind::Database, lost(message)),
         LinkError::ReadOnly => failure(FailureKind::Refused, "This connection is read-only."),
         LinkError::Cancelled => failure(FailureKind::Cancelled, "Cancelled."),
     }

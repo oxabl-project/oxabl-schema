@@ -124,6 +124,46 @@ fn dlc_of(argv: &[String]) -> Option<(String, String)> {
     Some(("DLC".into(), bin.parent()?.to_str()?.to_string()))
 }
 
+/// `ssh` never waits for a password that nobody can type.
+fn batch_ssh(argv: &mut Vec<String>) {
+    let ssh = argv.first().is_some_and(|program| {
+        Path::new(program)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("ssh"))
+    });
+    if ssh && !argv.iter().any(|word| word.contains("BatchMode")) {
+        argv.splice(1..1, ["-o".to_string(), "BatchMode=yes".to_string()]);
+    }
+}
+
+/// A database file that the runtime on this computer opens and that is not there.
+fn missing_database(argv: &[String]) -> Option<String> {
+    dlc_of(argv)?;
+    if argv.iter().any(|word| word == "-H" || word == "-S") {
+        return None;
+    }
+    let at = argv.iter().position(|word| word == "-db")?;
+    let database = Path::new(argv.get(at + 1)?);
+    if !database.is_absolute() {
+        return None;
+    }
+    let file = if database
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("db"))
+    {
+        database.to_path_buf()
+    } else {
+        database.with_extension("db")
+    };
+    (!file.exists()).then(|| {
+        format!(
+            "There is no database {} on this computer. Check the database path.",
+            file.display()
+        )
+    })
+}
+
 /// Makes the words to start the runtime and writes the program where the
 /// runtime reads it.
 pub fn launch(
@@ -174,6 +214,10 @@ pub fn launch(
         if pair[0] == "-P" {
             secrets.push(pair[1].clone());
         }
+    }
+    batch_ssh(&mut argv);
+    if let Some(problem) = missing_database(&argv) {
+        return Err(LinkError::Start(problem));
     }
     Ok(Launch {
         environment: dlc_of(&argv).into_iter().collect(),

@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::explain::{self, Cause};
 use crate::frame::{Frame, LINE_BYTES_MAX, PREFIX};
 use crate::{Cancel, LinkError};
 
@@ -22,6 +23,8 @@ const WRITES_MAX: usize = 16;
 const POLL: Duration = Duration::from_millis(25);
 /// How long the runtime has to quit before it is ended.
 const QUIT_WAIT: Duration = Duration::from_secs(5);
+/// How long an ended runtime has to finish what it prints on its error output.
+const SETTLE_WAIT: Duration = Duration::from_millis(500);
 
 pub(crate) enum Event {
     Line(Vec<u8>),
@@ -45,6 +48,7 @@ pub struct Child {
     stdin: Option<SyncSender<Vec<u8>>>,
     events: Receiver<Event>,
     noise: Noise,
+    errors: Option<std::thread::JoinHandle<()>>,
     secrets: Vec<String>,
     ended: bool,
 }
@@ -67,7 +71,8 @@ impl Child {
         }
         group::prepare(&mut command);
         let mut process = command.spawn().map_err(|error| {
-            LinkError::Start(format!("The runtime did not start: {}.", error.kind()))
+            let text = explain::start_failure(spawn.argv, Cause::Spawn(error.kind()), &[]);
+            LinkError::Start(redact(&text, spawn.secrets))
         })?;
         let group = group::adopt(&process);
         let noise: Noise = Arc::new(Mutex::new(VecDeque::new()));
@@ -79,10 +84,10 @@ impl Child {
             let noise = Arc::clone(&noise);
             std::thread::spawn(move || read_lines(stdout, &sender, &noise));
         }
-        if let Some(stderr) = stderr {
+        let errors = stderr.map(|stderr| {
             let noise = Arc::clone(&noise);
-            std::thread::spawn(move || read_noise(stderr, &noise));
-        }
+            std::thread::spawn(move || read_noise(stderr, &noise))
+        });
         let stdin = stdin.map(|stdin| {
             let (sender, lines) = sync_channel(WRITES_MAX);
             std::thread::spawn(move || write_lines(stdin, &lines));
@@ -94,6 +99,7 @@ impl Child {
             stdin,
             events,
             noise,
+            errors,
             secrets: spawn.secrets.to_vec(),
             ended: false,
         })
@@ -106,8 +112,10 @@ impl Child {
             .ok_or_else(|| LinkError::Lost("The runtime is closed.".into()))?;
         match stdin.try_send(line.to_vec()) {
             Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => Err(self.lost("The runtime does not read")),
-            Err(TrySendError::Disconnected(_)) => Err(self.lost("The runtime stopped reading")),
+            Err(TrySendError::Full(_)) => {
+                Err(self.lost("OpenEdge does not read what the app sends"))
+            }
+            Err(TrySendError::Disconnected(_)) => Err(self.lost("OpenEdge ended")),
         }
     }
 
@@ -121,20 +129,20 @@ impl Child {
             let now = Instant::now();
             if now >= deadline {
                 self.end();
-                return Err(LinkError::Lost(
-                    "The runtime did not answer in time.".into(),
+                return Err(LinkError::Slow(
+                    "The database took too long to answer. Try again.".into(),
                 ));
             }
             match self.events.recv_timeout(POLL.min(deadline - now)) {
                 Ok(Event::Line(line)) => {
                     return Frame::parse(&line)
-                        .ok_or_else(|| self.lost("The runtime sent a broken line"));
+                        .ok_or_else(|| self.lost("OpenEdge sent a broken line"));
                 }
                 Ok(Event::TooLong) => {
-                    return Err(self.lost("The runtime sent a line that is too long"));
+                    return Err(self.lost("OpenEdge sent a line that is too long"));
                 }
                 Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => {
-                    return Err(self.lost("The runtime ended"));
+                    return Err(self.lost("OpenEdge ended"));
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -143,18 +151,34 @@ impl Child {
 
     /// Ends the runtime and says why, with what it printed.
     pub fn lost(&mut self, why: &str) -> LinkError {
-        self.end();
+        self.settle();
         LinkError::Lost(self.explain(why))
     }
 
     pub fn explain(&self, why: &str) -> String {
+        explain::with_details(&format!("{why}."), &self.noise())
+    }
+
+    /// What the runtime printed that is not the protocol, without secrets.
+    pub fn noise(&self) -> Vec<String> {
         let noise = self.noise.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut text = format!("{why}.");
-        for line in noise.iter() {
-            text.push('\n');
-            text.push_str(line);
+        noise
+            .iter()
+            .map(|line| redact(line, &self.secrets))
+            .collect()
+    }
+
+    /// Ends the runtime and waits a little for the rest of its error output.
+    pub fn settle(&mut self) {
+        self.end();
+        let deadline = Instant::now() + SETTLE_WAIT;
+        while let Some(errors) = &self.errors {
+            if errors.is_finished() || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(POLL);
         }
-        redact(&text, &self.secrets)
+        self.errors = None;
     }
 
     /// Asks the runtime to quit, waits a little, then ends it.

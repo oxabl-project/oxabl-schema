@@ -7,6 +7,10 @@
 //! tables; with neither, no database is connected and only a scratch one can
 //! be made.
 //!
+//! `--line-delay MS` waits before each line, as a slow network does, and
+//! `--fail-with LINE` prints the line (more than once for more lines) and
+//! ends, as a runtime that cannot start.
+//!
 //! A test asks for faults with `--fault KIND@REQUEST`: `slow` waits a minute,
 //! `crash` prints its arguments and ends the process, `garbage` sends a broken line, `half` sends half
 //! a line and ends, `huge` sends a line that is too long. `REQUEST` is a
@@ -58,6 +62,11 @@ struct Options {
     faults: Vec<(FaultKind, String)>,
     /// Whether `proutil` is missing, as on a machine with a client only.
     no_proutil: bool,
+    /// The wait before each line that the fake writes.
+    line_delay: Duration,
+    /// Lines that the fake prints at its start before it ends with code 2,
+    /// as a runtime or a command that fails.
+    fail_with: Vec<String>,
 }
 
 fn fault(text: &str) -> Option<(FaultKind, String)> {
@@ -89,6 +98,11 @@ fn options(args: &[String]) -> Options {
             "--state" => options.state = next(),
             "--fault" => options.faults.extend(next().as_deref().and_then(fault)),
             "--no-proutil" => options.no_proutil = true,
+            "--line-delay" => {
+                let millis = next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                options.line_delay = Duration::from_millis(millis);
+            }
+            "--fail-with" => options.fail_with.extend(next()),
             _ => {}
         }
     }
@@ -150,7 +164,18 @@ fn open(options: &Options) -> Result<Option<Database>, String> {
 /// Runs the fake over `input` and `output` and gives its exit code.
 pub fn serve(args: &[String], mut input: impl BufRead, output: impl Write) -> i32 {
     let options = options(args);
-    let mut out = Out { writer: output };
+    let mut out = Out {
+        writer: output,
+        delay: options.line_delay,
+    };
+    if !options.fail_with.is_empty() {
+        let text = options.fail_with.join("\n");
+        return if out.raw(format!("{text}\n").as_bytes()).is_ok() {
+            2
+        } else {
+            1
+        };
+    }
     if let Some(bytes) = options.program_bytes {
         let mut program = vec![0; bytes.min(TEXT_BYTES_MAX)];
         if input.read_exact(&mut program).is_err() {

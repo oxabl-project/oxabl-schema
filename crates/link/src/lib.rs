@@ -6,6 +6,7 @@
 mod child;
 mod command;
 mod decode;
+mod explain;
 mod frame;
 mod link;
 mod program;
@@ -44,6 +45,9 @@ impl Cancel {
     }
 }
 
+/// The text of [`LinkError::Start`] and [`LinkError::Lost`] is one plain
+/// sentence of what failed and what to do; after a blank line come the
+/// lines that the runtime printed, without secrets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkError {
     /// The runtime did not start or did not answer.
@@ -52,6 +56,9 @@ pub enum LinkError {
     Lost(String),
     /// The database refused the request. The link still works.
     Refused(String),
+    /// The database did not answer in time. The runtime ended; the next
+    /// request starts a new one.
+    Slow(String),
     ReadOnly,
     Cancelled,
 }
@@ -59,9 +66,10 @@ pub enum LinkError {
 impl std::fmt::Display for LinkError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            LinkError::Start(text) | LinkError::Lost(text) | LinkError::Refused(text) => {
-                formatter.write_str(text)
-            }
+            LinkError::Start(text)
+            | LinkError::Lost(text)
+            | LinkError::Refused(text)
+            | LinkError::Slow(text) => formatter.write_str(text),
             LinkError::ReadOnly => formatter.write_str("The connection is read-only."),
             LinkError::Cancelled => formatter.write_str("Cancelled."),
         }

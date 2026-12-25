@@ -62,6 +62,7 @@ type Variables = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 #[derive(Clone)]
 pub struct AblDialer {
     variables: Variables,
+    wait: Duration,
 }
 
 impl Default for AblDialer {
@@ -83,7 +84,16 @@ impl AblDialer {
     ) -> AblDialer {
         AblDialer {
             variables: Arc::new(variables),
+            wait: Duration::MAX,
         }
+    }
+
+    /// Gives up on the database when no line comes for `wait`, also at the
+    /// start, where the limit is shorter than the usual ones.
+    #[must_use]
+    pub fn waiting_at_most(mut self, wait: Duration) -> AblDialer {
+        self.wait = wait;
+        self
     }
 
     fn open(
@@ -99,6 +109,7 @@ impl AblDialer {
             session: None,
             scratch_name: None,
             restartable: true,
+            wait: self.wait,
             facts: DatabaseFacts::default(),
         };
         link.start(cancel)?;
@@ -129,6 +140,8 @@ pub struct AblLink {
     scratch_name: Option<String>,
     /// A cancel ends the runtime; the next request starts a new one.
     restartable: bool,
+    /// The longest wait for a line.
+    wait: Duration,
     facts: DatabaseFacts,
 }
 
@@ -149,7 +162,8 @@ impl AblLink {
         } else {
             self.connection.access
         };
-        let mut session = Session::start(&launch, &token, access, cancel)?;
+        let start_wait = session::START_TIMEOUT.min(self.wait);
+        let mut session = Session::start(&launch, &token, access, start_wait, cancel)?;
         if self.scratch {
             let name = self
                 .scratch_name
@@ -157,13 +171,21 @@ impl AblLink {
                 .clone();
             let line = frame::line("SCRATCH", &[&launch.scratch_root, &name]);
             session
-                .request(&[line], session::START_TIMEOUT, REPLY_BYTES_MAX, cancel)
+                .request(&[line], start_wait, REPLY_BYTES_MAX, cancel)
                 .map_err(started)?;
         }
-        let facts = session
-            .request(&[frame::line("FACTS", &[])], SHORT, REPLY_BYTES_MAX, cancel)
-            .map_err(started)?;
-        self.facts = reply::facts(&facts);
+        let facts_wait = SHORT.min(self.wait);
+        let facts = session.request(
+            &[frame::line("FACTS", &[])],
+            facts_wait,
+            REPLY_BYTES_MAX,
+            cancel,
+        );
+        self.facts = match facts {
+            Ok(facts) => reply::facts(&facts),
+            Err(LinkError::Refused(_)) => DatabaseFacts::default(),
+            Err(error) => return Err(started(error)),
+        };
         self.session = Some(session);
         Ok(())
     }
@@ -187,9 +209,9 @@ impl AblLink {
         let Some(session) = self.session.as_mut() else {
             return Err(LinkError::Lost("The connection has ended.".into()));
         };
-        let result = session.request(lines, timeout, bytes_max, cancel);
+        let result = session.request(lines, timeout.min(self.wait), bytes_max, cancel);
         match &result {
-            Err(LinkError::Cancelled) => {
+            Err(LinkError::Cancelled | LinkError::Slow(_)) => {
                 self.session = None;
                 self.restartable = !self.scratch;
             }
@@ -237,7 +259,9 @@ impl AblLink {
 
 fn started(error: LinkError) -> LinkError {
     match error {
-        LinkError::Lost(text) | LinkError::Refused(text) => LinkError::Start(text),
+        LinkError::Lost(text) | LinkError::Refused(text) | LinkError::Slow(text) => {
+            LinkError::Start(text)
+        }
         other => other,
     }
 }
