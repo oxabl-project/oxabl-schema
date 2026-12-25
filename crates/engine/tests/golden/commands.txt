@@ -1,0 +1,1484 @@
+--- summary v1 ---
+tables 25 fields 211 indexes 55 sequences 13
+Benefits f7 i1 None findings 0 label None area Some("Employee")
+BillTo f10 i1 None findings 0 label None area Some("Order")
+Bin f5 i3 None findings 0 label None area Some("Inventory")
+Customer f18 i5 None findings 0 label None area Some("Cust_Data")
+Department f2 i1 None findings 0 label None area Some("Employee")
+Employee f17 i3 None findings 0 label None area Some("Employee")
+Family f6 i1 None findings 0 label None area Some("Employee")
+Feedback f8 i5 None findings 0 label None area Some("Misc")
+InventoryTrans f10 i0 None findings 0 label None area Some("Inventory")
+Invoice f8 i4 None findings 0 label None area Some("Misc")
+Item f14 i5 None findings 0 label None area Some("Inventory")
+LocalDefault f9 i1 None findings 0 label None area Some("Misc")
+Order f15 i5 None findings 0 label None area Some("Order")
+OrderLine f8 i3 None findings 0 label None area Some("Order")
+POLine f8 i1 None findings 0 label None area Some("Inventory")
+PurchaseOrder f5 i1 None findings 0 label None area Some("Inventory")
+RefCall f6 i4 None findings 0 label None area Some("Misc")
+Salesrep f4 i1 None findings 0 label None area Some("Misc")
+ShipTo f11 i1 None findings 0 label None area Some("Order")
+State f3 i1 None findings 0 label None area Some("Misc")
+Supplier f14 i1 None findings 0 label None area Some("Inventory")
+SupplierItemXref f2 i2 None findings 0 label None area Some("Inventory")
+TimeSheet f9 i1 None findings 0 label None area Some("Employee")
+Vacation f3 i1 None findings 0 label None area Some("Employee")
+Warehouse f9 i3 None findings 0 label None area Some("Inventory")
+sequence NextBinNum None
+sequence NextCustNum None
+sequence NextEmpNum None
+sequence NextInvNum None
+sequence NextInvTransNum None
+sequence NextItemNum None
+sequence NextLocalDefNum None
+sequence NextOrdNum None
+sequence NextPONum None
+sequence NextRefNum None
+sequence NextSupplNum None
+sequence NextVisitor None
+sequence NextWareNum None
+--- summary head ---
+tables 26 fields 213 indexes 56 sequences 13
+Audit f2 i1 None findings 0 label Some("Audit") area Some("Data")
+Benefits f7 i1 None findings 0 label None area Some("Employee")
+BillTo f10 i1 None findings 0 label None area Some("Order")
+Bin f5 i3 None findings 0 label None area Some("Inventory")
+Customer f18 i5 None findings 0 label None area Some("Cust_Data")
+Department f2 i1 None findings 0 label None area Some("Employee")
+Employee f17 i3 None findings 0 label None area Some("Employee")
+Family f6 i1 None findings 0 label None area Some("Employee")
+Feedback f8 i5 None findings 0 label None area Some("Misc")
+InventoryTrans f10 i0 None findings 0 label None area Some("Inventory")
+Invoice f8 i4 None findings 0 label None area Some("Misc")
+Item f14 i5 None findings 0 label None area Some("Inventory")
+LocalDefault f9 i1 None findings 0 label None area Some("Misc")
+Order f15 i5 None findings 0 label None area Some("Order")
+OrderLine f8 i3 None findings 0 label None area Some("Order")
+POLine f8 i1 None findings 0 label None area Some("Inventory")
+PurchaseOrder f5 i1 None findings 0 label None area Some("Inventory")
+RefCall f6 i4 None findings 0 label None area Some("Misc")
+Salesrep f4 i1 None findings 0 label None area Some("Misc")
+ShipTo f11 i1 None findings 0 label None area Some("Order")
+State f3 i1 None findings 0 label None area Some("Misc")
+Supplier f14 i1 None findings 0 label None area Some("Inventory")
+SupplierItemXref f2 i2 None findings 0 label None area Some("Inventory")
+TimeSheet f9 i1 None findings 0 label None area Some("Employee")
+Vacation f3 i1 None findings 0 label None area Some("Employee")
+Warehouse f9 i3 None findings 0 label None area Some("Inventory")
+sequence NextBinNum None
+sequence NextCustNum None
+sequence NextEmpNum None
+sequence NextInvNum None
+sequence NextInvTransNum None
+sequence NextItemNum None
+sequence NextLocalDefNum None
+sequence NextOrdNum None
+sequence NextPONum None
+sequence NextRefNum None
+sequence NextSupplNum None
+sequence NextVisitor None
+sequence NextWareNum None
+--- summary draft ---
+tables 26 fields 212 indexes 56 sequences 14
+Audit f2 i1 None findings 0 label Some("Audit") area Some("Data")
+Benefits f7 i1 None findings 2 label None area Some("Employee")
+BillTo f10 i1 None findings 0 label None area Some("Order")
+Bin f5 i3 None findings 1 label None area Some("Inventory")
+Customer f18 i5 Some(Changed) findings 2 label None area Some("Cust_Data")
+Department f2 i1 None findings 0 label None area Some("Employee")
+Employee f17 i3 None findings 1 label None area Some("Employee")
+Family f6 i1 None findings 0 label None area Some("Employee")
+Feedback f8 i5 None findings 1 label None area Some("Misc")
+InventoryTrans f10 i0 None findings 1 label None area Some("Inventory")
+Invoice f8 i4 None findings 1 label None area Some("Misc")
+Item f14 i5 Some(Changed) findings 2 label None area Some("Inventory")
+LocalDefault f9 i1 None findings 2 label None area Some("Misc")
+Order f14 i5 Some(Changed) findings 2 label None area Some("Order")
+OrderLine f8 i3 None findings 1 label None area Some("Order")
+POLine f8 i1 None findings 0 label None area Some("Inventory")
+PurchaseOrder f5 i1 None findings 1 label None area Some("Inventory")
+RefCall f6 i4 None findings 1 label None area Some("Misc")
+Salesrep f4 i1 None findings 0 label None area Some("Misc")
+ShipTo f11 i1 None findings 1 label None area Some("Order")
+State f3 i1 None findings 0 label None area Some("Misc")
+Supplier f14 i1 None findings 1 label None area Some("Inventory")
+SupplierItemXref f2 i2 None findings 0 label None area Some("Inventory")
+TimeSheet f9 i1 None findings 0 label None area Some("Employee")
+Warehouse f9 i3 None findings 1 label None area Some("Inventory")
+Vacation f3 i1 Some(Removed) findings 0 label None area Some("Employee")
+sequence NextAudit Some(Added)
+sequence NextBinNum None
+sequence NextCustNum None
+sequence NextEmpNum None
+sequence NextInvNum None
+sequence NextInvTransNum None
+sequence NextItemNum None
+sequence NextLocalDefNum None
+sequence NextOrdNum None
+sequence NextPONum None
+sequence NextRefNum None
+sequence NextSupplNum None
+sequence NextVisitor None
+sequence NextWareNum None
+--- summary second ---
+tables 26 fields 213 indexes 56 sequences 13
+Audit f2 i1 None findings 0 label Some("Audit") area Some("Data")
+Benefits f7 i1 None findings 0 label None area Some("Employee")
+BillTo f10 i1 None findings 0 label None area Some("Order")
+Bin f5 i3 None findings 0 label None area Some("Inventory")
+Customer f18 i5 None findings 0 label None area Some("Cust_Data")
+Department f2 i1 None findings 0 label None area Some("Employee")
+Employee f17 i3 None findings 0 label None area Some("Employee")
+Family f6 i1 None findings 0 label None area Some("Employee")
+Feedback f8 i5 None findings 0 label None area Some("Misc")
+InventoryTrans f10 i0 None findings 0 label None area Some("Inventory")
+Invoice f8 i4 None findings 0 label None area Some("Misc")
+Item f14 i5 None findings 0 label None area Some("Inventory")
+LocalDefault f9 i1 None findings 0 label None area Some("Misc")
+Order f15 i5 None findings 0 label None area Some("Order")
+OrderLine f8 i3 None findings 0 label None area Some("Order")
+POLine f8 i1 None findings 0 label None area Some("Inventory")
+PurchaseOrder f5 i1 None findings 0 label None area Some("Inventory")
+RefCall f6 i4 None findings 0 label None area Some("Misc")
+Salesrep f4 i1 None findings 0 label None area Some("Misc")
+ShipTo f11 i1 None findings 0 label None area Some("Order")
+State f3 i1 None findings 0 label None area Some("Misc")
+Supplier f14 i1 None findings 0 label None area Some("Inventory")
+SupplierItemXref f2 i2 None findings 0 label None area Some("Inventory")
+TimeSheet f9 i1 None findings 0 label None area Some("Employee")
+Vacation f3 i1 None findings 0 label None area Some("Employee")
+Warehouse f9 i3 None findings 0 label None area Some("Inventory")
+sequence NextBinNum None
+sequence NextCustNum None
+sequence NextEmpNum None
+sequence NextInvNum None
+sequence NextInvTransNum None
+sequence NextItemNum None
+sequence NextLocalDefNum None
+sequence NextOrdNum None
+sequence NextPONum None
+sequence NextRefNum None
+sequence NextSupplNum None
+sequence NextVisitor None
+sequence NextWareNum None
+--- summary first ---
+tables 25 fields 211 indexes 55 sequences 13
+Benefits f7 i1 None findings 0 label None area Some("Employee")
+BillTo f10 i1 None findings 0 label None area Some("Order")
+Bin f5 i3 None findings 0 label None area Some("Inventory")
+Customer f18 i5 None findings 0 label None area Some("Cust_Data")
+Department f2 i1 None findings 0 label None area Some("Employee")
+Employee f17 i3 None findings 0 label None area Some("Employee")
+Family f6 i1 None findings 0 label None area Some("Employee")
+Feedback f8 i5 None findings 0 label None area Some("Misc")
+InventoryTrans f10 i0 None findings 0 label None area Some("Inventory")
+Invoice f8 i4 None findings 0 label None area Some("Misc")
+Item f14 i5 None findings 0 label None area Some("Inventory")
+LocalDefault f9 i1 None findings 0 label None area Some("Misc")
+Order f15 i5 None findings 0 label None area Some("Order")
+OrderLine f8 i3 None findings 0 label None area Some("Order")
+POLine f8 i1 None findings 0 label None area Some("Inventory")
+PurchaseOrder f5 i1 None findings 0 label None area Some("Inventory")
+RefCall f6 i4 None findings 0 label None area Some("Misc")
+Salesrep f4 i1 None findings 0 label None area Some("Misc")
+ShipTo f11 i1 None findings 0 label None area Some("Order")
+State f3 i1 None findings 0 label None area Some("Misc")
+Supplier f14 i1 None findings 0 label None area Some("Inventory")
+SupplierItemXref f2 i2 None findings 0 label None area Some("Inventory")
+TimeSheet f9 i1 None findings 0 label None area Some("Employee")
+Vacation f3 i1 None findings 0 label None area Some("Employee")
+Warehouse f9 i3 None findings 0 label None area Some("Inventory")
+sequence NextBinNum None
+sequence NextCustNum None
+sequence NextEmpNum None
+sequence NextInvNum None
+sequence NextInvTransNum None
+sequence NextItemNum None
+sequence NextLocalDefNum None
+sequence NextOrdNum None
+sequence NextPONum None
+sequence NextRefNum None
+sequence NextSupplNum None
+sequence NextVisitor None
+sequence NextWareNum None
+--- summary empty ---
+tables 0 fields 0 indexes 0 sequences 0
+summary of a missing tag: NotFound: There is no tag nope.
+summary of a missing version: NotFound: There is no version 7.
+summary of the database: NotConnected: Connect to a database first.
+TableView {
+    name: "Salesrep",
+    label: None,
+    description: Some(
+        "The salesrep table contains sales representative information",
+    ),
+    area: Some(
+        "Misc",
+    ),
+    dump_name: Some(
+        "salesrep",
+    ),
+    validation: Some(
+        "NOT CAN-FIND(FIRST Customer Of Salesrep)",
+    ),
+    validation_message: Some(
+        "Cannot delete if used in one or more customer records.",
+    ),
+    frozen: false,
+    hidden: false,
+    fields: [
+        FieldView {
+            name: "RepTitle",
+            data_type: "character",
+            extent: None,
+            mandatory: false,
+            case_sensitive: false,
+            format: Some(
+                "x(30)",
+            ),
+            label: Some(
+                "Rep Name",
+            ),
+            column_label: None,
+            initial: Some(
+                "",
+            ),
+            description: None,
+            help: Some(
+                "Please enter the Name of the Salesperson.",
+            ),
+            validation: None,
+            validation_message: None,
+            decimals: None,
+            order: Some(
+                20,
+            ),
+            position: Some(
+                2,
+            ),
+            max_width: Some(
+                60,
+            ),
+            triggers: [],
+            indexes: [],
+        },
+        FieldView {
+            name: "Region",
+            data_type: "character",
+            extent: None,
+            mandatory: false,
+            case_sensitive: false,
+            format: Some(
+                "x(8)",
+            ),
+            label: Some(
+                "Region",
+            ),
+            column_label: None,
+            initial: Some(
+                "",
+            ),
+            description: None,
+            help: Some(
+                "Please enter the Sales Region covered by this salesman.",
+            ),
+            validation: None,
+            validation_message: None,
+            decimals: None,
+            order: Some(
+                30,
+            ),
+            position: Some(
+                3,
+            ),
+            max_width: Some(
+                16,
+            ),
+            triggers: [],
+            indexes: [],
+        },
+        FieldView {
+            name: "SalesRep",
+            data_type: "character",
+            extent: None,
+            mandatory: false,
+            case_sensitive: false,
+            format: Some(
+                "x(4)",
+            ),
+            label: Some(
+                "Sales Rep",
+            ),
+            column_label: None,
+            initial: Some(
+                "",
+            ),
+            description: None,
+            help: Some(
+                "Please enter the Sales Rep.",
+            ),
+            validation: None,
+            validation_message: None,
+            decimals: None,
+            order: Some(
+                1,
+            ),
+            position: Some(
+                4,
+            ),
+            max_width: Some(
+                8,
+            ),
+            triggers: [],
+            indexes: [
+                "SalesRep",
+            ],
+        },
+        FieldView {
+            name: "MonthQuota",
+            data_type: "integer",
+            extent: Some(
+                12,
+            ),
+            mandatory: false,
+            case_sensitive: false,
+            format: Some(
+                "->,>>>,>>9",
+            ),
+            label: Some(
+                "Month Quota",
+            ),
+            column_label: None,
+            initial: Some(
+                "0",
+            ),
+            description: None,
+            help: Some(
+                "Please enter the Month Quota.",
+            ),
+            validation: None,
+            validation_message: None,
+            decimals: None,
+            order: Some(
+                40,
+            ),
+            position: Some(
+                5,
+            ),
+            max_width: Some(
+                264,
+            ),
+            triggers: [],
+            indexes: [],
+        },
+    ],
+    indexes: [
+        IndexView {
+            name: "SalesRep",
+            primary: true,
+            unique: true,
+            word: false,
+            inactive: false,
+            area: Some(
+                "Misc",
+            ),
+            description: None,
+            fields: [
+                IndexFieldView {
+                    name: "SalesRep",
+                    ascending: true,
+                    abbreviated: false,
+                },
+            ],
+        },
+    ],
+    triggers: [],
+    df: "ADD TABLE \"Salesrep\"\n  AREA \"Misc\"\n  DESCRIPTION \"The salesrep table contains sales representative information\"\n  VALEXP \"NOT CAN-FIND(FIRST Customer Of Salesrep)\"\n  VALMSG \"Cannot delete if used in one or more customer records.\"\n  DUMP-NAME \"salesrep\"\n\nADD FIELD \"RepTitle\" OF \"Salesrep\" AS character \n  FORMAT \"x(30)\"\n  INITIAL \"\"\n  LABEL \"Rep Name\"\n  POSITION 2\n  MAX-WIDTH 60\n  HELP \"Please enter the Name of the Salesperson.\"\n  ORDER 20\n\nADD FIELD \"Region\" OF \"Salesrep\" AS character \n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  LABEL \"Region\"\n  POSITION 3\n  MAX-WIDTH 16\n  HELP \"Please enter the Sales Region covered by this salesman.\"\n  ORDER 30\n\nADD FIELD \"SalesRep\" OF \"Salesrep\" AS character \n  FORMAT \"x(4)\"\n  INITIAL \"\"\n  LABEL \"Sales Rep\"\n  POSITION 4\n  MAX-WIDTH 8\n  HELP \"Please enter the Sales Rep.\"\n  ORDER 1\n\nADD FIELD \"MonthQuota\" OF \"Salesrep\" AS integer \n  FORMAT \"->,>>>,>>9\"\n  INITIAL \"0\"\n  LABEL \"Month Quota\"\n  POSITION 5\n  MAX-WIDTH 264\n  HELP \"Please enter the Month Quota.\"\n  EXTENT 12\n  ORDER 40\n\nADD INDEX \"SalesRep\" ON \"Salesrep\" \n  AREA \"Misc\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"SalesRep\" ASCENDING \n\n",
+}
+a missing table: NotFound: There is no table Nope.
+a sequence as a table: NotFound: There is no table NextAudit.
+--- relations None: 40 ---
+Customer -> BillTo ["CustNum"] 650
+Customer -> Invoice ["CustNum"] 650
+Customer -> Order ["CustNum"] 650
+Customer -> RefCall ["CustNum"] 650
+Customer -> ShipTo ["CustNum"] 650
+Department -> Employee ["DeptCode"] 650
+Employee -> Family ["EmpNum"] 650
+Employee -> TimeSheet ["EmpNum"] 650
+Item -> Bin ["Itemnum"] 650
+Item -> OrderLine ["Itemnum"] 650
+Item -> SupplierItemXref ["Itemnum"] 650
+Order -> OrderLine ["Ordernum"] 650
+Salesrep -> Customer ["SalesRep"] 650
+Salesrep -> Order ["SalesRep"] 650
+Supplier -> SupplierItemXref ["SupplierIDNum"] 650
+Warehouse -> Bin ["WarehouseNum"] 650
+Benefits -> Family ["EmpNum"] 550
+Benefits -> TimeSheet ["EmpNum"] 550
+BillTo -> Order ["CustNum", "BillToID"] 550
+Employee -> Benefits ["EmpNum"] 550
+Order -> Invoice ["Ordernum"] 550
+PurchaseOrder -> POLine ["PONum"] 550
+ShipTo -> Order ["CustNum", "ShipToID"] 550
+Bin -> InventoryTrans ["BinNum"] 500
+Item -> InventoryTrans ["Itemnum"] 500
+Item -> POLine ["Itemnum"] 500
+Order -> InventoryTrans ["Ordernum"] 500
+Salesrep -> RefCall ["SalesRep"] 500
+State -> BillTo ["State"] 500
+State -> Customer ["State"] 500
+State -> Employee ["State"] 500
+State -> ShipTo ["State"] 500
+State -> Supplier ["State"] 500
+State -> Warehouse ["State"] 500
+Supplier -> PurchaseOrder ["SupplierIDNum"] 500
+Warehouse -> InventoryTrans ["WarehouseNum"] 500
+Warehouse -> Order ["WarehouseNum"] 500
+Benefits -> Employee ["EmpNum"] 450
+Order -> Invoice ["CustNum", "Ordernum"] 450
+PurchaseOrder -> InventoryTrans ["PONum"] 400
+--- relations Some("customer"): 7 ---
+Customer -> BillTo ["CustNum"] 650
+Customer -> Invoice ["CustNum"] 650
+Customer -> Order ["CustNum"] 650
+Customer -> RefCall ["CustNum"] 650
+Customer -> ShipTo ["CustNum"] 650
+Salesrep -> Customer ["SalesRep"] 650
+State -> Customer ["State"] 500
+--- relations Some("ORDER"): 9 ---
+Customer -> Order ["CustNum"] 650
+Order -> OrderLine ["Ordernum"] 650
+Salesrep -> Order ["SalesRep"] 650
+BillTo -> Order ["CustNum", "BillToID"] 550
+Order -> Invoice ["Ordernum"] 550
+ShipTo -> Order ["CustNum", "ShipToID"] 550
+Order -> InventoryTrans ["Ordernum"] 500
+Warehouse -> Order ["WarehouseNum"] 500
+Order -> Invoice ["CustNum", "Ordernum"] 450
+--- relations Some("Nothing"): 0 ---
+--- changes first to draft ---
+Some(Added) Table Audit None
+None Table Customer None
+  Some(Changed) Field Name None
+    LABEL Some("\"Name\"") -> Some("\"Name Again\"") physical false
+None Table Item None
+  Some(Changed) Field ItemName None
+    MANDATORY Some("no") -> Some("yes") physical false
+None Table Order None
+  Some(Removed) Field Terms None
+None Table Salesrep None
+  Some(Removed) Field RepName None
+  Some(Added) Field RepTitle None
+Some(Removed) Table Vacation None
+Some(Added) Sequence NextAudit None
+problems []
+likely [RenameHint { object: ObjectName { kind: Field, table: Some("Salesrep"), name: "RepName" }, new_name: "RepTitle" }]
+--- changes head to draft ---
+None Table Customer None
+  Some(Changed) Field Name None
+    LABEL Some("\"Full Name\"") -> Some("\"Name Again\"") physical false
+None Table Item None
+  Some(Changed) Field ItemName None
+    MANDATORY Some("no") -> Some("yes") physical false
+None Table Order None
+  Some(Removed) Field Terms None
+Some(Removed) Table Vacation None
+Some(Added) Sequence NextAudit None
+problems []
+likely []
+--- changes with hints ---
+None Table Customer None
+  Some(Changed) Field Name None
+    LABEL Some("\"Full Name\"") -> Some("\"Name Again\"") physical false
+None Table Item None
+  Some(Changed) Field ItemName None
+    MANDATORY Some("no") -> Some("yes") physical false
+None Table Order None
+  Some(Removed) Field Terms None
+Some(Removed) Table Vacation None
+Some(Added) Sequence NextAudit None
+problems ["line 1: the table `Ghost` is not in the first schema"]
+likely []
+changes of a missing tag: NotFound: There is no tag nope.
+--- findings: 27 ---
+IX001 Warning Some("warehousename") Index repeats another index
+IX004 Warning Some("Feedback") Table has no unique index
+IX006 Warning Some("InventoryTrans") Table has no index of its own
+SQ001 Warning Some("Benefits") Integer key may run out
+SQ001 Warning Some("Bin") Integer key may run out
+SQ001 Warning Some("Customer") Integer key may run out
+SQ001 Warning Some("Employee") Integer key may run out
+SQ001 Warning Some("Item") Integer key may run out
+SQ001 Warning Some("LocalDefault") Integer key may run out
+SQ001 Warning Some("PurchaseOrder") Integer key may run out
+AR002 Hint None Table and indexes share an area
+FD004 Hint Some("Benefits") Trigger has no checksum
+FD004 Hint Some("Customer") Trigger has no checksum
+FD004 Hint Some("Invoice") Trigger has no checksum
+FD004 Hint Some("Item") Trigger has no checksum
+FD004 Hint Some("Order") Trigger has no checksum
+FD004 Hint Some("OrderLine") Trigger has no checksum
+FD004 Hint Some("RefCall") Trigger has no checksum
+FD007 Hint None Fields have no label
+FD008 Hint None Fields have no description
+FD009 Hint None Tables have no description
+FD010 Hint None Tables have no dump name
+FD012 Hint Some("LocalDefault") Dates or numbers may be kept as text
+FD013 Hint Some("ShipTo") Text may need a word index
+FD013 Hint Some("Supplier") Text may need a word index
+NM004 Hint None Field name starts another field name
+SC001 Hint Some("Creditcard") Field may hold a secret
+Forecasts([])
+version 1 parent None Imported sports.df +38 ~0 -0 []
+version 2 parent Some(VersionId(1)) second +1 ~2 -0 ["second"]
+a search text one byte too long: Invalid: The search text is too long.
+--- relations None: 40 ---
+Customer -> BillTo ["CustNum"] 650
+Customer -> Invoice ["CustNum"] 650
+Customer -> Order ["CustNum"] 650
+Customer -> RefCall ["CustNum"] 650
+Customer -> ShipTo ["CustNum"] 650
+Department -> Employee ["DeptCode"] 650
+Employee -> Family ["EmpNum"] 650
+Employee -> TimeSheet ["EmpNum"] 650
+Item -> Bin ["Itemnum"] 650
+Item -> OrderLine ["Itemnum"] 650
+Item -> SupplierItemXref ["Itemnum"] 650
+Order -> OrderLine ["Ordernum"] 650
+Salesrep -> Customer ["SalesRep"] 650
+Salesrep -> Order ["SalesRep"] 650
+Supplier -> SupplierItemXref ["SupplierIDNum"] 650
+Warehouse -> Bin ["WarehouseNum"] 650
+Benefits -> Family ["EmpNum"] 550
+Benefits -> TimeSheet ["EmpNum"] 550
+BillTo -> Order ["CustNum", "BillToID"] 550
+Employee -> Benefits ["EmpNum"] 550
+Order -> Invoice ["Ordernum"] 550
+PurchaseOrder -> POLine ["PONum"] 550
+ShipTo -> Order ["CustNum", "ShipToID"] 550
+Bin -> InventoryTrans ["BinNum"] 500
+Item -> InventoryTrans ["Itemnum"] 500
+Item -> POLine ["Itemnum"] 500
+Order -> InventoryTrans ["Ordernum"] 500
+Salesrep -> RefCall ["SalesRep"] 500
+State -> BillTo ["State"] 500
+State -> Customer ["State"] 500
+State -> Employee ["State"] 500
+State -> ShipTo ["State"] 500
+State -> Supplier ["State"] 500
+State -> Warehouse ["State"] 500
+Supplier -> PurchaseOrder ["SupplierIDNum"] 500
+Warehouse -> InventoryTrans ["WarehouseNum"] 500
+Warehouse -> Order ["WarehouseNum"] 500
+Benefits -> Employee ["EmpNum"] 450
+Order -> Invoice ["CustNum", "Ordernum"] 450
+PurchaseOrder -> InventoryTrans ["PONum"] 400
+Migration {
+    from: Version(
+        VersionId(
+            1,
+        ),
+    ),
+    to: Version(
+        VersionId(
+            2,
+        ),
+    ),
+    renames: [
+        RenameHint {
+            object: ObjectName {
+                kind: Field,
+                table: Some(
+                    "Salesrep",
+                ),
+                name: "RepName",
+            },
+            new_name: "RepTitle",
+        },
+    ],
+    up: "ADD TABLE \"Audit\"\n  AREA \"Data\"\n  LABEL \"Audit\"\n\nADD FIELD \"AuditId\" OF \"Audit\" AS integer \n  FORMAT \">>>9\"\n  POSITION 2\n  ORDER 10\n  MANDATORY\n\nADD FIELD \"Note\" OF \"Audit\" AS character \n  FORMAT \"x(30)\"\n  POSITION 3\n  ORDER 20\n\nADD INDEX \"AuditId\" ON \"Audit\" \n  AREA \"Data\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"AuditId\" ASCENDING \n\nUPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Full Name\"\n\nRENAME FIELD \"RepName\" OF \"Salesrep\" TO \"RepTitle\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000439\n",
+    down: Some(
+        "UPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Name\"\n\nRENAME FIELD \"RepTitle\" OF \"Salesrep\" TO \"RepName\"\n\nDROP TABLE \"Audit\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000124\n",
+    ),
+    sections: [
+        MigrationSection {
+            kind: PreDeploy,
+            df: "ADD TABLE \"Audit\"\n  AREA \"Data\"\n  LABEL \"Audit\"\n\nADD FIELD \"AuditId\" OF \"Audit\" AS integer \n  FORMAT \">>>9\"\n  POSITION 2\n  ORDER 10\n  MANDATORY\n\nADD FIELD \"Note\" OF \"Audit\" AS character \n  FORMAT \"x(30)\"\n  POSITION 3\n  ORDER 20\n\nADD INDEX \"AuditId\" ON \"Audit\" \n  AREA \"Data\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"AuditId\" ASCENDING \n\nUPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Full Name\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000387\n",
+        },
+        MigrationSection {
+            kind: PostDeploy,
+            df: "RENAME FIELD \"RepName\" OF \"Salesrep\" TO \"RepTitle\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000054\n",
+        },
+    ],
+    scripts: [
+        MigrationScript {
+            name: "tidy",
+            phase: After,
+            abl: "MESSAGE \"tidy\".\n",
+            generated: false,
+        },
+        MigrationScript {
+            name: "check",
+            phase: Before,
+            abl: "MESSAGE \"check\".\n",
+            generated: false,
+        },
+    ],
+    risks: [
+        Risk {
+            code: "MG001",
+            level: Safe,
+            object: ObjectName {
+                kind: Table,
+                table: None,
+                name: "Audit",
+            },
+            title: "New table.",
+            online: true,
+            recompile: false,
+        },
+        Risk {
+            code: "MG006",
+            level: Safe,
+            object: ObjectName {
+                kind: Field,
+                table: Some(
+                    "Customer",
+                ),
+                name: "Name",
+            },
+            title: "LABEL changes. Online, with a short schema lock.",
+            online: true,
+            recompile: false,
+        },
+        Risk {
+            code: "MG009",
+            level: Caution,
+            object: ObjectName {
+                kind: Field,
+                table: Some(
+                    "Salesrep",
+                ),
+                name: "RepTitle",
+            },
+            title: "Renamed from RepName. Recompile the programs that use it.",
+            online: true,
+            recompile: true,
+        },
+    ],
+    blockers: [],
+    steps: [
+        MigrationStep {
+            name: "Run check",
+            action: Script {
+                name: "check",
+            },
+        },
+        MigrationStep {
+            name: "Load the pre-deploy section",
+            action: Load {
+                section: PreDeploy,
+            },
+        },
+        MigrationStep {
+            name: "Load the post-deploy section",
+            action: Load {
+                section: PostDeploy,
+            },
+        },
+        MigrationStep {
+            name: "Run tidy",
+            action: Script {
+                name: "tidy",
+            },
+        },
+    ],
+}
+Migration {
+    from: Head,
+    to: Draft,
+    renames: [],
+    up: "UPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Name Again\"\n\nADD SEQUENCE \"NextAudit\"\n  INITIAL 1\n  INCREMENT 1\n  CYCLE-ON-LIMIT no\n\nUPDATE FIELD \"ItemName\" OF \"Item\"\n  MANDATORY\n\nDROP TABLE \"Vacation\"\n\nDROP FIELD \"Terms\" OF \"Order\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000231\n",
+    down: Some(
+        "ADD TABLE \"Vacation\"\n  AREA \"Employee\"\n  DESCRIPTION \"The vacation table keeps track of employee vacation time.\"\n  DUMP-NAME \"vacation\"\n\nADD FIELD \"EmpNum\" OF \"Vacation\" AS integer \n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"Emp No\"\n  POSITION 2\n  MAX-WIDTH 4\n  VALEXP \"CAN-FIND(employee WHERE employee.empnum = vacation.empnum)\"\n  VALMSG \"Employee must exist\"\n  HELP \"Please enter the Emp Num.\"\n  ORDER 5\n\nADD FIELD \"StartDate\" OF \"Vacation\" AS date \n  FORMAT \"99/99/9999\"\n  INITIAL ?\n  LABEL \"Start Date\"\n  POSITION 3\n  MAX-WIDTH 4\n  HELP \"Please enter the Start Date.\"\n  ORDER 15\n\nADD FIELD \"EndDate\" OF \"Vacation\" AS date \n  FORMAT \"99/99/9999\"\n  INITIAL ?\n  LABEL \"End Date\"\n  POSITION 4\n  MAX-WIDTH 4\n  HELP \"Please enter the End Date.\"\n  ORDER 25\n\nADD INDEX \"EmpNoStartDate\" ON \"Vacation\" \n  AREA \"Employee\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"EmpNum\" ASCENDING \n  INDEX-FIELD \"StartDate\" ASCENDING \n\nUPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Full Name\"\n\nUPDATE FIELD \"ItemName\" OF \"Item\"\n  NULL-ALLOWED\n\nADD FIELD \"Terms\" OF \"Order\" AS character \n  DESCRIPTION \"This should default to the TERMS specified by the CUSTOMER record.\"\n  FORMAT \"x(20)\"\n  INITIAL \"Net30\"\n  LABEL \"Terms\"\n  POSITION 10\n  MAX-WIDTH 40\n  HELP \"Please enter the terms.\"\n  ORDER 150\n\nDROP SEQUENCE \"NextAudit\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000001294\n",
+    ),
+    sections: [
+        MigrationSection {
+            kind: PreDeploy,
+            df: "UPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Name Again\"\n\nADD SEQUENCE \"NextAudit\"\n  INITIAL 1\n  INCREMENT 1\n  CYCLE-ON-LIMIT no\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000130\n",
+        },
+        MigrationSection {
+            kind: PostDeploy,
+            df: "UPDATE FIELD \"ItemName\" OF \"Item\"\n  MANDATORY\n\nDROP TABLE \"Vacation\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000072\n",
+        },
+        MigrationSection {
+            kind: Offline,
+            df: "DROP FIELD \"Terms\" OF \"Order\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000033\n",
+        },
+    ],
+    scripts: [
+        MigrationScript {
+            name: "export-vacation",
+            phase: Before,
+            abl: "/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"vacation.d\").\nFOR EACH Vacation NO-LOCK:\n  EXPORT STREAM sOut Vacation.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"vacation.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+            generated: true,
+        },
+        MigrationScript {
+            name: "export-order-terms",
+            phase: Before,
+            abl: "/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"Order-Terms.d\").\nFOR EACH Order NO-LOCK:\n  EXPORT STREAM sOut Order.Ordernum Order.Terms.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Order-Terms.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+            generated: true,
+        },
+        MigrationScript {
+            name: "fill-item-itemname",
+            phase: During,
+            abl: "/* Fills the unknown values of Item.ItemName before the field becomes mandatory. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iFailed AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nDISABLE TRIGGERS FOR LOAD OF Item.\n\nFOR EACH bRead NO-LOCK WHERE bRead.ItemName = ?:\n  CREATE ttBatch.\n  ttBatch.rRow = ROWID(bRead).\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      IF bWrite.ItemName = ? THEN\n        bWrite.ItemName = \"\".\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\n  MESSAGE \"Rows done:\" iDone.\nEND PROCEDURE.\n",
+            generated: true,
+        },
+    ],
+    risks: [
+        Risk {
+            code: "MG006",
+            level: Safe,
+            object: ObjectName {
+                kind: Field,
+                table: Some(
+                    "Customer",
+                ),
+                name: "Name",
+            },
+            title: "LABEL changes. Online, with a short schema lock.",
+            online: true,
+            recompile: false,
+        },
+        Risk {
+            code: "MG019",
+            level: Caution,
+            object: ObjectName {
+                kind: Field,
+                table: Some(
+                    "Item",
+                ),
+                name: "ItemName",
+            },
+            title: "The field becomes mandatory. A script fills unknown values first.",
+            online: true,
+            recompile: true,
+        },
+        Risk {
+            code: "MG011",
+            level: DataLoss,
+            object: ObjectName {
+                kind: Field,
+                table: Some(
+                    "Order",
+                ),
+                name: "Terms",
+            },
+            title: "The field and its data are dropped. It runs offline.",
+            online: false,
+            recompile: true,
+        },
+        Risk {
+            code: "MG012",
+            level: DataLoss,
+            object: ObjectName {
+                kind: Table,
+                table: None,
+                name: "Vacation",
+            },
+            title: "The table and its rows are dropped.",
+            online: false,
+            recompile: true,
+        },
+        Risk {
+            code: "MG002",
+            level: Safe,
+            object: ObjectName {
+                kind: Sequence,
+                table: None,
+                name: "NextAudit",
+            },
+            title: "New sequence.",
+            online: true,
+            recompile: false,
+        },
+    ],
+    blockers: [],
+    steps: [
+        MigrationStep {
+            name: "Run export-vacation",
+            action: Script {
+                name: "export-vacation",
+            },
+        },
+        MigrationStep {
+            name: "Run export-order-terms",
+            action: Script {
+                name: "export-order-terms",
+            },
+        },
+        MigrationStep {
+            name: "Load the pre-deploy section",
+            action: Load {
+                section: PreDeploy,
+            },
+        },
+        MigrationStep {
+            name: "Run fill-item-itemname",
+            action: Script {
+                name: "fill-item-itemname",
+            },
+        },
+        MigrationStep {
+            name: "Load the post-deploy section",
+            action: Load {
+                section: PostDeploy,
+            },
+        },
+        MigrationStep {
+            name: "Load the offline section",
+            action: Load {
+                section: Offline,
+            },
+        },
+    ],
+}
+--- files of version 2 ---
+=== out/two/README.md ===
+# Migration
+
+From version 1 to version 2.
+
+## Steps
+
+1. Back up the database.
+2. Run `before/01-check.p`.
+3. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+4. Deploy the new programs.
+5. Load `3-post-deploy.df` with the Data Dictionary.
+6. Run `after/01-tidy.p`.
+7. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG009 Salesrep.RepTitle: Renamed from RepName. Recompile the programs that use it.
+
+=== out/two/migration.json ===
+{
+  "from": {
+    "version": 1
+  },
+  "to": {
+    "version": 2
+  },
+  "renames": [
+    {
+      "object": {
+        "kind": "field",
+        "table": "Salesrep",
+        "name": "RepName"
+      },
+      "new_name": "RepTitle"
+    }
+  ],
+  "up": "ADD TABLE \"Audit\"\n  AREA \"Data\"\n  LABEL \"Audit\"\n\nADD FIELD \"AuditId\" OF \"Audit\" AS integer \n  FORMAT \">>>9\"\n  POSITION 2\n  ORDER 10\n  MANDATORY\n\nADD FIELD \"Note\" OF \"Audit\" AS character \n  FORMAT \"x(30)\"\n  POSITION 3\n  ORDER 20\n\nADD INDEX \"AuditId\" ON \"Audit\" \n  AREA \"Data\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"AuditId\" ASCENDING \n\nUPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Full Name\"\n\nRENAME FIELD \"RepName\" OF \"Salesrep\" TO \"RepTitle\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000439\n",
+  "down": "UPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Name\"\n\nRENAME FIELD \"RepTitle\" OF \"Salesrep\" TO \"RepName\"\n\nDROP TABLE \"Audit\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000124\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "ADD TABLE \"Audit\"\n  AREA \"Data\"\n  LABEL \"Audit\"\n\nADD FIELD \"AuditId\" OF \"Audit\" AS integer \n  FORMAT \">>>9\"\n  POSITION 2\n  ORDER 10\n  MANDATORY\n\nADD FIELD \"Note\" OF \"Audit\" AS character \n  FORMAT \"x(30)\"\n  POSITION 3\n  ORDER 20\n\nADD INDEX \"AuditId\" ON \"Audit\" \n  AREA \"Data\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"AuditId\" ASCENDING \n\nUPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Full Name\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000387\n"
+    },
+    {
+      "kind": "post_deploy",
+      "df": "RENAME FIELD \"RepName\" OF \"Salesrep\" TO \"RepTitle\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000054\n"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "tidy",
+      "phase": "after",
+      "abl": "MESSAGE \"tidy\".\n",
+      "generated": false
+    },
+    {
+      "name": "check",
+      "phase": "before",
+      "abl": "MESSAGE \"check\".\n",
+      "generated": false
+    }
+  ],
+  "risks": [
+    {
+      "code": "MG001",
+      "level": "safe",
+      "object": {
+        "kind": "table",
+        "name": "Audit"
+      },
+      "title": "New table.",
+      "online": true,
+      "recompile": false
+    },
+    {
+      "code": "MG006",
+      "level": "safe",
+      "object": {
+        "kind": "field",
+        "table": "Customer",
+        "name": "Name"
+      },
+      "title": "LABEL changes. Online, with a short schema lock.",
+      "online": true,
+      "recompile": false
+    },
+    {
+      "code": "MG009",
+      "level": "caution",
+      "object": {
+        "kind": "field",
+        "table": "Salesrep",
+        "name": "RepTitle"
+      },
+      "title": "Renamed from RepName. Recompile the programs that use it.",
+      "online": true,
+      "recompile": true
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Run check",
+      "action": {
+        "action": "script",
+        "name": "check"
+      }
+    },
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    },
+    {
+      "name": "Load the post-deploy section",
+      "action": {
+        "action": "load",
+        "section": "post_deploy"
+      }
+    },
+    {
+      "name": "Run tidy",
+      "action": {
+        "action": "script",
+        "name": "tidy"
+      }
+    }
+  ]
+}
+=== out/two/up.df ===
+ADD TABLE "Audit"
+  AREA "Data"
+  LABEL "Audit"
+
+ADD FIELD "AuditId" OF "Audit" AS integer 
+  FORMAT ">>>9"
+  POSITION 2
+  ORDER 10
+  MANDATORY
+
+ADD FIELD "Note" OF "Audit" AS character 
+  FORMAT "x(30)"
+  POSITION 3
+  ORDER 20
+
+ADD INDEX "AuditId" ON "Audit" 
+  AREA "Data"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "AuditId" ASCENDING 
+
+UPDATE FIELD "Name" OF "Customer"
+  LABEL "Full Name"
+
+RENAME FIELD "RepName" OF "Salesrep" TO "RepTitle"
+
+.
+PSC
+cpstream=ISO8859-15
+.
+0000000439
+
+=== out/two/down.df ===
+UPDATE FIELD "Name" OF "Customer"
+  LABEL "Name"
+
+RENAME FIELD "RepTitle" OF "Salesrep" TO "RepName"
+
+DROP TABLE "Audit"
+
+.
+PSC
+cpstream=ISO8859-15
+.
+0000000124
+
+=== out/two/1-pre-deploy.df ===
+ADD TABLE "Audit"
+  AREA "Data"
+  LABEL "Audit"
+
+ADD FIELD "AuditId" OF "Audit" AS integer 
+  FORMAT ">>>9"
+  POSITION 2
+  ORDER 10
+  MANDATORY
+
+ADD FIELD "Note" OF "Audit" AS character 
+  FORMAT "x(30)"
+  POSITION 3
+  ORDER 20
+
+ADD INDEX "AuditId" ON "Audit" 
+  AREA "Data"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "AuditId" ASCENDING 
+
+UPDATE FIELD "Name" OF "Customer"
+  LABEL "Full Name"
+
+.
+PSC
+cpstream=ISO8859-15
+.
+0000000387
+
+=== out/two/3-post-deploy.df ===
+RENAME FIELD "RepName" OF "Salesrep" TO "RepTitle"
+
+.
+PSC
+cpstream=ISO8859-15
+.
+0000000054
+
+=== out/two/before/01-check.p ===
+MESSAGE "check".
+
+=== out/two/after/01-tidy.p ===
+MESSAGE "tidy".
+
+--- files of a plan ---
+=== out/plan/README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Run `before/01-export-vacation.p`.
+3. Run `before/02-export-order-terms.p`.
+4. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+5. Run `during/01-fill-item-itemname.p`.
+6. Deploy the new programs.
+7. Load `3-post-deploy.df` with the Data Dictionary.
+8. Stop the clients. Load `4-offline.df` with the Data Dictionary.
+9. Recompile the programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG019 Item.ItemName: The field becomes mandatory. A script fills unknown values first.
+- MG011 Order.Terms: The field and its data are dropped. It runs offline.
+- MG012 Vacation: The table and its rows are dropped.
+
+=== out/plan/migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "UPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Name Again\"\n\nADD SEQUENCE \"NextAudit\"\n  INITIAL 1\n  INCREMENT 1\n  CYCLE-ON-LIMIT no\n\nUPDATE FIELD \"ItemName\" OF \"Item\"\n  MANDATORY\n\nDROP TABLE \"Vacation\"\n\nDROP FIELD \"Terms\" OF \"Order\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000231\n",
+  "down": "ADD TABLE \"Vacation\"\n  AREA \"Employee\"\n  DESCRIPTION \"The vacation table keeps track of employee vacation time.\"\n  DUMP-NAME \"vacation\"\n\nADD FIELD \"EmpNum\" OF \"Vacation\" AS integer \n  FORMAT \"zzzzzzzzz9\"\n  INITIAL \"0\"\n  LABEL \"Emp No\"\n  POSITION 2\n  MAX-WIDTH 4\n  VALEXP \"CAN-FIND(employee WHERE employee.empnum = vacation.empnum)\"\n  VALMSG \"Employee must exist\"\n  HELP \"Please enter the Emp Num.\"\n  ORDER 5\n\nADD FIELD \"StartDate\" OF \"Vacation\" AS date \n  FORMAT \"99/99/9999\"\n  INITIAL ?\n  LABEL \"Start Date\"\n  POSITION 3\n  MAX-WIDTH 4\n  HELP \"Please enter the Start Date.\"\n  ORDER 15\n\nADD FIELD \"EndDate\" OF \"Vacation\" AS date \n  FORMAT \"99/99/9999\"\n  INITIAL ?\n  LABEL \"End Date\"\n  POSITION 4\n  MAX-WIDTH 4\n  HELP \"Please enter the End Date.\"\n  ORDER 25\n\nADD INDEX \"EmpNoStartDate\" ON \"Vacation\" \n  AREA \"Employee\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"EmpNum\" ASCENDING \n  INDEX-FIELD \"StartDate\" ASCENDING \n\nUPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Full Name\"\n\nUPDATE FIELD \"ItemName\" OF \"Item\"\n  NULL-ALLOWED\n\nADD FIELD \"Terms\" OF \"Order\" AS character \n  DESCRIPTION \"This should default to the TERMS specified by the CUSTOMER record.\"\n  FORMAT \"x(20)\"\n  INITIAL \"Net30\"\n  LABEL \"Terms\"\n  POSITION 10\n  MAX-WIDTH 40\n  HELP \"Please enter the terms.\"\n  ORDER 150\n\nDROP SEQUENCE \"NextAudit\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000001294\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "UPDATE FIELD \"Name\" OF \"Customer\"\n  LABEL \"Name Again\"\n\nADD SEQUENCE \"NextAudit\"\n  INITIAL 1\n  INCREMENT 1\n  CYCLE-ON-LIMIT no\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000130\n"
+    },
+    {
+      "kind": "post_deploy",
+      "df": "UPDATE FIELD \"ItemName\" OF \"Item\"\n  MANDATORY\n\nDROP TABLE \"Vacation\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000072\n"
+    },
+    {
+      "kind": "offline",
+      "df": "DROP FIELD \"Terms\" OF \"Order\"\n\n.\nPSC\ncpstream=ISO8859-15\n.\n0000000033\n"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "export-vacation",
+      "phase": "before",
+      "abl": "/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"vacation.d\").\nFOR EACH Vacation NO-LOCK:\n  EXPORT STREAM sOut Vacation.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"vacation.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "generated": true
+    },
+    {
+      "name": "export-order-terms",
+      "phase": "before",
+      "abl": "/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"Order-Terms.d\").\nFOR EACH Order NO-LOCK:\n  EXPORT STREAM sOut Order.Ordernum Order.Terms.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Order-Terms.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "generated": true
+    },
+    {
+      "name": "fill-item-itemname",
+      "phase": "during",
+      "abl": "/* Fills the unknown values of Item.ItemName before the field becomes mandatory. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iFailed AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nDISABLE TRIGGERS FOR LOAD OF Item.\n\nFOR EACH bRead NO-LOCK WHERE bRead.ItemName = ?:\n  CREATE ttBatch.\n  ttBatch.rRow = ROWID(bRead).\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      IF bWrite.ItemName = ? THEN\n        bWrite.ItemName = \"\".\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\n  MESSAGE \"Rows done:\" iDone.\nEND PROCEDURE.\n",
+      "generated": true
+    }
+  ],
+  "risks": [
+    {
+      "code": "MG006",
+      "level": "safe",
+      "object": {
+        "kind": "field",
+        "table": "Customer",
+        "name": "Name"
+      },
+      "title": "LABEL changes. Online, with a short schema lock.",
+      "online": true,
+      "recompile": false
+    },
+    {
+      "code": "MG019",
+      "level": "caution",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "ItemName"
+      },
+      "title": "The field becomes mandatory. A script fills unknown values first.",
+      "online": true,
+      "recompile": true
+    },
+    {
+      "code": "MG011",
+      "level": "data_loss",
+      "object": {
+        "kind": "field",
+        "table": "Order",
+        "name": "Terms"
+      },
+      "title": "The field and its data are dropped. It runs offline.",
+      "online": false,
+      "recompile": true
+    },
+    {
+      "code": "MG012",
+      "level": "data_loss",
+      "object": {
+        "kind": "table",
+        "name": "Vacation"
+      },
+      "title": "The table and its rows are dropped.",
+      "online": false,
+      "recompile": true
+    },
+    {
+      "code": "MG002",
+      "level": "safe",
+      "object": {
+        "kind": "sequence",
+        "name": "NextAudit"
+      },
+      "title": "New sequence.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Run export-vacation",
+      "action": {
+        "action": "script",
+        "name": "export-vacation"
+      }
+    },
+    {
+      "name": "Run export-order-terms",
+      "action": {
+        "action": "script",
+        "name": "export-order-terms"
+      }
+    },
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    },
+    {
+      "name": "Run fill-item-itemname",
+      "action": {
+        "action": "script",
+        "name": "fill-item-itemname"
+      }
+    },
+    {
+      "name": "Load the post-deploy section",
+      "action": {
+        "action": "load",
+        "section": "post_deploy"
+      }
+    },
+    {
+      "name": "Load the offline section",
+      "action": {
+        "action": "load",
+        "section": "offline"
+      }
+    }
+  ]
+}
+=== out/plan/up.df ===
+UPDATE FIELD "Name" OF "Customer"
+  LABEL "Name Again"
+
+ADD SEQUENCE "NextAudit"
+  INITIAL 1
+  INCREMENT 1
+  CYCLE-ON-LIMIT no
+
+UPDATE FIELD "ItemName" OF "Item"
+  MANDATORY
+
+DROP TABLE "Vacation"
+
+DROP FIELD "Terms" OF "Order"
+
+.
+PSC
+cpstream=ISO8859-15
+.
+0000000231
+
+=== out/plan/down.df ===
+ADD TABLE "Vacation"
+  AREA "Employee"
+  DESCRIPTION "The vacation table keeps track of employee vacation time."
+  DUMP-NAME "vacation"
+
+ADD FIELD "EmpNum" OF "Vacation" AS integer 
+  FORMAT "zzzzzzzzz9"
+  INITIAL "0"
+  LABEL "Emp No"
+  POSITION 2
+  MAX-WIDTH 4
+  VALEXP "CAN-FIND(employee WHERE employee.empnum = vacation.empnum)"
+  VALMSG "Employee must exist"
+  HELP "Please enter the Emp Num."
+  ORDER 5
+
+ADD FIELD "StartDate" OF "Vacation" AS date 
+  FORMAT "99/99/9999"
+  INITIAL ?
+  LABEL "Start Date"
+  POSITION 3
+  MAX-WIDTH 4
+  HELP "Please enter the Start Date."
+  ORDER 15
+
+ADD FIELD "EndDate" OF "Vacation" AS date 
+  FORMAT "99/99/9999"
+  INITIAL ?
+  LABEL "End Date"
+  POSITION 4
+  MAX-WIDTH 4
+  HELP "Please enter the End Date."
+  ORDER 25
+
+ADD INDEX "EmpNoStartDate" ON "Vacation" 
+  AREA "Employee"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "EmpNum" ASCENDING 
+  INDEX-FIELD "StartDate" ASCENDING 
+
+UPDATE FIELD "Name" OF "Customer"
+  LABEL "Full Name"
+
+UPDATE FIELD "ItemName" OF "Item"
+  NULL-ALLOWED
+
+ADD FIELD "Terms" OF "Order" AS character 
+  DESCRIPTION "This should default to the TERMS specified by the CUSTOMER record."
+  FORMAT "x(20)"
+  INITIAL "Net30"
+  LABEL "Terms"
+  POSITION 10
+  MAX-WIDTH 40
+  HELP "Please enter the terms."
+  ORDER 150
+
+DROP SEQUENCE "NextAudit"
+
+.
+PSC
+cpstream=ISO8859-15
+.
+0000001294
+
+=== out/plan/1-pre-deploy.df ===
+UPDATE FIELD "Name" OF "Customer"
+  LABEL "Name Again"
+
+ADD SEQUENCE "NextAudit"
+  INITIAL 1
+  INCREMENT 1
+  CYCLE-ON-LIMIT no
+
+.
+PSC
+cpstream=ISO8859-15
+.
+0000000130
+
+=== out/plan/3-post-deploy.df ===
+UPDATE FIELD "ItemName" OF "Item"
+  MANDATORY
+
+DROP TABLE "Vacation"
+
+.
+PSC
+cpstream=ISO8859-15
+.
+0000000072
+
+=== out/plan/4-offline.df ===
+DROP FIELD "Terms" OF "Order"
+
+.
+PSC
+cpstream=ISO8859-15
+.
+0000000033
+
+=== out/plan/before/01-export-vacation.p ===
+/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. */
+BLOCK-LEVEL ON ERROR UNDO, THROW.
+
+DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.
+ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT
+       cDates = SESSION:DATE-FORMAT.
+SESSION:NUMERIC-FORMAT = "AMERICAN".
+SESSION:DATE-FORMAT = "mdy".
+
+DEFINE VARIABLE iRows AS INT64 NO-UNDO.
+DEFINE STREAM sOut.
+
+OUTPUT STREAM sOut TO VALUE("vacation.d").
+FOR EACH Vacation NO-LOCK:
+  EXPORT STREAM sOut Vacation.
+  iRows = iRows + 1.
+  IF iRows MODULO 10000 = 0 THEN
+    MESSAGE "Rows written:" iRows.
+END.
+OUTPUT STREAM sOut CLOSE.
+MESSAGE "Done:" iRows "rows written to" "vacation.d".
+SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+SESSION:DATE-FORMAT = cDates.
+
+=== out/plan/before/02-export-order-terms.p ===
+/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */
+BLOCK-LEVEL ON ERROR UNDO, THROW.
+
+DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.
+ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT
+       cDates = SESSION:DATE-FORMAT.
+SESSION:NUMERIC-FORMAT = "AMERICAN".
+SESSION:DATE-FORMAT = "mdy".
+
+DEFINE VARIABLE iRows AS INT64 NO-UNDO.
+DEFINE STREAM sOut.
+
+OUTPUT STREAM sOut TO VALUE("Order-Terms.d").
+FOR EACH Order NO-LOCK:
+  EXPORT STREAM sOut Order.Ordernum Order.Terms.
+  iRows = iRows + 1.
+  IF iRows MODULO 10000 = 0 THEN
+    MESSAGE "Rows written:" iRows.
+END.
+OUTPUT STREAM sOut CLOSE.
+MESSAGE "Done:" iRows "rows written to" "Order-Terms.d".
+SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+SESSION:DATE-FORMAT = cDates.
+
+=== out/plan/during/01-fill-item-itemname.p ===
+/* Fills the unknown values of Item.ItemName before the field becomes mandatory. Safe to run again. */
+BLOCK-LEVEL ON ERROR UNDO, THROW.
+
+DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.
+DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.
+ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT
+       cDates = SESSION:DATE-FORMAT.
+SESSION:NUMERIC-FORMAT = "AMERICAN".
+SESSION:DATE-FORMAT = "mdy".
+
+DEFINE TEMP-TABLE ttBatch NO-UNDO
+  FIELD rRow AS ROWID.
+
+DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iDone AS INT64 NO-UNDO.
+DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
+DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+
+DEFINE BUFFER bRead FOR Item.
+DEFINE BUFFER bWrite FOR Item.
+
+DISABLE TRIGGERS FOR LOAD OF Item.
+
+FOR EACH bRead NO-LOCK WHERE bRead.ItemName = ?:
+  CREATE ttBatch.
+  ttBatch.rRow = ROWID(bRead).
+  iSeen = iSeen + 1.
+  IF iSeen MODULO 100 = 0 THEN
+    RUN writeBatch.
+END.
+RUN writeBatch.
+MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
+SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+SESSION:DATE-FORMAT = cDates.
+
+PROCEDURE writeBatch:
+  DO TRANSACTION:
+    FOR EACH ttBatch:
+      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      IF NOT AVAILABLE bWrite THEN
+        NEXT.
+      IF bWrite.ItemName = ? THEN
+        bWrite.ItemName = "".
+      iDone = iDone + 1.
+    END.
+  END.
+  EMPTY TEMP-TABLE ttBatch.
+  MESSAGE "Rows done:" iDone.
+END PROCEDURE.
+
+a missing version: NotFound: There is no version 9.
+a missing export: NotFound: There is no version 9.
+an apply without a database: NotConnected: Connect to a database first.
+too many scripts: Invalid: There are too many scripts.
+scripts of a missing version: NotFound: There is no version 9.

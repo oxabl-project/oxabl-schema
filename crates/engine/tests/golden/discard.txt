@@ -1,0 +1,336 @@
+=== a field that was added ===
+before: None Customer [Some(Added) Field Extra]; 
+answer: Done
+after: no change
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== a field that was removed, between two others ===
+before: None Customer [Some(Removed) Field City]; 
+answer: Done
+after: no change
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== the first field that was removed ===
+before: None Customer [Some(Removed) Field Code]; 
+answer: Done
+after: no change
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== the last field that was removed ===
+before: None Customer [Some(Removed) Field Balance]; 
+answer: Done
+after: no change
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== a field that changed ===
+before: None Customer [Some(Changed) Field Name]; 
+answer: Done
+after: no change
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== a field that was renamed ===
+before: None Customer [Some(Removed) Field Name] [Some(Added) Field Who] [Some(Changed) Index NameIx]; 
+answer: Invalid: Index NameIx uses Who. Discard the index first.
+after: None Customer [Some(Removed) Field Name] [Some(Added) Field Who] [Some(Changed) Index NameIx]; 
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Who" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Who" ASCENDING 
+
+=== a change that is not there ===
+before: None Customer [Some(Changed) Field Name]; 
+answer: NotFound: City has no change to discard.
+after: None Customer [Some(Changed) Field Name]; 
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+  LABEL "Who"
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== an index that was added ===
+before: None Customer [Some(Added) Index CityIx]; 
+answer: Done
+after: no change
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== an index that was removed ===
+before: None Customer [Some(Removed) Index NameIx]; 
+answer: Done
+after: no change
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== an index that changed ===
+before: None Customer [Some(Changed) Index NameIx]; 
+answer: Done
+after: no change
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== an index back that names a removed field ===
+before: None Customer [Some(Removed) Field Name] [Some(Removed) Index NameIx]; 
+answer: Invalid: Index NameIx uses Name. Discard the index first.
+after: None Customer [Some(Removed) Field Name] [Some(Removed) Index NameIx]; 
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+
+=== a field back that an index of the draft needs ===
+before: None Customer [Some(Removed) Field Name] [Some(Removed) Index NameIx]; 
+answer: Done
+after: None Customer [Some(Removed) Index NameIx]; 
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+
+=== a table that was added ===
+before: Some(Added) Memo; 
+answer: Done
+after: no change
+=== a field of a table that was added ===
+before: Some(Added) Memo; 
+answer: NotFound: Text has no change to discard.
+after: Some(Added) Memo; 
+=== a table that was removed ===
+before: Some(Removed) Order; 
+answer: Done
+after: no change
+Order:
+ADD TABLE "Order"
+ADD FIELD "OrderNum" OF "Order" AS integer 
+ADD FIELD "Total" OF "Order" AS decimal 
+ADD INDEX "OrderNum" ON "Order" 
+  UNIQUE
+  INDEX-FIELD "OrderNum" ASCENDING 
+
+=== a field of a table that was removed ===
+before: Some(Removed) Order; 
+answer: NotFound: Total has no change to discard.
+after: Some(Removed) Order; 
+=== a table that was changed ===
+before: Some(Changed) Order; 
+answer: Done
+after: no change
+Order:
+ADD TABLE "Order"
+ADD FIELD "OrderNum" OF "Order" AS integer 
+ADD FIELD "Total" OF "Order" AS decimal 
+ADD INDEX "OrderNum" ON "Order" 
+  UNIQUE
+  INDEX-FIELD "OrderNum" ASCENDING 
+
+=== a sequence that was added ===
+before: Some(Added) NextBill; 
+answer: Done
+after: no change
+=== a sequence that was removed ===
+before: Some(Removed) NextOrder; 
+answer: Done
+after: no change
+=== a sequence that changed ===
+before: Some(Changed) NextOrder; 
+answer: Done
+after: no change
+=== a name that no table has ===
+before: Some(Changed) Order; 
+answer: NotFound: Nowhere has no change to discard.
+after: Some(Changed) Order; 
+=== a field of a table that is not changed ===
+before: Some(Changed) Order; 
+answer: NotFound: Name has no change to discard.
+after: Some(Changed) Order; 
+=== a table that was renamed ===
+before: Some(Renamed) Sale; 
+answer: Done
+after: no change
+Order:
+ADD TABLE "Order"
+ADD FIELD "OrderNum" OF "Order" AS integer 
+ADD FIELD "Total" OF "Order" AS decimal 
+ADD INDEX "OrderNum" ON "Order" 
+  UNIQUE
+  INDEX-FIELD "OrderNum" ASCENDING 
+
+Sale:
+(There is no table Sale.)
+=== a field of a renamed table that was removed ===
+before: Some(Renamed) Client [Some(Removed) Field Code]; 
+answer: Done
+after: Some(Renamed) Client; 
+Client:
+ADD TABLE "Client"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Client" AS character 
+ADD FIELD "CustNum" OF "Client" AS integer 
+ADD FIELD "Name" OF "Client" AS character 
+ADD FIELD "City" OF "Client" AS character 
+ADD FIELD "Balance" OF "Client" AS decimal 
+ADD INDEX "CustNum" ON "Client" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Client" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== a field of a renamed table that was removed in the middle ===
+before: Some(Renamed) Client [Some(Removed) Field City]; 
+answer: Done
+after: Some(Renamed) Client; 
+Client:
+ADD TABLE "Client"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Client" AS character 
+ADD FIELD "CustNum" OF "Client" AS integer 
+ADD FIELD "Name" OF "Client" AS character 
+ADD FIELD "City" OF "Client" AS character 
+ADD FIELD "Balance" OF "Client" AS decimal 
+ADD INDEX "CustNum" ON "Client" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Client" 
+  INDEX-FIELD "Name" ASCENDING 
+
+=== a renamed field, told by a hint ===
+before: None Customer [Some(Renamed) Field Town]; 
+answer: Done
+after: no change
+Customer:
+ADD TABLE "Customer"
+  LABEL "Customer"
+ADD FIELD "Code" OF "Customer" AS character 
+ADD FIELD "CustNum" OF "Customer" AS integer 
+ADD FIELD "Name" OF "Customer" AS character 
+ADD FIELD "City" OF "Customer" AS character 
+ADD FIELD "Balance" OF "Customer" AS decimal 
+ADD INDEX "CustNum" ON "Customer" 
+  UNIQUE
+  INDEX-FIELD "CustNum" ASCENDING 
+ADD INDEX "NameIx" ON "Customer" 
+  INDEX-FIELD "Name" ASCENDING 
+

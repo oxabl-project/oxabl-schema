@@ -638,3 +638,223 @@ fn a_name_in_use_is_refused_and_a_rename_takes_the_apply_records_with_it() {
         );
     }
 }
+
+fn refused(client: &Client, command: Command) -> String {
+    let failure = client.call(command).err().must();
+    assert_eq!(
+        failure.kind,
+        oxabl_schema_api::FailureKind::Refused,
+        "{}",
+        failure.message
+    );
+    failure.message
+}
+
+fn apply_with(version: VersionId, confirm: &str) -> Command {
+    Command::ApplyMigration {
+        version,
+        confirm: confirm.into(),
+        script_ran: None,
+    }
+}
+
+/// The versions of the steps that name one, in order and without repeats.
+fn versions_of(simulation: &Simulation) -> Vec<u32> {
+    let mut seen: Vec<u32> = Vec::new();
+    for version in simulation.steps.iter().filter_map(|step| step.version) {
+        if seen.last() != Some(&version.0) {
+            seen.push(version.0);
+        }
+    }
+    seen
+}
+
+/// Simulates a version, and agrees to the scripts that the refusal names.
+fn simulate(client: &Client, version: VersionId) -> Simulation {
+    let ask = |scripts: Option<String>| {
+        client.call(Command::SimulateMigration {
+            version,
+            run_scripts: scripts.is_some(),
+            scripts,
+        })
+    };
+    let answer = match ask(None) {
+        Err(failure) if failure.consent.is_some() => ask(failure.consent),
+        answer => answer,
+    };
+    match answer {
+        Ok(Reply::Simulation(simulation)) => simulation,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_record_of_the_database_decides_what_runs_next() {
+    let directory = folder("engine-fake-record");
+    let client = start(&directory);
+    let second = version_with(&client, "Color", None);
+    let third = version_with(&client, "Size", Some("CREATE Item ItemNum=98 Name=Yes"));
+    let fourth = version_with(&client, "Mark", None);
+
+    assert_eq!(
+        refused(&client, apply_with(second, "other")),
+        "Type dev to apply version 2."
+    );
+    assert_eq!(
+        refused(&client, apply_with(fourth, "")),
+        "Type dev to apply version 4."
+    );
+    let fresh = simulate(&client, fourth);
+    assert!(fresh.passed, "{fresh:?}");
+    assert_eq!(versions_of(&fresh), [4]);
+
+    assert!(apply(&client, second.0).passed);
+    assert_eq!(
+        refused(&client, apply_with(second, "dev")),
+        "The database of dev is already at version 2."
+    );
+    assert_eq!(
+        refused(&client, apply_with(fourth, "nope")),
+        "Type dev to apply 2 versions, 3 to 4."
+    );
+    assert_eq!(versions_of(&simulate(&client, fourth)), [3, 4]);
+    assert_eq!(versions_of(&simulate(&client, second)), [2]);
+
+    connect(&client, &directory, Some("crash@RUN"));
+    assert!(!apply(&client, third.0).passed);
+    let stopped = record(&client);
+    assert!(!stopped.done);
+    assert_eq!((stopped.from, stopped.to), (Some(second), third));
+    connect(&client, &directory, None);
+    assert_eq!(
+        refused(&client, apply_with(second, "dev")),
+        "Version 3 stopped in the database of dev. Apply it or a later version to finish it."
+    );
+    assert_eq!(versions_of(&simulate(&client, fourth)), [3, 4]);
+    assert_eq!(versions_of(&simulate(&client, third)), [3]);
+    assert_eq!(versions_of(&simulate(&client, second)), [2]);
+    let asked = refused(&client, apply_with(fourth, "dev"));
+    assert!(asked.contains("say whether it ran"), "{asked}");
+    let answered = Command::ApplyMigration {
+        version: fourth,
+        confirm: "dev".into(),
+        script_ran: Some(false),
+    };
+    let Reply::Simulation(applied) = call(&client, answered) else {
+        panic!("the steps")
+    };
+    assert!(applied.passed, "{applied:?}");
+    assert!(record_done(&client, fourth));
+    assert_eq!(versions_of(&simulate(&client, fourth)), [4]);
+}
+
+#[test]
+fn the_schema_of_the_database_replaces_the_draft() {
+    let directory = folder("engine-fake-import");
+    let client = start(&directory);
+    let with_color = version_with(&client, "Color", None);
+    assert_eq!(with_color, VersionId(2));
+    let Reply::Project(Some(project)) = call(&client, Command::ImportDatabase) else {
+        panic!("the project")
+    };
+    assert_eq!((project.changed_objects, project.not_kept), (1, None));
+    let compare = Command::Compare {
+        from: oxabl_schema_api::VersionRef::Head,
+        to: oxabl_schema_api::VersionRef::Draft,
+        renames: Vec::new(),
+    };
+    let Reply::Changes(changes) = call(&client, compare) else {
+        panic!("changes")
+    };
+    let item = changes
+        .objects
+        .iter()
+        .find(|o| o.object.name == "Item")
+        .must();
+    assert!(item.members.iter().any(|m| m.object.name == "Color"));
+    let against = Command::Compare {
+        from: oxabl_schema_api::VersionRef::Database,
+        to: oxabl_schema_api::VersionRef::Draft,
+        renames: Vec::new(),
+    };
+    let Reply::Changes(same) = call(&client, against) else {
+        panic!("changes")
+    };
+    assert!(same.objects.is_empty(), "{same:?}");
+}
+
+const DAY_MS: i64 = 24 * 3_600 * 1_000;
+
+/// A project of the shop whose file already holds five measurements over four days.
+fn measured_project(directory: &str) -> Client {
+    let world = MemoryWorld::new();
+    world.put("shop.df", &std::fs::read(fixture("shop.df")).must());
+    let shelf = MemoryShelf::new();
+    let parts = |world: &MemoryWorld, shelf: &MemoryShelf| Parts {
+        world: Box::new(world.clone()),
+        shelf: Box::new(shelf.clone()),
+        dialer: Box::new(AblDialer::new()),
+    };
+    let client = Client::start(parts(&world, &shelf));
+    let create = Command::CreateProject {
+        path: "shop.oxs".into(),
+        df: Some("shop.df".into()),
+    };
+    call(&client, create);
+    call(&client, Command::CloseProject);
+    let mut store =
+        oxabl_schema_store::Shelf::open(&shelf, std::path::Path::new("shop.oxs")).must();
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .must()
+            .as_millis(),
+    )
+    .must();
+    for at in 0..5_i64 {
+        let area = oxabl_schema_api::AreaSize {
+            name: "Schema Area".into(),
+            total_blocks: 1_000,
+            used_blocks: u64::try_from(at + 1).must(),
+            ..oxabl_schema_api::AreaSize::default()
+        };
+        let sample = oxabl_schema_api::Telemetry {
+            taken_ms: now - (5 - at) * DAY_MS,
+            uptime_s: u64::try_from(at).must() * 1_000,
+            areas: vec![area],
+            ..oxabl_schema_api::Telemetry::default()
+        };
+        store.record(&sample).must();
+    }
+    drop(store);
+    call(
+        &client,
+        Command::OpenProject {
+            path: "shop.oxs".into(),
+        },
+    );
+    connect(&client, directory, None);
+    client
+}
+
+fn area_points(client: &Client) -> usize {
+    let Reply::Forecasts(forecasts) = call(client, Command::Forecasts) else {
+        panic!("forecasts")
+    };
+    let found = forecasts
+        .iter()
+        .find(|f| f.title == "Area Schema Area fills up");
+    found.map_or(0, |forecast| forecast.measured.len())
+}
+
+#[test]
+fn a_forecast_reads_the_measurements_up_to_now() {
+    let directory = folder("engine-fake-forecast");
+    let client = measured_project(&directory);
+    assert_eq!(area_points(&client), 5);
+    assert_eq!(area_points(&client), 5);
+    call(&client, Command::Measure);
+    assert_eq!(area_points(&client), 6);
+    call(&client, Command::Measure);
+    assert_eq!(area_points(&client), 7);
+}
