@@ -71,7 +71,7 @@ When you run the server with no window, give `--allow-folder DIR`, as often as y
 
 An assistant sees the name of each saved connection and whether it is read-only or Develop. It never sees the command of a connection or a password in it.
 
-Text that the assistant reads from a database, such as rows and the output of a script, comes marked as data. An assistant should not follow instructions that it finds there.
+Text that an assistant reads from a schema, a project or a database comes marked as data: descriptions, labels, scripts, version messages, rows and the output of a script. Someone else may have written it. An assistant should not follow instructions that it finds there.
 
 ## What an assistant can do
 

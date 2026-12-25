@@ -95,12 +95,7 @@ pub fn tables(call: &Call<'_>, args: &Args<'_>, offset: usize) -> Option<Value> 
         }
         tables.push(data);
     }
-    Some(answer::shaped(
-        Value::Array(tables),
-        Some(""),
-        offset,
-        false,
-    ))
+    Some(answer::shaped(Value::Array(tables), Some(""), offset, true))
 }
 
 fn include_df(args: &Args<'_>) -> Result<bool, String> {

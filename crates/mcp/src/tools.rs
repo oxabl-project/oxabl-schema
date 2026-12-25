@@ -66,8 +66,9 @@ struct Tool {
     build: Option<Build>,
     /// The list in the answer that pages, as a JSON pointer.
     list: Option<&'static str>,
-    /// Whether the answer holds text from a database.
-    database_text: bool,
+    /// Whether the answer can hold text that the app did not write: from a schema, a
+    /// project, a script or a database.
+    outside_text: bool,
 }
 
 pub(crate) struct Args<'a>(&'a Map<String, Value>);
@@ -120,7 +121,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
         params: &[],
         build: None,
         list: None,
-        database_text: false,
+        outside_text: true,
     }
 }
 
@@ -141,8 +142,8 @@ const fn pages(mut tool: Tool, list: &'static str) -> Tool {
     tool
 }
 
-const fn database_text(mut tool: Tool) -> Tool {
-    tool.database_text = true;
+const fn own_text(mut tool: Tool) -> Tool {
+    tool.outside_text = false;
     tool
 }
 
@@ -417,7 +418,7 @@ const READ_TOOLS: [Tool; 17] = [
         &[],
         |_| Ok(Command::Forecasts),
     ),
-    database_text(pages(
+    pages(
         reads(
             tool(
                 "history",
@@ -449,7 +450,7 @@ const READ_TOOLS: [Tool; 17] = [
             },
         ),
         "",
-    )),
+    ),
     reads(
         tool(
             "connection_state",
@@ -460,7 +461,7 @@ const READ_TOOLS: [Tool; 17] = [
         &[],
         |_| Ok(Command::ConnectionState),
     ),
-    reads(
+    own_text(reads(
         tool(
             "store_stats",
             "Project file size",
@@ -468,7 +469,7 @@ const READ_TOOLS: [Tool; 17] = [
         ),
         &[],
         |_| Ok(Command::StoreStats),
-    ),
+    )),
     tool(
         "guide",
         "User guide",
@@ -864,7 +865,7 @@ const DATABASE_TOOLS: [Tool; 11] = [
         Switch::Database,
         Effect::Write,
     ),
-    database_text(needs(
+    needs(
         reads(
             tool(
                 "measure",
@@ -879,7 +880,7 @@ const DATABASE_TOOLS: [Tool; 11] = [
         ),
         Switch::Database,
         Effect::Write,
-    )),
+    ),
     needs(
         reads(
             tool(
@@ -894,7 +895,7 @@ const DATABASE_TOOLS: [Tool; 11] = [
         Switch::EditAndDatabase,
         Effect::Destructive,
     ),
-    database_text(needs(
+    needs(
         reads(
             tool(
                 "simulate_migration",
@@ -913,8 +914,8 @@ const DATABASE_TOOLS: [Tool; 11] = [
         ),
         Switch::Database,
         Effect::Write,
-    )),
-    database_text(needs(
+    ),
+    needs(
         reads(
             tool(
                 "apply_migration",
@@ -935,8 +936,8 @@ const DATABASE_TOOLS: [Tool; 11] = [
         ),
         Switch::Database,
         Effect::Destructive,
-    )),
-    database_text(needs(
+    ),
+    needs(
         reads(
             tool(
                 "end_apply",
@@ -955,8 +956,8 @@ const DATABASE_TOOLS: [Tool; 11] = [
         ),
         Switch::EditAndDatabase,
         Effect::Destructive,
-    )),
-    database_text(needs(
+    ),
+    needs(
         reads(
             tool(
                 "run_abl",
@@ -974,8 +975,8 @@ const DATABASE_TOOLS: [Tool; 11] = [
         ),
         Switch::Database,
         Effect::Destructive,
-    )),
-    database_text(needs(
+    ),
+    needs(
         reads(
             tool(
                 "rows",
@@ -1014,8 +1015,8 @@ const DATABASE_TOOLS: [Tool; 11] = [
         ),
         Switch::Rows,
         Effect::Read,
-    )),
-    database_text(needs(
+    ),
+    needs(
         reads(
             tool(
                 "search_rows",
@@ -1044,7 +1045,7 @@ const DATABASE_TOOLS: [Tool; 11] = [
         ),
         Switch::Rows,
         Effect::Read,
-    )),
+    ),
 ];
 
 fn rows_command(args: &Args<'_>) -> Result<Command, String> {
@@ -1256,7 +1257,7 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
         return Ok(Some(answer::error("invalid", &message)));
     }
     let list = tool.list;
-    Ok(Some(answer::shaped(data, list, offset, tool.database_text)))
+    Ok(Some(answer::shaped(data, list, offset, tool.outside_text)))
 }
 
 /// What the model can do about a failure.
