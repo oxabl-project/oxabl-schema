@@ -468,7 +468,7 @@ const READ_TOOLS: [Tool; 17] = [
     ),
 ];
 
-const EDIT_TOOLS: [Tool; 16] = [
+const EDIT_TOOLS: [Tool; 17] = [
     needs(
         reads(
             tool(
@@ -640,6 +640,30 @@ const EDIT_TOOLS: [Tool; 16] = [
                 Ok(Command::ExportDf {
                     version: args.version("version", VersionRef::Draft)?,
                     path: args.text("path")?,
+                })
+            },
+        ),
+        Switch::Edit,
+        Effect::Destructive,
+    ),
+    needs(
+        reads(
+            tool(
+                "export_report",
+                "Export a report",
+                "Writes a version as one HTML page with its tables, fields, indexes and joins. \
+                 Replaces the file if it is there, but never a project.",
+            ),
+            &[
+                param("path", Kind::Text, "The path of the file to write."),
+                optional("version", Kind::Version, "Default: draft."),
+                optional("findings", Kind::Flag, "Add the findings. Default: false."),
+            ],
+            |args| {
+                Ok(Command::ExportReport {
+                    version: args.version("version", VersionRef::Draft)?,
+                    path: args.text("path")?,
+                    findings: args.parsed::<bool>("findings")?,
                 })
             },
         ),
@@ -1042,6 +1066,7 @@ fn tool_of(command: &Command) -> Option<&'static str> {
         Command::ImportDf { .. } => "import_df",
         Command::ImportDatabase => "import_database",
         Command::ExportDf { .. } => "export_df",
+        Command::ExportReport { .. } => "export_report",
         Command::Commit { .. } => "commit_version",
         Command::Versions => "versions",
         Command::ObjectHistory { .. } => "object_history",

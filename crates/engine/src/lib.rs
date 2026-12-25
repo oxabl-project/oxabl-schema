@@ -19,6 +19,7 @@ mod migration;
 mod project;
 mod reads;
 mod real;
+mod report;
 mod schema;
 #[cfg(feature = "test-support")]
 pub mod synthetic;

@@ -183,6 +183,11 @@ impl SchemaSide {
             Command::ImportDf { path } => self.import_df(path, events),
             Command::ImportDatabase => self.import_database(events),
             Command::ExportDf { version, path } => self.export_df(version, path),
+            Command::ExportReport {
+                version,
+                path,
+                findings,
+            } => self.export_report(version, path, *findings),
             Command::Commit { message, tag } => self.commit(message, tag.as_deref(), events),
             Command::Versions => Ok(Reply::Versions(self.work()?.store().versions())),
             Command::ObjectHistory {

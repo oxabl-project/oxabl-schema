@@ -48,6 +48,8 @@ Usage:
   oxabl-schema check FILE             List the findings. Exit 1 on a problem.
   oxabl-schema import PROJECT DF      Put a .df file in the working copy of a project.
   oxabl-schema export PROJECT OUT.df [--version V]
+  oxabl-schema report FILE OUT.html [--version V] [--findings]
+                                      Write the schema as one web page.
   oxabl-schema log PROJECT            List the versions.
   oxabl-schema commit PROJECT -m MESSAGE [--tag TAG]
 
@@ -80,9 +82,8 @@ pub fn run(arguments: &[OsString]) -> Outcome {
         }
         "serve" => parse(rest).and_then(|args| serve(&args)),
         "mcp-stdio" => parse(rest).and_then(|args| stdio(&args)),
-        "summary" | "diff" | "migrate" | "check" | "import" | "export" | "log" | "commit" => {
-            parse(rest).and_then(|args| one_shot(&command, &args))
-        }
+        "summary" | "diff" | "migrate" | "check" | "import" | "export" | "report" | "log"
+        | "commit" => parse(rest).and_then(|args| one_shot(&command, &args)),
         other if other.starts_with('-') => Err(format!("{other} is not an option.")),
         _ => return Outcome::Window(Some(PathBuf::from(first))),
     };
@@ -103,6 +104,7 @@ fn one_shot(command: &str, args: &Arguments) -> Result<u8, String> {
         "check" => check(args),
         "import" => import(args),
         "export" => export(args),
+        "report" => report(args),
         "log" => log(args),
         _ => commit(args),
     }
@@ -132,6 +134,8 @@ fn parse(raw: &[OsString]) -> Result<Arguments, String> {
     while let Some(word) = words.next() {
         if word == "--json" {
             args.json = true;
+        } else if word == "--findings" {
+            args.options.push((word, String::new()));
         } else if VALUED.contains(&word.as_str()) {
             let value = words
                 .next()
@@ -576,6 +580,28 @@ fn export(args: &Arguments) -> Result<u8, String> {
         Command::ExportDf {
             version,
             path: files[1].clone(),
+        },
+    )?;
+    if args.json {
+        print_json(&[&files[1]])?;
+    } else {
+        println!("{}", files[1]);
+    }
+    Ok(EXIT_OK)
+}
+
+fn report(args: &Arguments) -> Result<u8, String> {
+    let files = args.files(2, "report FILE OUT.html [--version V] [--findings]")?;
+    let client = open(&files[0])?;
+    let version = args
+        .option("--version")
+        .map_or(VersionRef::Draft, oxabl_schema_mcp::version_ref);
+    call(
+        &client,
+        Command::ExportReport {
+            version,
+            path: files[1].clone(),
+            findings: args.option("--findings").is_some(),
         },
     )?;
     if args.json {

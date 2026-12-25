@@ -60,6 +60,15 @@ pub enum Command {
         version: VersionRef,
         path: String,
     },
+    /// Writes a schema as one HTML page that needs no other file and no
+    /// network. It holds the tables with their fields, indexes and joins, and
+    /// the findings when `findings` is set. Replaces the file, never a project.
+    ExportReport {
+        version: VersionRef,
+        path: String,
+        #[serde(default)]
+        findings: bool,
+    },
     Commit {
         message: String,
         tag: Option<String>,

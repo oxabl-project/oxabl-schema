@@ -207,3 +207,88 @@ fn mistakes_exit_with_2_and_say_why() {
         assert!(error.starts_with("oxabl-schema: "), "{args:?}: {error}");
     }
 }
+
+/// A schema whose names, labels and descriptions are markup.
+const HOSTILE: &str = r#"ADD TABLE "Thing<script>alert(1)</script>"
+  AREA "Schema Area"
+  LABEL "<img src=x onerror=alert(2)>"
+  DESCRIPTION "</title><script>alert(3)</script>"
+  DUMP-NAME "thing"
+
+ADD FIELD "Code" OF "Thing<script>alert(1)</script>" AS character
+  FORMAT "x(8)"
+  INITIAL ?
+  LABEL """><svg onload=alert(4)>"
+  DESCRIPTION "&lt;b&gt; & <b>bold</b>"
+  POSITION 2
+  MANDATORY
+  ORDER 10
+
+ADD INDEX "Code" ON "Thing<script>alert(1)</script>"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Code" ASCENDING
+
+.
+"#;
+
+#[test]
+fn a_report_is_one_safe_page_and_never_replaces_a_project() {
+    let folder = folder("report");
+    std::fs::write(folder.join("hostile.df"), HOSTILE).must("the hostile .df");
+    let report = run(&folder, &["report", "hostile.df", "hostile.html"]);
+    assert_eq!(
+        report.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&report.stderr)
+    );
+    let page = std::fs::read_to_string(folder.join("hostile.html")).must("the report");
+    for markup in ["<script", "<img", "<svg", "</title><", "<b>"] {
+        let at = page.find(markup);
+        assert!(at.is_none(), "{markup} is in the page at {at:?}");
+    }
+    assert!(page.contains("Thing&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(page.contains("&lt;img src=x onerror=alert(2)&gt;"));
+    for network in ["<iframe", "http:", "https:", "<link", "@import", "url("] {
+        assert!(!page.contains(network), "{network} is in the page");
+    }
+
+    let with = run(&folder, &["report", &sports(), "sports.html", "--findings"]);
+    assert_eq!(with.status.code(), Some(0));
+    let page = std::fs::read_to_string(folder.join("sports.html")).must("the report");
+    assert!(page.contains("prefers-color-scheme:dark"));
+    assert!(page.contains("@media print"));
+    assert!(page.contains("id=\"findings\""));
+    assert!(page.contains("Customer"));
+    let plain = run(&folder, &["report", &sports(), "plain.html"]);
+    assert_eq!(plain.status.code(), Some(0));
+    let page = std::fs::read_to_string(folder.join("plain.html")).must("the report");
+    assert!(
+        !page.contains("id=\"findings\""),
+        "findings only on request"
+    );
+
+    let import = run(&folder, &["import", "shop.oxs", &shop()]);
+    assert_eq!(import.status.code(), Some(0));
+    let before = std::fs::read(folder.join("shop.oxs")).must("the project");
+    std::fs::copy(folder.join("shop.oxs"), folder.join("copy.bin")).must("a copy");
+    for target in ["shop.oxs", "copy.bin"] {
+        let refused = run(&folder, &["report", "shop.oxs", target]);
+        assert_eq!(refused.status.code(), Some(2), "{target}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("is a project file"),
+            "{}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+    }
+    assert_eq!(
+        std::fs::read(folder.join("shop.oxs")).must("the project"),
+        before
+    );
+    assert_eq!(
+        std::fs::read(folder.join("copy.bin")).must("the copy"),
+        before
+    );
+}
