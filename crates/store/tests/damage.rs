@@ -426,6 +426,13 @@ fn many_like_tables_take_little_room() {
         stats.file_bytes,
         stats.full_bytes
     );
+    assert_eq!((stats.versions, stats.objects), (1, 400));
+    let layer = store.versions()[0].layer_bytes;
+    assert!(
+        layer > 0 && layer <= stats.file_bytes,
+        "{layer} of {}",
+        stats.file_bytes
+    );
 }
 
 /// A schema of `tables` tables that differ in little but their names.
