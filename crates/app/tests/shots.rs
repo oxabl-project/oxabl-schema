@@ -168,6 +168,11 @@ fn main() {
         cx.set_reduce_motion(true);
     });
     let started = Instant::now();
+    if std::env::args().any(|a| a == "--screens") {
+        screens_part(&mut run);
+        println!("done in {} ms", started.elapsed().as_millis());
+        return;
+    }
     if std::env::args().any(|a| a == "--overview") {
         overview_part(&mut run);
         println!("done in {} ms", started.elapsed().as_millis());
@@ -180,6 +185,7 @@ fn main() {
     }
     states(&mut run);
     overview_part(&mut run);
+    screens_part(&mut run);
     second_part(&mut run);
     third_part(&mut run);
     choose_part(&mut run);
@@ -409,4 +415,65 @@ fn overview_part(run: &mut Run) {
     run.shot(handle, "overview-long-names");
     run.select(&shell, "customer-shipping-address-history-archive-03");
     run.shot(handle, "long-names-light");
+}
+
+fn edit(run: &mut Run, shell: &Entity<Shell>, edits: Vec<oxabl_schema_api::Edit>) {
+    run.cx.update(|cx| {
+        let session = shell.read(cx).session().clone();
+        session.update(cx, |s, cx| s.edit(edits, cx));
+    });
+    run.settle();
+}
+
+fn field(table: &str, name: &str) -> oxabl_schema_api::ObjectName {
+    oxabl_schema_api::ObjectName {
+        kind: oxabl_schema_api::ObjectKind::Field,
+        table: Some(table.into()),
+        name: name.into(),
+    }
+}
+
+fn screens_part(run: &mut Run) {
+    use oxabl_schema_api::Edit;
+    for (width, height, tag) in [(1280., 800., "1280"), (800., 600., "800")] {
+        let (handle, shell) = run.open(size(px(width), px(height)), SP2K);
+        run.create(&shell);
+        edit(
+            run,
+            &shell,
+            vec![Edit::Remove {
+                object: field("Customer", "Address2"),
+            }],
+        );
+        run.cx.update(|cx| {
+            let session = shell.read(cx).session().clone();
+            session.update(cx, |s, cx| {
+                s.commit("Drop the second address".into(), None, cx)
+            });
+        });
+        run.settle();
+        edit(
+            run,
+            &shell,
+            vec![Edit::Rename {
+                object: field("Customer", "Phone"),
+                new_name: "PhoneNumber".into(),
+            }],
+        );
+        run.act(handle, |window, cx| window.click("go-changes", cx));
+        run.shot(handle, &format!("changes-{tag}-light"));
+        run.dark(true);
+        run.shot(handle, &format!("changes-{tag}-dark"));
+        run.dark(false);
+        run.act(handle, |window, cx| window.click("go-versions", cx));
+        run.shot(handle, &format!("versions-{tag}-light"));
+        run.act(handle, |window, cx| window.click("go-migration", cx));
+        for _ in 0..10 {
+            run.settle();
+        }
+        run.shot(handle, &format!("migration-{tag}-light"));
+        run.dark(true);
+        run.shot(handle, &format!("migration-{tag}-dark"));
+        run.dark(false);
+    }
 }

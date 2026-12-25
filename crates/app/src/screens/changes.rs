@@ -553,6 +553,36 @@ fn newest_name(top: &ObjectChange, member: Option<&ObjectChange>) -> Option<Obje
     }
 }
 
+/// A rename as words with an arrow drawn between the names, since the arrow
+/// of the text font is too small to read.
+fn rename_words(lead: &str, old: &str, new: &str, look: &Look) -> impl IntoElement + use<> {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(look.grid(1))
+        .overflow_hidden()
+        .child(
+            div()
+                .flex_none()
+                .child(SharedString::from(lead.to_string())),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(old.to_string())),
+        )
+        .child(gpui_kit::component::Icon::new(IconName::ArrowRight).size(look.grid(3)))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(new.to_string())),
+        )
+}
+
 fn shown_name(object: &ObjectChange) -> String {
     match &object.old_name {
         Some(old) => format!("{old} → {}", object.object.name),
@@ -772,13 +802,12 @@ impl ChangesScreen {
             .items_center()
             .gap(look.grid(2))
             .text_sm()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(SharedString::from(text.clone())),
-            )
+            .child(rename_words(
+                question,
+                &hint.object.name,
+                &hint.new_name,
+                &look,
+            ))
             .child(
                 Button::new(ElementId::NamedInteger("rename-yes".into(), at as u64))
                     .small()
@@ -810,13 +839,12 @@ impl ChangesScreen {
             .gap(look.grid(2))
             .text_sm()
             .text_color(look.c(|p| p.text_muted))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(SharedString::from(text.clone())),
-            )
+            .child(rename_words(
+                "Renamed:",
+                &hint.object.name,
+                &hint.new_name,
+                &look,
+            ))
             .child(
                 Button::new(ElementId::NamedInteger("rename-undo".into(), at as u64))
                     .small()
