@@ -19,7 +19,8 @@ use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, base::Root, px, size,
+    AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, ScrollDelta, base::Root,
+    point, px, size,
 };
 use oxabl_schema_api::{Access, AttributeEdit, Command, Connection, Edit, ObjectKind, ObjectName, RowQuery};
 use oxabl_schema_app::session::Selected;
@@ -125,11 +126,17 @@ impl Run {
             })
             .sure();
         self.settle();
-        Window {
+        let window = Window {
             handle: handle.into(),
             shell: shell.sure(),
             client,
-        }
+        };
+        self.act(&window, |w, cx| {
+            if w.try_find("not-kept-hide").is_some() {
+                w.click("not-kept-hide", cx);
+            }
+        });
+        window
     }
 
     fn settle(&mut self) {
@@ -329,6 +336,8 @@ fn start_and_schema(run: &mut Run) {
     run.act(&window, |w, cx| w.click("go-settings", cx));
     run.pair(&window, "settings");
 
+    assistants(run);
+
     let window = run.open(Some(SP2K));
     run.select(&window, "Customer");
     run.pair(&window, "schema");
@@ -346,6 +355,29 @@ fn start_and_schema(run: &mut Run) {
     run.act(&window, |w, cx| w.press("escape", cx));
     run.act(&window, |w, cx| w.click("go-diagram", cx));
     run.pair(&window, "diagram");
+}
+
+/// Settings while the server runs, with the switches and the folders of an assistant.
+fn assistants(run: &mut Run) {
+    let settings = run.directory.join("config").join("settings.json");
+    std::fs::create_dir_all(settings.parent().sure()).sure();
+    std::fs::write(&settings, r#"{"mcp_folders": ["/tmp", "/home/you/old-schemas"]}"#).sure();
+    let window = run.open(Some(SP2K));
+    run.act(&window, |w, cx| w.click("go-settings", cx));
+    run.act(&window, |w, cx| w.click("mcp-on", cx));
+    run.act(&window, |w, cx| {
+        for _ in 0..40 {
+            w.render_frame(cx);
+            let input = w.find("mcp-folder-input").bounds();
+            if input.origin.y + input.size.height < px(720.) {
+                break;
+            }
+            let up = ScrollDelta::Pixels(point(px(0.), px(-100.)));
+            w.scroll("settings", up, cx);
+        }
+    });
+    run.pair(&window, "settings-folders");
+    std::fs::remove_file(&settings).sure();
 }
 
 fn versions(run: &mut Run) {

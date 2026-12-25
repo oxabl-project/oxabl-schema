@@ -36,6 +36,7 @@ static ENDPOINT: LazyLock<Endpoint> = LazyLock::new(|| {
             edit: true,
             database: true,
             rows: true,
+            programs: true,
         },
     };
     match Endpoint::new(client, options) {
