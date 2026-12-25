@@ -245,12 +245,18 @@ fn test_job(packages: &Packages) -> Job {
 }
 
 /// The tests of the app with the driver, in a real window: under Xvfb with Mesa's software
-/// Vulkan on Linux, on the desktop of the runner on Windows.
-/// The tests of the app with the driver, in a real window: under Xvfb with Mesa's software
 /// Vulkan on Linux, on the desktop of the runner on Windows. On Linux the screenshots of the main
 /// screens go to `<target>/xtask-ci/shots`.
 fn e2e_job(target: &Path) -> Job {
-    let test = ["test", "--locked", "-p", APP, "--features", "driver"];
+    let test = [
+        "test",
+        "--locked",
+        "--no-fail-fast",
+        "-p",
+        APP,
+        "--features",
+        "driver",
+    ];
     if cfg!(windows) {
         return Job {
             name: "e2e",
@@ -333,7 +339,8 @@ fn docs_job(target: &Path) -> Job {
     }
 }
 
-/// On Windows a native check; elsewhere `cargo xwin`, which brings the Windows SDK.
+/// On Windows a native check and the tests of every crate but the app, which run in `e2e`;
+/// elsewhere `cargo xwin`, which brings the Windows SDK and runs nothing.
 fn windows_job(packages: &Packages) -> Job {
     let mut steps = Vec::new();
     let args = package_args(packages, &["xtask"]);
@@ -361,6 +368,13 @@ fn windows_job(packages: &Packages) -> Job {
                 name: WINDOWS_TARGET,
             })
         });
+    }
+    let tested = package_args(packages, &["xtask", APP]);
+    if cfg!(windows) && !tested.is_empty() {
+        let command = Command::cargo(&["test", "--locked", "--no-fail-fast"])
+            .with_args(vec!["--target".into(), WINDOWS_TARGET.into()])
+            .with_args(tested);
+        steps.push(step("tests on Windows", command));
     }
     Job {
         name: "windows",
