@@ -292,3 +292,31 @@ fn a_report_is_one_safe_page_and_never_replaces_a_project() {
         before
     );
 }
+
+/// An import whose last save fails is an error, not a silent loss. The file
+/// size limit makes every write to the project fail with "File too large".
+#[cfg(unix)]
+#[test]
+fn an_import_whose_save_fails_at_the_end_exits_with_an_error() {
+    let folder = folder("import-save");
+    let first = run(&folder, &["import", "shop.oxs", &shop()]);
+    assert_eq!(first.status.code(), Some(0));
+    let before = std::fs::read(folder.join("shop.oxs")).must("the project");
+
+    let limited = Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
+        .arg(env!("CARGO_BIN_EXE_oxabl-schema"))
+        .args(["import", "shop.oxs", &sports()])
+        .env("XDG_CONFIG_HOME", folder.join("config"))
+        .env("HOME", &folder)
+        .current_dir(&folder)
+        .output()
+        .must("the program runs");
+    assert_eq!(limited.status.code(), Some(2), "{limited:?}");
+    let said = String::from_utf8_lossy(&limited.stderr);
+    assert!(said.contains("could not be saved"), "{said}");
+    assert_eq!(
+        std::fs::read(folder.join("shop.oxs")).must("the project"),
+        before
+    );
+}

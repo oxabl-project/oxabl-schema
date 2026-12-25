@@ -451,6 +451,17 @@ impl DiagramScreen {
             .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
     }
 
+    fn note_line(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let note = self.note.clone()?;
+        Some(
+            caption(note.clone(), cx)
+                .id("diagram-note")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(SharedString::from(note)),
+        )
+    }
+
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = *Look::global(cx);
         let neighbours = self.mode_button(Mode::Neighbours, cx);
@@ -501,7 +512,7 @@ impl DiagramScreen {
                 ),
             )
             .child(div().flex_1())
-            .children(self.note.clone().map(|n| caption(n, cx)))
+            .children(self.note_line(cx))
             .child(
                 Button::new("diagram-svg")
                     .small()

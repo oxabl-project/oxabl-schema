@@ -2,13 +2,20 @@
 //!
 //! This test program starts itself as the fake when its arguments name it.
 
+mod faulty;
+
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+use faulty::{Full, FullShelf};
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, TestAppContext, Window, base::Root, px, size,
+    AnyWindowHandle, App, AppContext as _, Entity, TestAppContext, VisualTestContext, Window,
+    base::Root, px, size,
 };
 use oxabl_schema_api::{
     Access, Command, Connection, ConnectionState, Edit, MigrationScript, Reply, ScriptPhase,
@@ -17,7 +24,7 @@ use oxabl_schema_api::{
 use oxabl_schema_app::session::Show;
 use oxabl_schema_app::{Options, Shell};
 use oxabl_schema_engine::synthetic::MemoryWorld;
-use oxabl_schema_engine::{Client, MemoryShelf, Parts};
+use oxabl_schema_engine::{Client, MemoryShelf, Parts, Pending};
 use oxabl_schema_link::AblDialer;
 
 const FAKE: &str = "OXSFAKE=";
@@ -71,6 +78,8 @@ struct Ui {
     directory: String,
     /// The schema and the rows that the fake database starts with.
     start: Vec<String>,
+    /// While it is on, the project cannot save its working copy.
+    full: Full,
 }
 
 impl Ui {
@@ -224,9 +233,13 @@ fn open_with(cx: &mut TestAppContext, df: &str, start: Vec<String>, test: &str) 
     let world = MemoryWorld::new();
     let text = std::fs::read(df).unwrap_or_else(|e| panic!("{df}: {e}"));
     world.put("/work/shop.df", &text);
+    let full: Full = Arc::new(AtomicBool::new(false));
     let client = Client::start(Parts {
         world: Box::new(world),
-        shelf: Box::new(MemoryShelf::new()),
+        shelf: Box::new(FullShelf {
+            inner: Box::new(MemoryShelf::new()),
+            full: Arc::clone(&full),
+        }),
         dialer: Box::new(AblDialer::new()),
     });
     let mut options = Options::ephemeral();
@@ -244,6 +257,7 @@ fn open_with(cx: &mut TestAppContext, df: &str, start: Vec<String>, test: &str) 
         client,
         directory: folder(test),
         start,
+        full,
     };
     ui.wait(cx, "the project", |window, _| {
         window.try_find_by_label("Item").is_some()
@@ -529,4 +543,133 @@ fn a_stopped_apply_ends_as_it_is(cx: &mut TestAppContext) {
         window.click("end-ok", cx);
     });
     ui.database(cx, "dev is at version 2");
+}
+
+/// An apply of a version, held in a slow load: started in the window, or by
+/// an assistant through the server of the window.
+fn running_apply(ui: &Ui, cx: &mut TestAppContext, from_the_window: bool) -> Option<Pending> {
+    let version = version_with(ui, "Weight", None);
+    ui.connect(cx, Some("slow@LOAD"));
+    ui.act(cx, |window, cx| window.clear_notifications(cx));
+    let assistant = (!from_the_window).then(|| {
+        ui.client.send(Command::ApplyMigration {
+            version,
+            confirm: "dev".into(),
+            script_ran: None,
+        })
+    });
+    if from_the_window {
+        ui.show(cx, version);
+        ui.apply(cx);
+    }
+    let session = cx.update(|cx| ui.shell.read(cx).session().clone());
+    ui.wait(cx, "the running step", move |_, cx| {
+        session.read(cx).running.current.is_some()
+    });
+    assistant
+}
+
+/// Stops the apply that holds the database, so that the test can end.
+fn end_apply(ui: &Ui, cx: &mut TestAppContext, assistant: Option<Pending>) {
+    match assistant {
+        Some(pending) => pending.cancel(),
+        None => {
+            ui.act(cx, |window, cx| window.click("run-stop", cx));
+            ui.wait(cx, "the question of the stop", |window, _| {
+                window.try_find("apply-stop").is_some()
+            });
+            ui.act(cx, |window, cx| window.click("apply-stop", cx));
+        }
+    }
+    let session = cx.update(|cx| ui.shell.read(cx).session().clone());
+    ui.wait(cx, "the apply to end", move |_, cx| {
+        session.read(cx).running.current.is_none()
+    });
+}
+
+fn quit(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| {
+        window.click("find", cx);
+        let entry = oxabl_schema_app::actions::PALETTE
+            .iter()
+            .find(|entry| entry.label == "Quit")
+            .unwrap_or_else(|| panic!("the palette has Quit"));
+        window.dispatch_action((entry.action)(), cx);
+    });
+}
+
+fn close(ui: &Ui, cx: &mut TestAppContext) {
+    let closed = VisualTestContext::from_window(ui.handle, cx).simulate_close();
+    assert!(!closed, "the window closed in the middle of an apply");
+}
+
+/// Asked in the way that `way` leaves; `title` is the question and `text` a part of what it says.
+fn asked(ui: &Ui, cx: &mut TestAppContext, title: &str, text: &str) {
+    let (title, text) = (title.to_string(), text.to_string());
+    ui.wait(cx, "the question", move |window, _| {
+        window.try_find_by_label(&title).is_some()
+            && (window.elements().into_iter()).any(|e| e.label().is_some_and(|l| l.contains(&text)))
+    });
+}
+
+fn keep_open(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| window.close_dialog(cx));
+    ui.wait(cx, "the question to go", |window, _| {
+        window.try_find("apply-stop").is_none() && window.try_find("give-up").is_none()
+    });
+}
+
+#[gpui_kit::test]
+fn quit_and_close_ask_during_an_apply_whoever_started_it(cx: &mut TestAppContext) {
+    for from_the_window in [true, false] {
+        let ui = open_named(
+            cx,
+            if from_the_window {
+                "quit-own"
+            } else {
+                "quit-other"
+            },
+        );
+        let assistant = running_apply(&ui, cx, from_the_window);
+        for way in [quit, close] {
+            way(&ui, cx);
+            asked(
+                &ui,
+                cx,
+                "Quit during the apply?",
+                "OpenEdge stops in the middle",
+            );
+            keep_open(&ui, cx);
+        }
+        end_apply(&ui, cx, assistant);
+    }
+}
+
+#[gpui_kit::test]
+fn quit_and_close_ask_once_when_a_save_failed_and_an_apply_runs(cx: &mut TestAppContext) {
+    let ui = open_named(cx, "quit-both");
+    let assistant = running_apply(&ui, cx, true);
+    ui.full.store(true, Ordering::SeqCst);
+    let relabel = Command::Edit {
+        edits: vec![Edit::Remove {
+            object: oxabl_schema_api::ObjectName {
+                kind: oxabl_schema_api::ObjectKind::Field,
+                table: Some("Item".into()),
+                name: "Price".into(),
+            },
+        }],
+    };
+    ui.call(relabel);
+    ui.wait(cx, "the red line", |window, _| {
+        window.try_find("save-failed").is_some()
+    });
+    for way in [quit, close] {
+        way(&ui, cx);
+        asked(&ui, cx, "Leave without your changes?", "and an apply runs");
+        ui.act(cx, |window, _| {
+            assert!(window.try_find_by_label("Quit during the apply?").is_none());
+        });
+        keep_open(&ui, cx);
+    }
+    end_apply(&ui, cx, assistant);
 }

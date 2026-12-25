@@ -28,7 +28,7 @@ use oxabl_schema_api::{
 use oxabl_schema_link::Cancel;
 
 use crate::actions::{CellDown, CellEdit, CellFirst, CellLast, CellToggle, CellUp, GRID};
-use crate::session::{Running, Session};
+use crate::session::{Running, Session, Show};
 use crate::theme::Look;
 use crate::widgets::format::now_ms;
 use crate::widgets::run_panel::{self, RunKind};
@@ -189,6 +189,51 @@ impl MigrationScreen {
         self.set_target(Target::Version(version), cx);
     }
 
+    /// Whether edited scripts are not saved yet.
+    #[must_use]
+    pub fn unsaved(&self) -> bool {
+        self.dirty
+    }
+
+    /// Whether the edited scripts have a version to be saved with.
+    #[must_use]
+    pub fn saveable(&self) -> bool {
+        self.version().is_some()
+    }
+
+    /// Whether showing `show` replaces edited scripts that are not saved.
+    #[must_use]
+    pub fn would_lose(&self, show: &Show) -> bool {
+        let target = match show {
+            Show::Plan { from, to, renames } => Target::Pair {
+                from: from.clone(),
+                to: to.clone(),
+                renames: renames.clone(),
+            },
+            Show::Migration(version) => Target::Version(*version),
+            Show::Compare { .. } => return false,
+        };
+        self.dirty && self.target.as_ref() != Some(&target)
+    }
+
+    /// Lets go of the edited scripts that are not saved.
+    pub fn forget_edits(&mut self, cx: &mut Context<Self>) {
+        self.dirty = false;
+        cx.notify();
+    }
+
+    /// Whether a simulation that this screen started runs now.
+    #[must_use]
+    pub fn simulating(&self) -> bool {
+        matches!(
+            self.run,
+            Run::Running {
+                kind: RunKind::Simulate,
+                ..
+            }
+        )
+    }
+
     #[must_use]
     pub fn migration(&self) -> Option<&Migration> {
         self.migration.as_deref()
@@ -250,6 +295,7 @@ impl MigrationScreen {
         self.revision = revision;
         let Some(project) = project else {
             self.target = None;
+            self.dirty = false;
             self.migration = None;
             self.steps.clear();
             cx.notify();
@@ -401,6 +447,11 @@ impl MigrationScreen {
 
     /// Keeps the edited scripts with the version.
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        self.save_then(cx, |_| {});
+    }
+
+    /// Keeps the edited scripts with the version, and runs `then` when that worked.
+    pub fn save_then(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut App) + 'static) {
         let Some(version) = self.version() else {
             return;
         };
@@ -422,6 +473,7 @@ impl MigrationScreen {
                     cx.notify();
                 })
                 .ok();
+                cx.defer(then);
             });
         });
     }
@@ -1694,7 +1746,14 @@ pub fn ask_during_apply<V: 'static>(
         dialog
             .title(title)
             .w(look.grid(120))
-            .child(div().text_sm().child(STOP_LEAVES))
+            .child(
+                div()
+                    .id("apply-stop-text")
+                    .test_support()
+                    .aria_label(STOP_LEAVES)
+                    .text_sm()
+                    .child(STOP_LEAVES),
+            )
             .footer(
                 DialogFooter::new()
                     .child(DialogClose::new().trigger(|b| b.label("Keep running").ghost()))
@@ -1708,6 +1767,68 @@ pub fn ask_during_apply<V: 'static>(
             })
     });
 }
+
+/// Asks before edited scripts that are not saved are lost. **Save** keeps them
+/// with the version first, **Leave** lets them go; `then` runs after either.
+/// The words are the title, the way to stay, and the way to leave.
+pub fn ask_scripts_unsaved<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    screen: Entity<MigrationScreen>,
+    words: (&'static str, &'static str, &'static str),
+    then: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let (title, keep, leave) = words;
+    let then = Rc::new(then);
+    let handle = window.window_handle();
+    let saveable = screen.read(cx).saveable();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let look = *Look::global(cx);
+        let (after_save, after_leave) = (then.clone(), then.clone());
+        let (to_save, to_forget) = (screen.clone(), screen.clone());
+        let save = Button::new("scripts-save")
+            .label("Save")
+            .primary()
+            .on_click(move |_, window, cx| {
+                let then = after_save.clone();
+                to_save.update(cx, |screen, cx| {
+                    screen.save_then(cx, move |cx| {
+                        handle.update(cx, |_, window, cx| then(window, cx)).ok();
+                    });
+                });
+                window.close_dialog(cx);
+            });
+        dialog
+            .title(title)
+            .w(look.grid(120))
+            .child(
+                div()
+                    .id("scripts-unsaved-text")
+                    .test_support()
+                    .aria_label(SCRIPTS_UNSAVED)
+                    .text_sm()
+                    .child(SCRIPTS_UNSAVED),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(move |b| b.label(keep).ghost()))
+                    .children(saveable.then_some(save))
+                    .child(
+                        DialogAction::new()
+                            .child(Button::new("scripts-leave").label(leave).danger()),
+                    ),
+            )
+            .on_ok(move |_, window, cx| {
+                to_forget.update(cx, |screen, cx| screen.forget_edits(cx));
+                after_leave(window, cx);
+                true
+            })
+    });
+}
+
+/// What the question about edited scripts says.
+const SCRIPTS_UNSAVED: &str =
+    "The scripts that you edited are not saved. Save them with the version, or lose them.";
 
 /// The question that a refusal asks a person, if it asks one. `typed` is
 /// the name that the person typed to apply.

@@ -42,6 +42,7 @@ oxabl_schema_engine = { workspace = true, features = ["test-support"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 tempfile.workspace = true
 oxabl_schema_fake_avm = { path = "../fake_avm" }
+oxabl_schema_image.workspace = true
 
 [[test]]
 name = "frames"

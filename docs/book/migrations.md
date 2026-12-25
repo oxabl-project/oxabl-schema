@@ -71,7 +71,7 @@ The app writes an ABL program for the data work of a change:
 
 A script runs at one of three points: **before**, on the old schema ahead of any load; **during**, after the pre-deploy section, with the new fields there; or **after**, at the end. It reads without locks, changes rows in small transactions, prints its progress, and can run again after a stop. It reads and writes numbers and dates in one format, whatever the formats of the session. The scripts that the app writes change rows with the triggers of the schema off, so a trigger does not run, and cannot fail, during a migration.
 
-Pick a script to edit it. The app marks it **Edited** and does not write it again. Choose **Save** to keep it.
+Pick a script to edit it. The app marks it **Edited** and does not write it again. Choose **Save** to keep it. Quitting, closing the window, or showing the migration of another version asks first when you edited a script and did not save it.
 
 A script that you saved before the **during** point existed says **before**. When it has the name of a script that the app writes for **during**, it runs there.
 

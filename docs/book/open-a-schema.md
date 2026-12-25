@@ -60,4 +60,4 @@ A report holds up to 5,000 tables. For more, the app says so and writes nothing.
 
 ## Close a project
 
-Choose **Close project** in the command palette. The app saves the working copy first.
+Choose **Close project** in the command palette. The app saves the working copy first. When it cannot, it asks before it closes without it.

@@ -309,6 +309,12 @@ impl ProjectPrefs {
             .any(|pin| pin.eq_ignore_ascii_case(table))
     }
 
+    /// Whether a table can be pinned or unpinned: not when all the pins are taken.
+    #[must_use]
+    pub fn has_room_to_pin(&self, table: &str) -> bool {
+        self.pinned.len() < PINS_MAX || self.is_pinned(table)
+    }
+
     /// Pins a table that is not pinned, and unpins one that is.
     pub fn toggle_pin(&mut self, table: &str) {
         if let Some(at) = self

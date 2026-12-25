@@ -195,3 +195,36 @@ fn a_pin_keeps_what_another_run_wrote_to_the_file_meanwhile(cx: &mut TestAppCont
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[gpui_kit::test]
+fn the_sixty_fifth_pin_says_how_many_a_project_can_have(cx: &mut TestAppContext) {
+    let settings = settings_file("pins-full");
+    let mut full = oxabl_schema_app::settings::Settings::load(Some(&settings));
+    for at in 0..oxabl_schema_app::settings::PINS_MAX {
+        full.project_mut("/work/sp2k.oxs")
+            .toggle_pin(&format!("Gone{at}"));
+    }
+    full.save(Some(&settings));
+    let (handle, shell) = open(cx, &settings);
+    let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let heard = std::rc::Rc::clone(&said);
+    cx.update(|cx| {
+        let session = shell.read(cx).session().clone();
+        cx.subscribe(
+            &session,
+            move |_, event: &oxabl_schema_app::session::SessionEvent, _| {
+                if let oxabl_schema_app::session::SessionEvent::Failed(failure) = event {
+                    heard.borrow_mut().push(failure.message.clone());
+                }
+            },
+        )
+        .detach();
+    });
+    pick(cx, handle, "Order");
+    act(cx, handle, |window, cx| window.press("ctrl-shift-p", cx));
+    wait_until(cx, handle, "the refusal", |_, _| !said.borrow().is_empty());
+    assert_eq!(*said.borrow(), ["You can pin 64 tables for a project."]);
+    act(cx, handle, |window, _| {
+        assert_eq!(first_rows(window, 1), ["Benefits"], "Order is not pinned");
+    });
+}

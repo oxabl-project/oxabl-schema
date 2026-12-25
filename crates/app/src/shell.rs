@@ -58,6 +58,8 @@ pub struct Shell {
     /// What the last load did not keep, as the banner last showed it.
     not_kept_seen: Option<String>,
     not_kept_hidden: bool,
+    /// A close that the quit sent has not answered yet.
+    closing: bool,
     focus: FocusHandle,
     /// The screen's own region, where the focus rests after a change of screen.
     screen_focus: FocusHandle,
@@ -153,6 +155,7 @@ impl Shell {
             titled: None,
             not_kept_seen: None,
             not_kept_hidden: false,
+            closing: false,
             focus,
             screen_focus,
             before_palette: None,
@@ -354,8 +357,26 @@ impl Shell {
         cx.notify();
     }
 
-    /// Opens a project, or makes one beside a `.df` file.
-    pub fn open_path(&mut self, path: &Path, _: &mut Window, cx: &mut Context<Self>) {
+    /// Opens a project, or makes one beside a `.df` file. A working copy that
+    /// could not be saved is given up first, when the person agrees.
+    pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let replaces = self.session.read(cx).project.is_some()
+            && !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("df"));
+        if !(replaces && self.save_failed(cx).is_some()) {
+            self.open_path_now(path, cx);
+            return;
+        }
+        let (shell, path) = (cx.entity().downgrade(), path.to_path_buf());
+        self.ask_give_up(window, cx, "Open", move |_, cx| {
+            shell
+                .update(cx, |shell, cx| shell.open_path_now(&path, cx))
+                .ok();
+        });
+    }
+
+    fn open_path_now(&mut self, path: &Path, cx: &mut Context<Self>) {
         let text = path.to_string_lossy().into_owned();
         let is_df = path
             .extension()
@@ -417,6 +438,19 @@ impl Shell {
     }
 
     fn prompt_new_from_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).project.is_some() && self.save_failed(cx).is_some() {
+            let shell = cx.entity().downgrade();
+            self.ask_give_up(window, cx, "Start", move |window, cx| {
+                shell
+                    .update(cx, |shell, cx| shell.new_from_database(window, cx))
+                    .ok();
+            });
+            return;
+        }
+        self.new_from_database(window, cx);
+    }
+
+    fn new_from_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(
             self.session.read(cx).connection,
             ConnectionState::Connected { .. }
@@ -535,6 +569,23 @@ impl Shell {
     }
 
     fn show(&mut self, show: Show, window: &mut Window, cx: &mut Context<Self>) {
+        let losing = (self.screens.migration.clone()).filter(|m| m.read(cx).would_lose(&show));
+        if let Some(screen) = losing {
+            let shell = cx.entity().downgrade();
+            crate::screens::migration::ask_scripts_unsaved(
+                window,
+                cx,
+                screen,
+                ("Leave the scripts not saved?", "Stay", "Leave"),
+                move |window, cx| {
+                    let show = show.clone();
+                    shell
+                        .update(cx, |shell, cx| shell.show(show, window, cx))
+                        .ok();
+                },
+            );
+            return;
+        }
         match show {
             Show::Compare { from, to } => {
                 self.go(Screen::Changes, window, cx);
@@ -579,9 +630,12 @@ impl Shell {
     /// asked about too. `true` when the quit goes on later, after the question
     /// or the close.
     fn ask_before_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let applying = (self.screens.migration.as_ref()).is_some_and(|m| m.read(cx).applying());
+        let applying = self.applies(cx);
+        if self.closing {
+            return true;
+        }
         if self.save_failed(cx).is_some() {
-            ask_quit_unsaved(applying, window, cx);
+            self.ask_give_up(window, cx, "Quit", |_, cx| cx.quit());
             return true;
         }
         if applying {
@@ -594,20 +648,47 @@ impl Shell {
             );
             return true;
         }
+        if let Some(screen) = self
+            .screens
+            .migration
+            .clone()
+            .filter(|m| m.read(cx).unsaved())
+        {
+            let shell = cx.entity().downgrade();
+            crate::screens::migration::ask_scripts_unsaved(
+                window,
+                cx,
+                screen,
+                ("Quit with the scripts not saved?", "Keep open", "Quit"),
+                move |window, cx| {
+                    shell.update(cx, |shell, cx| shell.quit(window, cx)).ok();
+                },
+            );
+            return true;
+        }
         if self.session.read(cx).project.is_none() {
             return false;
         }
         let handle = window.window_handle();
+        let shell = cx.entity().downgrade();
+        self.closing = true;
         self.session.update(cx, |session, cx| {
             session.try_send(Command::CloseProject, cx, move |_, closed, cx| {
                 if closed.is_ok() {
                     cx.quit();
                     return;
                 }
-                let asked = handle.update(cx, |_, window, cx| ask_quit_unsaved(false, window, cx));
-                if asked.is_err() {
-                    cx.quit();
-                }
+                cx.defer(move |cx| {
+                    let asked = handle.update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.closing = false;
+                            shell.ask_give_up(window, cx, "Quit", |_, cx| cx.quit());
+                        })
+                    });
+                    if !matches!(asked, Ok(Ok(()))) {
+                        cx.quit();
+                    }
+                });
             });
         });
         true
@@ -620,6 +701,51 @@ impl Shell {
             let asked = shell.update(cx, |shell, cx| shell.ask_before_quit(window, cx));
             !asked.unwrap_or(false)
         });
+    }
+
+    /// Whether an apply changes a database now, whoever started it: the
+    /// Migration screen, or an assistant through the server of the window.
+    fn applies(&self, cx: &App) -> bool {
+        let screen = self.screens.migration.as_ref().map(|m| m.read(cx));
+        if screen.is_some_and(|m| m.applying()) {
+            return true;
+        }
+        let simulating = screen.is_some_and(|m| m.simulating());
+        !simulating && self.session.read(cx).running.current.is_some()
+    }
+
+    /// Closes the project, after a question when its working copy could not be saved.
+    fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.save_failed(cx).is_none() {
+            self.session.update(cx, |s, cx| s.close(cx));
+            return;
+        }
+        let shell = cx.entity().downgrade();
+        self.ask_give_up(window, cx, "Close", move |_, cx| {
+            let closed = shell.update(cx, |shell, cx| {
+                shell.session.update(cx, |s, cx| s.close(cx));
+            });
+            closed.ok();
+        });
+    }
+
+    /// Asks whether to leave the working copy that could not be saved. When the
+    /// person agrees, the engine hears it before `then` runs.
+    fn ask_give_up(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        leave: &'static str,
+        then: impl Fn(&mut Window, &mut App) + 'static,
+    ) {
+        let applying = self.applies(cx);
+        ask_give_up(
+            window,
+            cx,
+            self.session.clone(),
+            (give_up_text(applying, leave), leave),
+            Rc::new(then),
+        );
     }
 
     /// Why the working copy could not be saved, while that lasts.
@@ -859,8 +985,8 @@ impl Shell {
                     this.prompt_new_from_database(w, cx)
                 }),
             )
-            .on_action(cx.listener(|this, _: &CloseProject, _, cx| {
-                this.session.update(cx, |s, cx| s.close(cx));
+            .on_action(cx.listener(|this, _: &CloseProject, window, cx| {
+                this.close_project(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Commit, w, cx| {
                 if this
@@ -1434,30 +1560,62 @@ impl Render for Shell {
     }
 }
 
-/// Asks before a quit loses the changes that could not be saved, and ends an
-/// apply when one runs.
-fn ask_quit_unsaved(applying: bool, window: &mut Window, cx: &mut App) {
-    let text = if applying {
-        "Your changes could not be saved, and an apply runs: quitting ends it in the middle of a step. Export the working copy as a .df file first, or quit and lose the changes."
-    } else {
-        "Your changes could not be saved. Export the working copy as a .df file first, or quit and lose them."
-    };
+/// What runs after the person agrees to leave.
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What the question about a working copy that could not be saved says.
+fn give_up_text(applying: bool, leave: &str) -> &'static str {
+    match (applying, leave) {
+        (true, "Quit") => {
+            "Your changes could not be saved, and an apply runs: quitting ends it in the middle of a step. Export the working copy as a .df file first, or quit and lose the changes."
+        }
+        (false, "Quit") => {
+            "Your changes could not be saved. Export the working copy as a .df file first, or quit and lose them."
+        }
+        (_, _) => {
+            "Your changes could not be saved. Export the working copy as a .df file first, or go on and lose them."
+        }
+    }
+}
+
+/// Asks before the working copy that could not be saved is lost. **Leave**
+/// tells the engine that the person gave it up, and then runs `then`.
+fn ask_give_up(
+    window: &mut Window,
+    cx: &mut App,
+    session: Entity<Session>,
+    (text, leave): (&'static str, &'static str),
+    then: Then,
+) {
+    let handle = window.window_handle();
     window.open_dialog(cx, move |dialog, _, cx| {
         let look = *Look::global(cx);
+        let (session, then) = (session.clone(), then.clone());
         dialog
-            .title("Quit without your changes?")
+            .title("Leave without your changes?")
             .w(look.grid(120))
-            .child(div().text_sm().child(text))
+            .child(
+                div()
+                    .id("give-up-text")
+                    .test_support()
+                    .aria_label(text)
+                    .text_sm()
+                    .child(text),
+            )
             .footer(
                 DialogFooter::new()
                     .child(DialogClose::new().trigger(|b| b.label("Keep open").ghost()))
-                    .child(
-                        DialogAction::new()
-                            .child(Button::new("quit-unsaved").label("Quit").danger()),
-                    ),
+                    .child(DialogAction::new().child(Button::new("give-up").label(leave).danger())),
             )
-            .on_ok(|_, _, cx| {
-                cx.quit();
+            .on_ok(move |_, _, cx| {
+                let (then, handle) = (then.clone(), handle);
+                session.update(cx, |session, cx| {
+                    session.send(Command::GiveUpChanges, cx, move |_, _, cx| {
+                        cx.defer(move |cx| {
+                            handle.update(cx, |_, window, cx| then(window, cx)).ok();
+                        });
+                    });
+                });
                 true
             })
     });

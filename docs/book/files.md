@@ -30,8 +30,8 @@ The app saves your working copy two seconds after each change. When the disk is 
 
 - A red line under the title bar says so and stays until a save works. The app tries again every two seconds, so freeing space or bringing the drive back is enough.
 - To keep your changes another way, choose **Export .df** on that line to write the working copy as a `.df` file.
-- **Close project** and opening another project are refused first, with the reason. Choose it again to go on without the changes that were not saved.
-- Quitting or closing the window asks first too. The app saves before it quits, and asks when that save fails.
+- **Close project**, opening another project and starting a new one ask first. Choose to leave and the app goes on without the changes that were not saved. An assistant that closes or opens a project is refused each time: only you can give the changes up.
+- Quitting or closing the window asks first too. The app saves before it quits, and asks when that save fails. It asks as well while an apply runs, also one that an assistant started.
 
 ## Share a schema
 

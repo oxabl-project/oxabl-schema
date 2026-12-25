@@ -13,7 +13,7 @@ use oxabl_schema_api::{
     Command, Edit, ObjectKind, ObjectName, Reply, RiskLevel, VersionId, VersionRef,
 };
 use oxabl_schema_app::screens::Screen;
-use oxabl_schema_app::session::Session;
+use oxabl_schema_app::session::{Session, Show};
 use oxabl_schema_app::widgets::review;
 use oxabl_schema_app::{Options, Shell};
 use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
@@ -460,7 +460,8 @@ fn migration_shows_risks_saves_an_edited_script_and_reports_a_test_run(cx: &mut 
     run_and_ask(&ui, cx);
 }
 
-fn edit_and_save(ui: &Ui, cx: &mut TestAppContext, script: &str) {
+/// Types into the script until its step says Edited, and saves nothing.
+fn edit_script(ui: &Ui, cx: &mut TestAppContext, script: &str) {
     let at = (0..64_u64)
         .find(|at| {
             let label = cx
@@ -479,6 +480,10 @@ fn edit_and_save(ui: &Ui, cx: &mut TestAppContext, script: &str) {
     ui.wait(cx, "the edit", move |window, _| {
         Ui::label_of(window, ElementId::NamedInteger("step".into(), at)).ends_with("Edited")
     });
+}
+
+fn edit_and_save(ui: &Ui, cx: &mut TestAppContext, script: &str) {
+    edit_script(ui, cx, script);
     ui.act(cx, |window, cx| window.click("migration-save", cx));
     ui.wait(cx, "the save", |window, _| {
         window.try_find_by_label("Saved with version 2.").is_some()
@@ -745,4 +750,138 @@ fn a_failed_comparison_says_why_in_a_sentence_and_offers_to_retry(cx: &mut TestA
     ui.wait(cx, "the failure again", |window, _| {
         window.try_find("changes-retry").is_some()
     });
+}
+
+/// A project whose version 2 drops a field, with the Migration screen on it.
+fn on_the_migration_of_version_2(cx: &mut TestAppContext) -> (Ui, String) {
+    let ui = open(cx);
+    ui.edit(
+        cx,
+        vec![Edit::Remove {
+            object: field("Customer", "Fax"),
+        }],
+    );
+    ui.commit(cx, "Drop the comments");
+    ui.act(cx, |window, cx| window.click("go-versions", cx));
+    ui.wait(cx, "the timeline", |window, _| {
+        version_label(window, 0).starts_with("Version 2")
+    });
+    ui.act(cx, |window, cx| window.click("version-migration", cx));
+    ui.wait(cx, "the plan", |window, _| {
+        window
+            .try_find(ElementId::NamedInteger("step".into(), 0))
+            .is_some()
+    });
+    let Reply::Migration(migration) = ui.send(Command::Migration {
+        version: VersionId(2),
+    }) else {
+        panic!("the engine gives the migration");
+    };
+    let script = migration.scripts.first().map(|s| s.name.clone());
+    let script = script.unwrap_or_else(|| panic!("a dropped field gets an export script"));
+    (ui, script)
+}
+
+fn ask_to_leave(ui: &Ui, cx: &mut TestAppContext, how: impl FnOnce(&Ui, &mut TestAppContext)) {
+    how(ui, cx);
+    ui.wait(cx, "the question of the scripts", |window, _| {
+        window.try_find("scripts-leave").is_some()
+            && Ui::label_of(window, "scripts-unsaved-text").contains("not saved")
+    });
+}
+
+fn keep_open(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| window.close_dialog(cx));
+    ui.wait(cx, "the question to go", |window, _| {
+        window.try_find("scripts-leave").is_none()
+    });
+}
+
+fn quit(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| {
+        window.click("find", cx);
+        let entry = oxabl_schema_app::actions::PALETTE
+            .iter()
+            .find(|entry| entry.label == "Quit")
+            .unwrap_or_else(|| panic!("the palette has Quit"));
+        window.dispatch_action((entry.action)(), cx);
+    });
+}
+
+fn close(ui: &Ui, cx: &mut TestAppContext) {
+    let closed = gpui_kit::VisualTestContext::from_window(ui.handle, cx).simulate_close();
+    assert!(!closed, "the window closed with scripts not saved");
+}
+
+fn show_version_1(ui: &Ui, cx: &mut TestAppContext) {
+    let session = ui.session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| s.show(Show::Migration(VersionId(1)), cx));
+    });
+}
+
+#[gpui_kit::test]
+fn scripts_that_are_not_saved_are_asked_about_before_they_are_lost(cx: &mut TestAppContext) {
+    let (ui, script) = on_the_migration_of_version_2(cx);
+    edit_script(&ui, cx, &script);
+
+    for way in [quit, close, show_version_1] {
+        ask_to_leave(&ui, cx, way);
+        keep_open(&ui, cx);
+    }
+    let Reply::Migration(kept) = ui.send(Command::Migration {
+        version: VersionId(2),
+    }) else {
+        panic!("the engine gives the migration");
+    };
+    assert!(
+        kept.scripts
+            .iter()
+            .all(|s| !s.abl.contains("/* checked */")),
+        "nothing was saved"
+    );
+
+    ask_to_leave(&ui, cx, show_version_1);
+    ui.act(cx, |window, cx| window.click("scripts-save", cx));
+    ui.wait(cx, "the other version", |window, _| {
+        window.try_find("scripts-leave").is_none()
+            && window.try_find_by_label("To: Version 1").is_some()
+    });
+    let Reply::Migration(saved) = ui.send(Command::Migration {
+        version: VersionId(2),
+    }) else {
+        panic!("the engine gives the migration");
+    };
+    assert!(
+        saved
+            .scripts
+            .iter()
+            .any(|s| s.abl.contains("/* checked */")),
+        "Save keeps the script with its version"
+    );
+}
+
+#[gpui_kit::test]
+fn quit_with_scripts_not_saved_saves_them_when_asked(cx: &mut TestAppContext) {
+    let (ui, script) = on_the_migration_of_version_2(cx);
+    edit_script(&ui, cx, &script);
+    ask_to_leave(&ui, cx, quit);
+    ui.act(cx, |window, cx| window.click("scripts-save", cx));
+    ui.wait(cx, "the quit", |window, _| {
+        window.try_find("start").is_some()
+    });
+    ui.send(Command::OpenProject {
+        path: "/work/sp2k.oxs".into(),
+    });
+    let Reply::Migration(saved) = ui.send(Command::Migration {
+        version: VersionId(2),
+    }) else {
+        panic!("the engine gives the migration");
+    };
+    assert!(
+        saved
+            .scripts
+            .iter()
+            .any(|s| s.abl.contains("/* checked */"))
+    );
 }

@@ -38,7 +38,7 @@ use crate::actions::{
     RemoveSelected, RenameSelected, ToggleInspector, TogglePin,
 };
 use crate::session::{Selected, Session};
-use crate::settings::Prefs;
+use crate::settings::{PINS_MAX, Prefs};
 use crate::theme::Look;
 use crate::widgets::history::HistoryPanel;
 use crate::widgets::{df_highlight, icon_button, quiet};
@@ -508,6 +508,15 @@ impl SchemaScreen {
         let Some((path, table)) = self.pin_target(cx) else {
             return;
         };
+        let room = Prefs::get(cx)
+            .project(&path)
+            .is_none_or(|prefs| prefs.has_room_to_pin(&table));
+        if !room {
+            let message = format!("You can pin {PINS_MAX} tables for a project.");
+            self.session
+                .update(cx, |session, cx| session.fail(message, cx));
+            return;
+        }
         Prefs::update(cx, |settings| {
             settings.project_mut(&path).toggle_pin(&table);
         });

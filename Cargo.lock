@@ -5130,6 +5130,7 @@ dependencies = [
  "oxabl_schema_docs",
  "oxabl_schema_engine",
  "oxabl_schema_fake_avm",
+ "oxabl_schema_image",
  "oxabl_schema_link",
  "oxabl_schema_mcp",
  "oxabl_schema_store",
