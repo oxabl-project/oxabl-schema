@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use oxabl_schema::{SchemaType, Table};
 use oxabl_schema_api::{
-    AppliedMigration, Event, Failure, FailureKind, Migration, MigrationScript, RenameHint, Reply,
-    VersionId, VersionRef,
+    ASK_RUN_SCRIPTS, AppliedMigration, Event, Failure, FailureKind, Migration, MigrationScript,
+    RenameHint, Reply, VersionId, VersionRef,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_migrate::{Side, bundle, plan};
@@ -250,9 +250,9 @@ impl SchemaSide {
             return Err(Failure::new(FailureKind::Invalid, "There is nothing to simulate.").into());
         }
         let foreign = self.foreign_scripts(&legs)?;
-        if !foreign.is_empty() && !run_scripts {
+        if !foreign.is_empty() && !run_scripts && self.shared.connected().is_some() {
             return Err(refused(format!(
-                "Simulate runs scripts that the app did not write, as programs on this computer with your rights: {}. Read them, then choose to run them.",
+                "{ASK_RUN_SCRIPTS}, as programs on this computer with your rights: {}. Read them, then choose to run them.",
                 names_text(&foreign)
             )));
         }

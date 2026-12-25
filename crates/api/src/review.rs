@@ -151,6 +151,14 @@ pub struct SimulationStep {
     pub todo: Option<String>,
 }
 
+/// How a refusal of Simulate begins when it waits for a person to let the
+/// scripts that the app did not write run.
+pub const ASK_RUN_SCRIPTS: &str = "Simulate runs scripts that the app did not write";
+
+/// How a refusal of Apply ends when it waits for a person to say whether a
+/// script that started before the app stopped ran.
+pub const ASK_SCRIPT_RAN: &str = "say whether it ran";
+
 /// A migration that ran in a database made for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Simulation {

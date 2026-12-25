@@ -2,7 +2,8 @@ use std::time::Instant;
 
 use oxabl_schema::{AttrText, DfEdit, ObjectRef};
 use oxabl_schema_api::{
-    AppliedMigration, Event, Failure, FailureKind, Reply, Simulation, SimulationStep, VersionId,
+    ASK_SCRIPT_RAN, AppliedMigration, Event, Failure, FailureKind, Reply, Simulation,
+    SimulationStep, VersionId,
 };
 use oxabl_schema_image::{Digest, Image};
 use oxabl_schema_link::{Cancel, Storage};
@@ -180,7 +181,7 @@ fn continue_of(
             .steps
             .get(passed)
             .and_then(|s| s.message.as_deref())
-            .is_some_and(|m| m.starts_with(STARTED));
+            .is_some_and(|m| m.contains(STARTED));
     let here = differ(live, &after(leg, steps, passed)?).is_ok();
     if started && here {
         return started_script(leg, previous, &steps[passed], script_ran, done);
@@ -236,7 +237,7 @@ fn started_script(
     let at = done.len();
     match script_ran {
         None => Err(refused(format!(
-            "{} started in the database of {}, and the app stopped before it ended. Check the database, then apply again and say whether it ran.",
+            "{} started in the database of {}, and the app stopped before it ended. Check the database, then apply again and {ASK_SCRIPT_RAN}.",
             planned.name, previous.connection
         ))),
         Some(false) => Ok(Start {
@@ -262,15 +263,19 @@ fn started_script(
     }
 }
 
-/// What a stop in the middle of a step leaves.
+/// What a stop in the middle of a step leaves, after `Cancelled.`.
 fn stopped(action: Action<'_>) -> String {
-    match action {
-        Action::Load(_) => "Stopped during the load. The database may hold part of it. Apply again: the app reads the database and goes on where it can.",
+    let left = match action {
+        Action::Load(_) => {
+            "The database may hold part of the load. Apply again: the app reads the database and goes on where it can."
+        }
         Action::Script(_) => STARTED,
-        Action::Activate { .. } | Action::Move { .. } => "Stopped while proutil ran. OpenEdge repairs the database when it opens next. Apply again: the app reads the database and goes on where it can.",
-        Action::Person(_) => "Stopped.",
-    }
-    .to_string()
+        Action::Activate { .. } | Action::Move { .. } => {
+            "proutil stopped in the middle; OpenEdge repairs the database when it opens next. Apply again: the app reads the database and goes on where it can."
+        }
+        Action::Person(_) => return "Cancelled.".to_string(),
+    };
+    format!("Cancelled. {left}")
 }
 
 /// How a step on the database ended.

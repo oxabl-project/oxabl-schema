@@ -115,7 +115,7 @@ Choose **Simulate**. You need a [connection](database.md), and the migration mus
 6. Read the new schema.
 7. Compare it with the new version.
 
-A script is a program: it runs on this computer with your rights, and can do anything you can. When the migration has scripts that the app did not write, such as scripts from a project that someone sent you, Simulate names them and asks before it runs them. Read them first. An assistant cannot answer for you.
+A script is a program: it runs on this computer with your rights, and can do anything you can. When the migration has scripts that the app did not write, such as scripts from a project that someone sent you, Simulate names them and stops. Read them, then choose **Run the scripts**. An assistant cannot answer for you.
 
 The panel shows each step as it runs, with the time it takes. **Stop** ends the run. At the end it says **Every step passed.** or **A step failed.**, with the message of each step and what to do next. The scratch database is removed when the run ends.
 
@@ -138,7 +138,7 @@ The app runs the steps in order and keeps a record of each one in the project fi
 - **A step failed or you stopped it.** Fix what the message names, such as a script, save, and choose **Apply** again. The run goes on from the step that stopped. The steps that passed do not run again.
 - **A script started and the app stopped before it ended**, for example because the app or the computer stopped. The app cannot tell whether the script ran. The next apply asks: answer **It ran** to go on after it, or **Run it again**. Check the data before you answer.
 - **An index build or an area move** runs with `proutil` next to the database, online when the database is served. When the app cannot run `proutil` there, for example from a client on another computer, the step is **For you**: it shows the command with **Copy**. Run it where the database is, then choose **I did it**, or **Apply** again. The app reads the database, and goes on only when the schema shows that the step is done.
-- **Index builds, loads, area moves and scripts** have no time limit: they run as long as OpenEdge works on them. **Stop** ends OpenEdge in the middle of the step. A load may then be in part in the database, and a database that `proutil` was working on is repaired by OpenEdge when it opens next. Apply again: the app reads the database and goes on where it can.
+- **Index builds, loads, area moves and scripts** have no time limit: they run as long as OpenEdge works on them. **Stop** asks first, and so does quitting the app during an apply: it ends OpenEdge in the middle of the step. A load may then be in part in the database, and a database that `proutil` was working on is repaired by OpenEdge when it opens next. Apply again: the app reads the database and goes on where it can.
 - **A database several versions behind** gets the migration of each version in turn. The confirmation says how many versions, and a version in between with no saved migration runs only when its plan has no blocker and loses no data.
 
 Apply is for development and test databases. For production, export the migration and run it with your own process. See [Safe migrations](safe-migrations.md#run-it-on-production).

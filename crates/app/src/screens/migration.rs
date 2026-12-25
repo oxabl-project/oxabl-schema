@@ -19,6 +19,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, ElementId, Entity, Focusable as _, PathPromptOptions,
     Role, ScrollHandle, SharedString, Subscription, Window, div, px,
 };
+use oxabl_schema_api::{ASK_RUN_SCRIPTS, ASK_SCRIPT_RAN};
 use oxabl_schema_api::{
     Access, AppliedMigration, Command, ConnectionState, Failure, FailureKind, Migration,
     MigrationScript, RenameHint, Reply, Risk, RiskLevel, ScriptPhase, SectionKind, Simulation,
@@ -77,7 +78,17 @@ enum Run {
     Failed {
         kind: RunKind,
         message: String,
+        question: Option<Question>,
     },
+}
+
+/// What a refused run waits for a person to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Question {
+    /// Whether the scripts that the app did not write may run.
+    RunScripts,
+    /// Whether a script that started before the app stopped ran.
+    ScriptRan,
 }
 
 /// How often a run looks for its answer and shows the time of its step again.
@@ -462,23 +473,40 @@ impl MigrationScreen {
 
     /// Runs the migration in a database that the app makes and removes.
     pub fn simulate(&mut self, cx: &mut Context<Self>) {
+        self.simulate_with(false, cx);
+    }
+
+    /// Simulates, and lets the scripts that the app did not write run when
+    /// the person said so.
+    fn simulate_with(&mut self, run_scripts: bool, cx: &mut Context<Self>) {
         if let Some(version) = self.version() {
             let command = Command::SimulateMigration {
                 version,
-                run_scripts: false,
+                run_scripts,
             };
             self.start_run(RunKind::Simulate, command, cx);
         }
     }
 
     fn apply(&mut self, confirm: String, cx: &mut Context<Self>) {
+        self.apply_with(confirm, None, cx);
+    }
+
+    fn apply_with(&mut self, confirm: String, script_ran: Option<bool>, cx: &mut Context<Self>) {
         if let Some(version) = self.version() {
             let command = Command::ApplyMigration {
                 version,
                 confirm,
-                script_ran: None,
+                script_ran,
             };
             self.start_run(RunKind::Apply, command, cx);
+        }
+    }
+
+    /// Applies again with what the person says of the script that started.
+    fn answer_script(&mut self, ran: bool, cx: &mut Context<Self>) {
+        if let Some(name) = self.develop_connection(cx) {
+            self.apply_with(name, Some(ran), cx);
         }
     }
 
@@ -488,6 +516,30 @@ impl MigrationScreen {
             cancel.cancel();
         }
         cx.notify();
+    }
+
+    /// Whether an apply changes a database now.
+    #[must_use]
+    pub fn applying(&self) -> bool {
+        matches!(
+            self.run,
+            Run::Running {
+                kind: RunKind::Apply,
+                ..
+            }
+        )
+    }
+
+    /// Stops a simulation at once, and an apply when the person says so.
+    fn ask_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.applying() {
+            self.stop(cx);
+            return;
+        }
+        let this = cx.entity().downgrade();
+        ask_during_apply(window, cx, "Stop the apply?", "Stop", move |cx| {
+            this.update(cx, |screen, cx| screen.stop(cx)).ok();
+        });
     }
 
     fn start_run(&mut self, kind: RunKind, command: Command, cx: &mut Context<Self>) {
@@ -528,6 +580,7 @@ impl MigrationScreen {
             Ok(_) => Run::Idle,
             Err(failure) => Run::Failed {
                 kind,
+                question: question_of(kind, &failure),
                 message: failure.message,
             },
         };
@@ -1252,8 +1305,8 @@ impl MigrationScreen {
                                 .small()
                                 .outline()
                                 .label("Stop")
-                                .tooltip("Stop after the step that runs gives up")
-                                .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+                                .tooltip("Stop the run, in the middle of its step")
+                                .on_click(cx.listener(|this, _, w, cx| this.ask_stop(w, cx))),
                         ),
                     )
                     .into_any_element()
@@ -1261,7 +1314,17 @@ impl MigrationScreen {
             Run::Done { kind, simulation } => {
                 run_panel::ended(*kind, simulation, self.did_it(cx), cx)
             }
-            Run::Failed { kind, message } => run_panel::refused(*kind, message, cx),
+            Run::Failed {
+                kind,
+                message,
+                question,
+            } => div()
+                .flex()
+                .flex_col()
+                .gap(look.grid(2))
+                .child(run_panel::refused(*kind, message, cx))
+                .children(question.map(|q| answers(q, cx)))
+                .into_any_element(),
         };
         let title = match &self.run {
             Run::Running { kind, .. } | Run::Done { kind, .. } | Run::Failed { kind, .. } => *kind,
@@ -1411,5 +1474,88 @@ impl Render for MigrationScreen {
                     )
                     .child(div().flex_1().min_w_0().min_h_0().child(editor)),
             )
+    }
+}
+
+/// What a stop in the middle of an apply leaves.
+pub const STOP_LEAVES: &str = "OpenEdge stops in the middle of the step. A load may stay in part in the database, and a database that proutil was working on is repaired when it opens next. Apply again to go on.";
+
+/// Asks before something ends an apply; `then` runs when the person agrees.
+pub fn ask_during_apply<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    title: &'static str,
+    action: &'static str,
+    then: impl Fn(&mut App) + 'static,
+) {
+    let then = std::rc::Rc::new(then);
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let look = *Look::global(cx);
+        let then = then.clone();
+        dialog
+            .title(title)
+            .w(look.grid(120))
+            .child(div().text_sm().child(STOP_LEAVES))
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| b.label("Keep running").ghost()))
+                    .child(
+                        DialogAction::new().child(Button::new("apply-stop").label(action).danger()),
+                    ),
+            )
+            .on_ok(move |_, _, cx| {
+                then(cx);
+                true
+            })
+    });
+}
+
+/// The question that a refusal asks a person, if it asks one.
+fn question_of(kind: RunKind, failure: &Failure) -> Option<Question> {
+    if failure.kind != FailureKind::Refused {
+        return None;
+    }
+    match kind {
+        RunKind::Simulate if failure.message.starts_with(ASK_RUN_SCRIPTS) => {
+            Some(Question::RunScripts)
+        }
+        RunKind::Apply if failure.message.contains(ASK_SCRIPT_RAN) => Some(Question::ScriptRan),
+        _ => None,
+    }
+}
+
+/// The buttons that answer a question of a refused run.
+fn answers(question: Question, cx: &mut Context<MigrationScreen>) -> AnyElement {
+    let look = *Look::global(cx);
+    let row = div().flex().gap(look.grid(2));
+    match question {
+        Question::RunScripts => row
+            .child(
+                Button::new("run-scripts")
+                    .small()
+                    .danger()
+                    .label("Run the scripts")
+                    .tooltip("They run as programs on this computer")
+                    .on_click(cx.listener(|this, _, _, cx| this.simulate_with(true, cx))),
+            )
+            .into_any_element(),
+        Question::ScriptRan => row
+            .child(
+                Button::new("run-it-ran")
+                    .small()
+                    .outline()
+                    .label("It ran")
+                    .tooltip("Go on after the script")
+                    .on_click(cx.listener(|this, _, _, cx| this.answer_script(true, cx))),
+            )
+            .child(
+                Button::new("run-again")
+                    .small()
+                    .outline()
+                    .label("Run it again")
+                    .tooltip("Run the script once more, then go on")
+                    .on_click(cx.listener(|this, _, _, cx| this.answer_script(false, cx))),
+            )
+            .into_any_element(),
     }
 }

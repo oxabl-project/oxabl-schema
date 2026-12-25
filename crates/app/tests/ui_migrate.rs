@@ -286,6 +286,11 @@ fn simulate_then_apply_two_versions_through_a_crash_and_a_stop(cx: &mut TestAppC
     ui.act(cx, |window, cx| window.clear_notifications(cx));
     ui.show(cx, second);
     ui.act(cx, |window, cx| window.click("migration-simulate", cx));
+    ui.wait(cx, "the question of the scripts", |window, _| {
+        window.try_find("run-scripts").is_some()
+            && Ui::label(window, "run-refused").contains("fill-Color")
+    });
+    ui.act(cx, |window, cx| window.click("run-scripts", cx));
     ui.summary(cx, "Every step passed.");
 
     ui.connect(cx, Some("crash@RUN"));
@@ -299,6 +304,10 @@ fn simulate_then_apply_two_versions_through_a_crash_and_a_stop(cx: &mut TestAppC
     ui.connect(cx, None);
     ui.show(cx, third);
     ui.apply(cx);
+    ui.wait(cx, "the question of the script", |window, _| {
+        window.try_find("run-again").is_some()
+    });
+    ui.act(cx, |window, cx| window.click("run-again", cx));
     ui.summary(cx, "Applied. The database is at this version.");
     ui.database(cx, "dev is at version 3");
     ui.wait(cx, "both versions", |window, _| {
@@ -322,6 +331,10 @@ fn stop_then_go_on(ui: &Ui, cx: &mut TestAppContext) {
         Ui::label(window, "run-current").starts_with("Running Load the pre-deploy section")
     });
     ui.act(cx, |window, cx| window.click("run-stop", cx));
+    ui.wait(cx, "the question of the stop", |window, _| {
+        window.try_find("apply-stop").is_some()
+    });
+    ui.act(cx, |window, cx| window.click("apply-stop", cx));
     ui.wait(cx, "the stop", |window, _| {
         Ui::label(window, "run-advice") == "You stopped it. Apply again to go on from this step."
     });

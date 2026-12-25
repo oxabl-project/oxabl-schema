@@ -559,6 +559,22 @@ impl Shell {
         }
     }
 
+    /// Quits, after a question when an apply changes a database now.
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let applying = (self.screens.migration.as_ref()).is_some_and(|m| m.read(cx).applying());
+        if !applying {
+            cx.quit();
+            return;
+        }
+        crate::screens::migration::ask_during_apply(
+            window,
+            cx,
+            "Quit during the apply?",
+            "Quit",
+            |cx: &mut App| cx.quit(),
+        );
+    }
+
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette_open {
             self.toggle_palette(window, cx);
@@ -819,7 +835,7 @@ impl Shell {
         .on_action(cx.listener(|this, _: &GoHealth, w, cx| this.go(Screen::Health, w, cx)))
         .on_action(cx.listener(|this, _: &GoGuide, w, cx| this.go(Screen::Guide, w, cx)))
         .on_action(cx.listener(|this, _: &GoSettings, w, cx| this.go(Screen::Settings, w, cx)))
-        .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+        .on_action(cx.listener(|this, _: &Quit, w, cx| this.quit(w, cx)))
         .on_action(cx.listener(|this, _: &Dismiss, w, cx| this.dismiss(w, cx)))
         .on_action(cx.listener(|this, _: &OpenConnect, w, cx| this.open_connect(w, cx)))
         .on_action(cx.listener(|this, _: &ToggleGuide, w, cx| this.toggle_guide(w, cx)))

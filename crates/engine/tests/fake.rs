@@ -323,7 +323,10 @@ fn cancel_then_finish(client: &Client, directory: &str) {
     assert!(!cancelled.passed);
     assert_eq!(cancelled.steps[0].name, "Load the pre-deploy section");
     let stopped = cancelled.steps[0].message.as_deref().unwrap_or_default();
-    assert!(stopped.starts_with("Stopped during the load."), "{stopped}");
+    assert!(
+        stopped.starts_with("Cancelled. The database may hold"),
+        "{stopped}"
+    );
     connect(client, directory, None);
     let finished = apply(client, third.0);
     assert!(finished.passed, "{finished:?}");

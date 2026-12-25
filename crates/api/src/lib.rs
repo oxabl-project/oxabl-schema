@@ -16,9 +16,9 @@ pub use database::{
     SearchHit, SearchQuery, SearchResult, Session, TableActivity, TableSize, Telemetry,
 };
 pub use review::{
-    AppliedMigration, Finding, FindingLevel, Forecast, ForecastPoint, Migration, MigrationScript,
-    MigrationSection, MigrationStep, Risk, RiskLevel, ScriptPhase, SectionKind, Simulation,
-    SimulationStep, StepAction,
+    ASK_RUN_SCRIPTS, ASK_SCRIPT_RAN, AppliedMigration, Finding, FindingLevel, Forecast,
+    ForecastPoint, Migration, MigrationScript, MigrationSection, MigrationStep, Risk, RiskLevel,
+    ScriptPhase, SectionKind, Simulation, SimulationStep, StepAction,
 };
 pub use schema::{
     AttributeChange, AttributeEdit, ChangeKind, Edit, FieldView, IndexFieldView, IndexView,

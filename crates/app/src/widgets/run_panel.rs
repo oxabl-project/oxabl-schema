@@ -39,7 +39,10 @@ pub fn advice(kind: RunKind, step: &SimulationStep) -> &'static str {
         return "This step is for you: run the line below where the database is, then choose \
                 I did it. The app checks the database and goes on.";
     }
-    let cancelled = step.message.as_deref() == Some("Cancelled.");
+    let cancelled = step
+        .message
+        .as_deref()
+        .is_some_and(|m| m.starts_with("Cancelled."));
     let script = step.name.starts_with("Run ");
     let load = step.name.starts_with("Load ");
     match (kind, cancelled, script, load) {
@@ -119,7 +122,11 @@ pub fn ended(
     let look = *Look::global(cx);
     let (steps, passed) = (&simulation.steps, simulation.passed);
     let failed = steps.iter().find(|step| !step.passed);
-    let stopped = failed.is_some_and(|step| step.message.as_deref() == Some("Cancelled."));
+    let stopped = failed.is_some_and(|step| {
+        step.message
+            .as_deref()
+            .is_some_and(|m| m.starts_with("Cancelled."))
+    });
     let todo = failed.and_then(|step| step.todo.clone());
     let summary = match (passed, stopped, todo.is_some(), kind) {
         (true, _, _, RunKind::Simulate) => "Every step passed.",
