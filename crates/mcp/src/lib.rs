@@ -12,6 +12,7 @@ pub mod bridge;
 mod catalog;
 mod challenge;
 mod http;
+mod names;
 mod path_text;
 mod protocol;
 mod scope;

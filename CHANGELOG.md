@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An assistant reads a schema with many sequences and a table with many fields in pages. An answer that is still too large is an error, not a result.
+- `find` gives an assistant the number of all matches, up to 1,000, and pages through them. The codes of `findings` match letters of any case.
+- A tool of the MCP server refuses an argument that it does not have, and names those that it has. Before, a misspelled one was ignored.
 - The MCP server no longer offers the protocol version 2025-03-26, because it does not take the batches of that version. A client that asks for it gets 2025-11-25.
 - When two servers run, `mcp-stdio` keeps using the first one until it stops, then the other. Before, a second server hid the first one, and left no address when it ended.
 - Programs that connect to the MCP server without the token no longer keep an assistant out: the oldest such connection closes when all places are taken.

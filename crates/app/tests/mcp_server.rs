@@ -500,7 +500,7 @@ fn reads_the_schema_with_the_default_switches() {
     let project = tool_ok(&served, "project", json!({}));
     assert_eq!(project["result"]["table_count"], 2);
     let summary = tool_ok(&served, "schema_summary", json!({}));
-    assert_eq!(summary["page"]["total"], 2);
+    assert_eq!(summary["page"]["total"], 3);
     let tables = summary["result"]["tables"].as_array().must("tables");
     let first = tables[0]["name"].as_str().must("a name").to_string();
     let rest = tool_ok(&served, "schema_summary", json!({ "offset": 1 }));

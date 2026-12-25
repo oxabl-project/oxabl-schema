@@ -2,13 +2,15 @@ use oxabl_schema_api::{
     Access, Command, Failure, FailureKind, FilterOp, MigrationScript, PageDirection, Reply,
     RowFilter, RowQuery, SearchQuery, VersionId, VersionRef,
 };
+use oxabl_schema_engine::FIND_LIMIT_MAX;
 use oxabl_schema_link::{FILTER_CHARS_MAX, FILTERS_MAX};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
+use crate::answer::Window;
 use crate::protocol::{self, Call, RpcError};
-use crate::{Permissions, answer, scope, shape};
+use crate::{Permissions, answer, names, scope, shape};
 
 /// The switch that a tool needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,8 +67,8 @@ struct Tool {
     params: &'static [Param],
     /// `None` for the guide, which needs no engine.
     build: Option<Build>,
-    /// The list in the answer that pages, as a JSON pointer.
-    list: Option<&'static str>,
+    /// The lists in the answer that page one after the other, as JSON pointers.
+    lists: &'static [&'static str],
     /// Whether the answer can hold text that the app did not write: from a schema, a
     /// project, a script or a database.
     outside_text: bool,
@@ -121,9 +123,14 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
         effect: Effect::Read,
         params: &[],
         build: None,
-        list: None,
+        lists: &[],
         outside_text: true,
     }
+}
+
+const fn takes(mut tool: Tool, params: &'static [Param]) -> Tool {
+    tool.params = params;
+    tool
 }
 
 const fn reads(mut tool: Tool, params: &'static [Param], build: Build) -> Tool {
@@ -138,8 +145,8 @@ const fn needs(mut tool: Tool, switch: Switch, effect: Effect) -> Tool {
     tool
 }
 
-const fn pages(mut tool: Tool, list: &'static str) -> Tool {
-    tool.list = Some(list);
+const fn pages(mut tool: Tool, lists: &'static [&'static str]) -> Tool {
+    tool.lists = lists;
     tool
 }
 
@@ -165,7 +172,7 @@ const READ_TOOLS: [Tool; 17] = [
                 "schema_summary",
                 "Schema summary",
                 "Every table of a version with its label, area and counts of fields, indexes \
-                 and findings, and every sequence. Large schemas come in pages.",
+                 and findings, then every sequence. Large schemas come in pages, and a page counts both.",
             ),
             &[
                 optional(
@@ -181,40 +188,45 @@ const READ_TOOLS: [Tool; 17] = [
                 })
             },
         ),
-        "/tables",
+        &["/tables", "/sequences"],
     ),
-    reads(
-        tool(
-            "table",
-            "Table",
-            "Tables in full: their fields with data types, formats, labels and initial \
-             values, their indexes and triggers. Give names to read up to 20 tables at once; a \
-             long answer comes in pages, so call again with next_offset as offset.",
+    pages(
+        reads(
+            tool(
+                "table",
+                "Table",
+                "Tables in full: their fields with data types, formats, labels and initial \
+             values, their indexes and triggers. Give names to read up to 20 tables at once. A \
+             long answer comes in pages, so call again with next_offset as offset: a table alone \
+             pages its fields, then its indexes, then its triggers.",
+            ),
+            &[
+                optional("name", Kind::Text, "The name of the table."),
+                optional(
+                    "names",
+                    Kind::Texts,
+                    "The names of up to 20 tables, in place of name.",
+                ),
+                optional(
+                    "include_df",
+                    Kind::Flag,
+                    "Add the .df text of each table. Default: false.",
+                ),
+                optional(
+                    "version",
+                    Kind::Version,
+                    "The version to read. Default: draft.",
+                ),
+                OFFSET,
+            ],
+            |args| {
+                Ok(Command::Table {
+                    version: args.version("version", VersionRef::Draft)?,
+                    name: args.text("name")?,
+                })
+            },
         ),
-        &[
-            optional("name", Kind::Text, "The name of the table."),
-            optional(
-                "names",
-                Kind::Texts,
-                "The names of up to 20 tables, in place of name.",
-            ),
-            optional(
-                "include_df",
-                Kind::Flag,
-                "Add the .df text of each table. Default: false.",
-            ),
-            optional(
-                "version",
-                Kind::Version,
-                "The version to read. Default: draft.",
-            ),
-        ],
-        |args| {
-            Ok(Command::Table {
-                version: args.version("version", VersionRef::Draft)?,
-                name: args.text("name")?,
-            })
-        },
+        &["/fields", "/indexes", "/triggers"],
     ),
     pages(
         reads(
@@ -226,17 +238,21 @@ const READ_TOOLS: [Tool; 17] = [
             ),
             &[
                 param("text", Kind::Text, "The words to find."),
-                optional("limit", Kind::Integer, "The most matches. Default: 50."),
+                optional(
+                    "limit",
+                    Kind::Integer,
+                    "The most matches of one page. Default: 50.",
+                ),
                 OFFSET,
             ],
             |args| {
                 Ok(Command::Find {
                     text: args.text("text")?,
-                    limit: args.integer("limit", 50)?,
+                    limit: FIND_LIMIT_MAX,
                 })
             },
         ),
-        "",
+        &[""],
     ),
     pages(
         reads(
@@ -256,7 +272,7 @@ const READ_TOOLS: [Tool; 17] = [
                 })
             },
         ),
-        "",
+        &[""],
     ),
     pages(
         reads(
@@ -269,7 +285,7 @@ const READ_TOOLS: [Tool; 17] = [
             &[OFFSET],
             |_| Ok(Command::Versions),
         ),
-        "",
+        &[""],
     ),
     pages(
         reads(
@@ -294,7 +310,7 @@ const READ_TOOLS: [Tool; 17] = [
                 })
             },
         ),
-        "/objects",
+        &["/objects"],
     ),
     reads(
         tool(
@@ -408,7 +424,7 @@ const READ_TOOLS: [Tool; 17] = [
             ],
             |_| Ok(Command::Findings),
         ),
-        "",
+        &[""],
     ),
     reads(
         tool(
@@ -450,7 +466,7 @@ const READ_TOOLS: [Tool; 17] = [
                 })
             },
         ),
-        "",
+        &[""],
     ),
     reads(
         tool(
@@ -471,10 +487,16 @@ const READ_TOOLS: [Tool; 17] = [
         &[],
         |_| Ok(Command::StoreStats),
     )),
-    tool(
-        "guide",
-        "User guide",
-        "Searches or reads the user guide of the app. With no arguments, lists its pages.",
+    takes(
+        tool(
+            "guide",
+            "User guide",
+            "Searches or reads the user guide of the app. With no arguments, lists its pages.",
+        ),
+        &[
+            optional("search", Kind::Text, "Words to find in the guide."),
+            optional("page", Kind::Text, "The page to read, such as migrations."),
+        ],
     ),
 ];
 
@@ -1239,9 +1261,12 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
     if let Some(refusal) = refusal(tool.switch, call.permissions) {
         return Ok(Some(answer::error("not_allowed", &refusal)));
     }
+    if let Some(message) = names::unknown(tool.name, &input_schema(tool), arguments) {
+        return Ok(Some(answer::error("invalid", &message)));
+    }
     let args = Args(arguments);
-    let offset = match args.integer("offset", 0) {
-        Ok(offset) => usize::try_from(offset).unwrap_or(usize::MAX),
+    let window = match window(tool, &args) {
+        Ok(window) => window,
         Err(message) => return Ok(Some(answer::error("invalid", &message))),
     };
     let Some(build) = tool.build else {
@@ -1251,7 +1276,7 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
         }));
     };
     if tool.name == "table" && args.present("names").is_some() {
-        return Ok(shape::tables(call, &args, offset));
+        return Ok(shape::tables(call, &args, window));
     }
     let mut command = match build(&args) {
         Ok(command) => command,
@@ -1284,8 +1309,27 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
     if let Err(message) = shape::adjust(tool.name, &args, &mut data) {
         return Ok(Some(answer::error("invalid", &message)));
     }
-    let list = tool.list;
-    Ok(Some(answer::shaped(data, list, offset, tool.outside_text)))
+    let shaped = answer::shaped(data, tool.lists, window, tool.outside_text);
+    Ok(Some(shaped))
+}
+
+/// The matches of one page of `find` when the call does not say.
+const FIND_PAGE: u32 = 50;
+
+fn window(tool: &Tool, args: &Args<'_>) -> Result<Window, String> {
+    let size = |number: u32| usize::try_from(number).unwrap_or(usize::MAX);
+    let offset = size(args.integer("offset", 0)?);
+    if tool.name != "find" {
+        return Ok(Window {
+            offset,
+            ..Window::ALL
+        });
+    }
+    Ok(Window {
+        offset,
+        limit: size(args.integer("limit", FIND_PAGE)?.max(1)),
+        found_max: Some(size(FIND_LIMIT_MAX)),
+    })
 }
 
 /// Keeps an assistant to the Develop connections that the person allowed, and to the scripts
@@ -1386,7 +1430,7 @@ fn last_run(call: &Call<'_>) -> Value {
     match call.running.last_run() {
         None => answer::error("not_found", "No ABL program ran since the server started."),
         Some(Ok(reply)) => match answer::data(&reply) {
-            Ok(data) => answer::shaped(data, None, 0, true),
+            Ok(data) => answer::shaped(data, &[], Window::ALL, true),
             Err(error) => error,
         },
         Some(Err(failure)) => answer::failure(&failure, None),
@@ -1438,18 +1482,11 @@ fn guide(args: &Args<'_>) -> Value {
     answer::value(&json!({ "pages": pages }))
 }
 
-fn describe(tool: &Tool) -> Value {
+/// The schema of the arguments of a tool.
+fn input_schema(tool: &Tool) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
-    let params: &[Param] = if tool.name == "guide" {
-        &[
-            optional("search", Kind::Text, "Words to find in the guide."),
-            optional("page", Kind::Text, "The page to read, such as migrations."),
-        ]
-    } else {
-        tool.params
-    };
-    for param in params {
+    for param in tool.params {
         let mut schema = schema_of(param.kind);
         schema["description"] = json!(param.description);
         properties.insert(param.name.into(), schema);
@@ -1457,6 +1494,15 @@ fn describe(tool: &Tool) -> Value {
             required.push(param.name);
         }
     }
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false,
+    })
+}
+
+fn describe(tool: &Tool) -> Value {
     let read_only = tool.effect == Effect::Read;
     let mut annotations = json!({
         "title": tool.title,
@@ -1484,12 +1530,7 @@ fn describe(tool: &Tool) -> Value {
         "name": tool.name,
         "title": tool.title,
         "description": description,
-        "inputSchema": {
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            "additionalProperties": false,
-        },
+        "inputSchema": input_schema(tool),
         "annotations": annotations,
     })
 }
@@ -1540,6 +1581,7 @@ fn edit_schema() -> Value {
                     "value": { "type": ["string", "null"] },
                 },
                 "required": ["keyword"],
+                "additionalProperties": false,
             } }), &["object", "attribute"]),
         variant("unset", "Removes one .df attribute.",
             json!({ "object": object, "keyword": { "type": "string" } }), &["object", "keyword"]),
@@ -1565,6 +1607,7 @@ fn schema_of(kind: Kind) -> Value {
                 "type": "object",
                 "properties": { "object": object_schema(), "new_name": { "type": "string" } },
                 "required": ["object", "new_name"],
+                "additionalProperties": false,
             },
         }),
         Kind::Scripts => json!({
@@ -1588,6 +1631,7 @@ fn schema_of(kind: Kind) -> Value {
                     },
                 },
                 "required": ["name", "phase", "abl"],
+                "additionalProperties": false,
             },
         }),
         Kind::Object => object_schema(),

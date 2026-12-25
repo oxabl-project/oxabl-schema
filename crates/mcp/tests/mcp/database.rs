@@ -497,9 +497,9 @@ fn a_command_that_takes_a_while_still_gets_its_answer() {
         df: Some(&big),
         database: false,
     });
-    let plan = rig.ok("plan_migration", &json!({ "from": "empty", "to": "draft" }));
+    let plan = rig.fails("plan_migration", &json!({ "from": "empty", "to": "draft" }));
     assert_eq!(
-        plan["too_large"], true,
+        plan["error"], "too_large",
         "the answer is far too large, but it comes"
     );
 }
