@@ -107,38 +107,45 @@ crates/store/src/file.rs: replace FileStore::remember with ()
 crates/store/src/file.rs: replace >= with < in FileStore::remember
 crates/store/src/file.rs: replace + with - in FileStore::plan_records
 crates/store/src/file.rs: replace + with - in FileStore::add_blobs
-crates/store/src/frame.rs: replace head_check -> [u8; 4] with [0; 4]
-crates/store/src/frame.rs: replace head_check -> [u8; 4] with [1; 4]
 crates/store/src/scan.rs: replace < with <= in read_record
 crates/store/src/scan.rs: replace < with <= in scan
-crates/store/src/scan.rs: replace + with - in whole_record_after
-crates/store/src/scan.rs: replace + with * in whole_record_after
-crates/store/src/scan.rs: replace + with - in whole_record_after
-crates/store/src/scan.rs: replace + with * in whole_record_after
-crates/store/src/scan.rs: replace && with || in whole_record_after
-crates/store/src/scan.rs: replace - with + in whole_record_after
-crates/store/src/scan.rs: replace - with / in whole_record_after
-crates/store/src/scan.rs: replace - with / in whole_record_after
-crates/store/src/scan.rs: replace += with *= in whole_record_after
-crates/store/src/scan.rs: replace + with - in whole_record_after
-crates/store/src/scan.rs: replace + with * in whole_record_after
 
 # store: the garbage count only moves when compaction comes.
 crates/store/src/state.rs: replace + with - in State::garbage_bytes
 
 # store: durability and file system errors that need a power cut or a broken disk to show.
-crates/store/src/disk.rs: delete match arm ErrorKind::AlreadyExists in FileDisk::create
-crates/store/src/disk.rs: delete match arm ErrorKind::NotFound in FileDisk::open
 crates/store/src/disk.rs: replace <impl Disk for FileDisk>::sync -> Result<(), StoreError> with Ok(())
-crates/store/src/disk.rs: replace <impl Disk for FileDisk>::truncate -> Result<(), StoreError> with Ok(())
-crates/store/src/disk.rs: replace match guard error.kind() != ErrorKind::NotFound with false in <impl Disk for FileDisk>::lock
 crates/store/src/disk.rs: replace <impl Disk for MemoryDisk>::truncate -> Result<(), StoreError> with Ok(())
 crates/store/src/disk.rs: replace <impl Disk for MemoryDisk>::replace -> Result<(), StoreError> with Ok(())
 crates/store/src/disk.rs: replace sync_directory -> Result<(), StoreError> with Ok(())
 crates/store/src/disk.rs: replace match guard !parent.as_os_str().is_empty() with true in sync_directory
 crates/store/src/disk.rs: replace match guard !parent.as_os_str().is_empty() with false in sync_directory
 crates/store/src/disk.rs: delete ! in sync_directory
-crates/store/src/file.rs: replace FileStore::usable -> Result<(), StoreError> with Ok(())
+
+# store: the same as the code, or code that this build does not compile. The default of
+# `Disk::set_aside` already says nothing was kept. The Windows build opens files with a share mode
+# and retries a busy file, and never looks up a path after the lock.
+crates/store/src/disk.rs: replace Disk::set_aside -> Result<Option<String>, StoreError> with Ok(None)
+crates/store/src/disk.rs: replace | with &
+crates/store/src/disk.rs: replace | with ^
+crates/store/src/disk.rs: replace FileDisk::names_file -> Result<bool, StoreError> with Ok(false)
+crates/store/src/disk.rs: replace shared_elsewhere -> bool with true
+crates/store/src/disk.rs: replace shared_elsewhere -> bool with false
+crates/store/src/disk.rs: replace == with != in shared_elsewhere
+crates/store/src/disk.rs: replace match guard shared_elsewhere(&error) with false in open_shared
+
+# store: the pause before a retry of a lock or an open. A test would measure the time it takes.
+crates/store/src/disk.rs: replace > with < in open_shared
+crates/store/src/disk.rs: replace > with == in open_shared
+crates/store/src/disk.rs: replace > with >= in open_shared
+crates/store/src/disk.rs: replace > with >= in lock
+
+# store: a run of zeros that the search reads in smaller chunks gives the same answer. With `<=` the
+# loop never ends once it reaches the end of the file, which the run reports as a timeout; so does a
+# compaction that sizes its buffer with `*`.
+crates/store/src/scan.rs: replace - with / in zeros
+crates/store/src/scan.rs: replace < with <= in zeros
+crates/store/src/file.rs: replace + with * in FileStore::compact_if_due
 
 # store: a counter of the history that stops counting down loops for ever; the run times out.
 crates/store/src/history.rs: replace -= with /= in by_images

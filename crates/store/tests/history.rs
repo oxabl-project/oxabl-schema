@@ -303,4 +303,5 @@ fn the_history_from_images_agrees_with_the_history_from_layers() {
     }
     let past_head = images.object_history(&ObjectKey::table(&name(0)), VersionId(61), 10);
     assert_eq!(past_head.err(), Some(StoreError::NoVersion(VersionId(61))));
+    assert_eq!(images.repaired(), None);
 }
