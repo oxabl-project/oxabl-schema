@@ -3,12 +3,13 @@
 //! Each line of input is one message, which the bridge sends to a running
 //! server over HTTP. Each answer is one line of output.
 
-use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::collections::HashMap;
+use std::io::{BufRead, ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -23,6 +24,9 @@ pub const ANSWER_BYTES_MAX: usize = 64 * 1024 * 1024;
 
 const CONNECT_TIME: Duration = Duration::from_secs(3);
 const HEAD_BYTES_MAX: usize = 16 * 1024;
+/// How soon a request that the client took back is hung up on.
+const CANCEL_TIME: Duration = Duration::from_millis(50);
+const READ_CHUNK_BYTES: usize = 16 * 1024;
 
 pub struct BridgeOptions {
     /// The address of the server, such as `http://127.0.0.1:7431/mcp`.
@@ -44,9 +48,8 @@ struct Shared {
     output: Output,
     /// The version that `initialize` agreed, for clients of the older protocol.
     legacy_version: Mutex<Option<String>>,
-    in_flight: Mutex<HashMap<String, TcpStream>>,
-    /// The ids of the requests that the client took back while they waited.
-    cancelled: Mutex<HashSet<String>>,
+    /// The requests that have no answer yet, and whether the client took them back.
+    in_flight: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 /// A place among the requests that wait for the server, given back when dropped.
@@ -78,7 +81,6 @@ pub fn run(
         output: Arc::new(Mutex::new(output)),
         legacy_version: Mutex::new(None),
         in_flight: Mutex::new(HashMap::new()),
-        cancelled: Mutex::new(HashSet::new()),
     });
     let (free, permits) = sync_channel::<()>(IN_FLIGHT_MAX);
     for _ in 0..IN_FLIGHT_MAX {
@@ -110,9 +112,13 @@ pub fn run(
         let permit = Permit(free.clone());
         let body = line.clone();
         let id = message.get("id").cloned();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if let Some(id) = &id {
+            lock(&shared.in_flight).insert(id.to_string(), Arc::clone(&cancelled));
+        }
         let spawned = std::thread::Builder::new().spawn(move || {
             let _permit = permit;
-            forward(&worker, &message, &body);
+            forward(&worker, &message, &body, &cancelled);
         });
         if let (Err(error), Some(id)) = (spawned, id) {
             let text = format!("The bridge could not start a thread: {error}.");
@@ -144,29 +150,23 @@ fn parse_line(shared: &Shared, line: &[u8]) -> Option<Value> {
     };
     if message.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
         let id = message.pointer("/params/requestId").map(Value::to_string);
-        let waiting = id.and_then(|id| {
-            let stream = lock(&shared.in_flight).remove(&id)?;
-            lock(&shared.cancelled).insert(id);
-            Some(stream)
-        });
-        if let Some(stream) = waiting {
-            stream.shutdown(Shutdown::Both).ok();
+        if let Some(cancelled) = id.and_then(|id| lock(&shared.in_flight).remove(&id)) {
+            cancelled.store(true, Ordering::Release);
         }
         return None;
     }
     Some(message)
 }
 
-fn forward(shared: &Shared, message: &Value, body: &[u8]) {
+fn forward(shared: &Shared, message: &Value, body: &[u8], cancelled: &AtomicBool) {
     let id = message.get("id").cloned();
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
-    let answer = post(shared, message, body);
+    let answer = post(shared, message, body, cancelled);
     let Some(id) = id else {
         return;
     };
-    let key = id.to_string();
-    lock(&shared.in_flight).remove(&key);
-    if lock(&shared.cancelled).remove(&key) {
+    lock(&shared.in_flight).remove(&id.to_string());
+    if cancelled.load(Ordering::Acquire) {
         return;
     }
     let reply = match answer {
@@ -213,19 +213,21 @@ fn write_line(output: &Output, message: &Value) {
         .ok();
 }
 
-fn post(shared: &Shared, message: &Value, body: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
+fn post(
+    shared: &Shared,
+    message: &Value,
+    body: &[u8],
+    cancelled: &AtomicBool,
+) -> std::io::Result<(u16, Vec<u8>)> {
     let target = &shared.target;
     let mut stream = TcpStream::connect_timeout(&target.address, CONNECT_TIME)?;
-    stream.set_read_timeout(Some(COMMAND_TIME_MAX + CONNECT_TIME))?;
+    stream.set_read_timeout(Some(CANCEL_TIME))?;
     stream.set_write_timeout(Some(CONNECT_TIME))?;
-    if let Some(id) = message.get("id") {
-        lock(&shared.in_flight).insert(id.to_string(), stream.try_clone()?);
-    }
     let head = request_head(shared, message, body.len());
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()?;
-    read_response(&mut stream)
+    read_response(&mut stream, cancelled)
 }
 
 fn request_head(shared: &Shared, message: &Value, length: usize) -> String {
@@ -266,10 +268,35 @@ fn request_head(shared: &Shared, message: &Value, length: usize) -> String {
     head
 }
 
-fn read_response(stream: &mut TcpStream) -> std::io::Result<(u16, Vec<u8>)> {
+/// Reads until the server closes, the limit, the deadline, or the client takes the request back.
+fn read_all(stream: &mut TcpStream, cancelled: &AtomicBool) -> std::io::Result<Vec<u8>> {
+    let deadline = Instant::now() + COMMAND_TIME_MAX + CONNECT_TIME;
     let mut bytes = Vec::new();
-    let limit = u64::try_from(ANSWER_BYTES_MAX + HEAD_BYTES_MAX).unwrap_or(u64::MAX);
-    stream.take(limit).read_to_end(&mut bytes)?;
+    let mut chunk = [0_u8; READ_CHUNK_BYTES];
+    while bytes.len() < ANSWER_BYTES_MAX + HEAD_BYTES_MAX {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(ErrorKind::ConnectionAborted.into());
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => bytes.extend_from_slice(&chunk[..count]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                if Instant::now() >= deadline {
+                    return Err(ErrorKind::TimedOut.into());
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(bytes)
+}
+
+fn read_response(
+    stream: &mut TcpStream,
+    cancelled: &AtomicBool,
+) -> std::io::Result<(u16, Vec<u8>)> {
+    let mut bytes = read_all(stream, cancelled)?;
     let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not an HTTP answer");
     let end = bytes
         .windows(4)

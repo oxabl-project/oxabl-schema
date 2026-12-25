@@ -76,8 +76,7 @@ fn a_file_is_written_only_in_the_folder_of_the_project_or_a_folder_that_was_allo
     );
     assert!(
         message.contains(
-            &outside
-                .canonicalize()
+            &oxabl_schema_mcp::real_path(&outside)
                 .must("a folder")
                 .display()
                 .to_string()

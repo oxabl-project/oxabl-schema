@@ -756,3 +756,18 @@ fn a_cancelled_request_is_hung_up_on_and_gets_no_answer() {
     assert!(session.quiet_for(Duration::from_millis(200)));
     session.finish().1.must("the bridge ends");
 }
+
+#[test]
+fn a_cancel_right_behind_its_request_is_never_lost() {
+    let upstream = Upstream::start(echo(), true);
+    let mut session = Session::start(&upstream.url());
+    for id in 1..=40 {
+        session.send(&json!({ "jsonrpc": "2.0", "id": id, "method": "ping" }));
+        session.send(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": id } }));
+    }
+    session.send(&json!({ "jsonrpc": "2.0", "id": "last", "method": "ping" }));
+    upstream.open.store(true, Ordering::SeqCst);
+    assert_eq!(session.receive()["id"], "last");
+    assert!(session.quiet_for(Duration::from_millis(200)));
+    session.finish().1.must("the bridge ends");
+}
