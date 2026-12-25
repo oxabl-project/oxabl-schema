@@ -18,6 +18,8 @@ const VISITS_MAX: usize = 1_000_000;
 const WALK_BYTES_MAX: usize = 64 * ANSWER_BYTES_MAX;
 /// Room for the page, the note and the wrapper.
 const FRAME_BYTES: usize = 1024;
+/// Room for the keys that say a text was cut.
+const CUT_NOTE_BYTES: usize = 256;
 
 /// The data of a reply as JSON, or the tool error that says why it is not.
 pub fn data(reply: &Reply) -> Result<Value, Value> {
@@ -79,9 +81,13 @@ pub fn value(result: &Value) -> Value {
     wrap(structured, false)
 }
 
-pub fn failure(failure: &Failure) -> Value {
+pub fn failure(failure: &Failure, hint: Option<&str>) -> Value {
     let kind = serde_json::to_value(failure.kind).unwrap_or(Value::Null);
-    let structured = json!({ "error": kind, "message": failure.message });
+    let message = match hint {
+        Some(hint) => format!("{} {hint}", failure.message),
+        None => failure.message.clone(),
+    };
+    let structured = json!({ "error": kind, "message": message });
     wrap(structured, true)
 }
 
@@ -132,18 +138,20 @@ fn page(result: &mut Value, pointer: &str, offset: usize) -> Option<Value> {
 /// Cuts the longest strings until the answer fits.
 fn fit(structured: &mut Value) {
     let mut cut = false;
+    let mut limit = ANSWER_BYTES_MAX;
     for _ in 0..CUTS_MAX {
         let bytes = structured.to_string().len();
-        if bytes <= ANSWER_BYTES_MAX || bytes > WALK_BYTES_MAX {
+        if bytes <= limit || bytes > WALK_BYTES_MAX {
             break;
         }
+        limit = ANSWER_BYTES_MAX - CUT_NOTE_BYTES;
         let Some(longest) = longest_string(structured) else {
             break;
         };
         if longest.len() < CUT_BYTES_MIN {
             break;
         }
-        let over = bytes - ANSWER_BYTES_MAX;
+        let over = bytes - limit;
         let keep = longest
             .len()
             .saturating_sub(over + 64)
@@ -156,7 +164,7 @@ fn fit(structured: &mut Value) {
         longest.push_str(" …");
         cut = true;
     }
-    if structured.to_string().len() > ANSWER_BYTES_MAX {
+    if structured.to_string().len() > limit {
         *structured = json!({
             "too_large": true,
             "message": "The answer is too large. Ask for less, or export to a file.",

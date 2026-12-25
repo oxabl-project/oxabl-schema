@@ -1,11 +1,14 @@
 use oxabl_schema_api::{
-    Command, MigrationScript, PageDirection, RowQuery, SearchQuery, VersionId, VersionRef,
+    Command, Failure, FailureKind, FilterOp, MigrationScript, PageDirection, RowFilter, RowQuery,
+    SearchQuery, VersionId, VersionRef,
 };
+use oxabl_schema_link::{FILTER_CHARS_MAX, FILTERS_MAX};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::protocol::{self, Call, RpcError};
-use crate::{Permissions, answer, shape};
+use crate::{Permissions, answer, scope, shape};
 
 /// The switch that a tool needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +43,7 @@ enum Kind {
     Direction,
     Flag,
     Level,
+    Filters,
 }
 
 struct Param {
@@ -973,7 +977,9 @@ const DATABASE_TOOLS: [Tool; 11] = [
                 "rows",
                 "Rows",
                 "Reads a page of rows of a table of the connected database, in the order of an \
-                 index. Pass next or previous of the answer as cursor to turn the page.",
+                 index. Give filters to keep the rows that match every one; when no index \
+                 answers them, the rows are read one by one and the answer says scan. Pass \
+                 next or previous of the answer as cursor to turn the page.",
             ),
             &[
                 param("table", Kind::Text, "The name of the table."),
@@ -986,6 +992,11 @@ const DATABASE_TOOLS: [Tool; 11] = [
                     "index",
                     Kind::Text,
                     "The index that orders the rows. Default: primary.",
+                ),
+                optional(
+                    "filters",
+                    Kind::Filters,
+                    "Conditions that every row must meet, up to 8.",
                 ),
                 optional("cursor", Kind::Text, "The cursor of the page before."),
                 optional(
@@ -1046,9 +1057,51 @@ fn rows_command(args: &Args<'_>) -> Result<Command, String> {
             cursor: args.optional_text("cursor")?,
             direction,
             limit: args.integer("limit", 50)?,
+            filters: row_filters(args)?,
             ..RowQuery::default()
         },
     })
+}
+
+#[derive(Deserialize)]
+struct FilterArgument {
+    field: String,
+    #[serde(default)]
+    op: FilterOp,
+    value: Option<String>,
+}
+
+fn row_filters(args: &Args<'_>) -> Result<Vec<RowFilter>, String> {
+    let given: Vec<FilterArgument> = args.parsed("filters")?;
+    if given.len() > FILTERS_MAX {
+        return Err(format!("filters holds at most {FILTERS_MAX} conditions."));
+    }
+    let filters: Vec<RowFilter> = given
+        .into_iter()
+        .map(|filter| RowFilter {
+            field: filter.field,
+            op: filter.op,
+            value: filter.value,
+        })
+        .collect();
+    for filter in &filters {
+        let field = &filter.field;
+        if field.trim().is_empty() {
+            return Err("Every filter needs a field.".into());
+        }
+        match (&filter.value, filter.op) {
+            (None, op) if op != FilterOp::Unknown => {
+                return Err(format!("The filter on {field} needs a value."));
+            }
+            (Some(value), _) if value.chars().count() > FILTER_CHARS_MAX => {
+                return Err(format!(
+                    "The value of the filter on {field} has more than {FILTER_CHARS_MAX} characters."
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(filters)
 }
 
 fn every_tool() -> impl Iterator<Item = &'static Tool> {
@@ -1173,17 +1226,23 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
     if tool.name == "table" && args.present("names").is_some() {
         return Ok(shape::tables(call, &args, offset));
     }
-    let command = match build(&args) {
+    let mut command = match build(&args) {
         Ok(command) => command,
         Err(message) => return Ok(Some(answer::error("invalid", &message))),
     };
     assert_eq!(tool_of(&command), Some(tool.name));
+    let Some(checked) = scope::check(call, &mut command) else {
+        return Ok(None);
+    };
+    if let Err(message) = checked {
+        return Ok(Some(answer::error("not_allowed", &message)));
+    }
     let Some(result) = protocol::run(call, command) else {
         return Ok(None);
     };
     let reply = match result {
         Ok(reply) => reply,
-        Err(failure) => return Ok(Some(answer::failure(&failure))),
+        Err(failure) => return Ok(Some(answer::failure(&failure, hint(tool.name, &failure)))),
     };
     let mut data = match answer::data(&reply) {
         Ok(data) => data,
@@ -1194,6 +1253,28 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
     }
     let list = tool.list;
     Ok(Some(answer::shaped(data, list, offset, tool.database_text)))
+}
+
+/// What the model can do about a failure.
+fn hint(tool: &str, failure: &Failure) -> Option<&'static str> {
+    let message = failure.message.as_str();
+    match (tool, failure.kind) {
+        (_, FailureKind::NoProject) => {
+            Some("Ask the person to open a project, or use open_project or create_project.")
+        }
+        (_, FailureKind::NotConnected) => {
+            Some("Use connections to see the saved names, then connect.")
+        }
+        ("edit_schema", _) => Some("No edit was applied."),
+        ("table", FailureKind::NotFound) => Some("Use schema_summary or find to see the names."),
+        (_, FailureKind::NotFound)
+            if message.starts_with("There is no version")
+                || message.starts_with("There is no tag") =>
+        {
+            Some("Use versions to see the numbers and tags.")
+        }
+        _ => None,
+    }
 }
 
 fn refusal(switch: Switch, permissions: Permissions) -> Option<String> {
@@ -1419,6 +1500,32 @@ fn schema_of(kind: Kind) -> Value {
         Kind::Direction => json!({ "enum": ["next", "previous"] }),
         Kind::Flag => json!({ "type": "boolean" }),
         Kind::Level => json!({ "enum": ["hint", "warning", "problem"] }),
+        Kind::Filters => json!({
+            "type": "array",
+            "maxItems": FILTERS_MAX,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "field": {
+                        "type": "string",
+                        "description": "The field. An element of an array is Score[2].",
+                    },
+                    "op": {
+                        "enum": ["equals", "begins", "contains", "greater", "less", "unknown"],
+                        "description": "Default: equals. begins and contains are for text; \
+                            contains finds words. unknown keeps the rows where the field is \
+                            the unknown value.",
+                    },
+                    "value": {
+                        "type": "string",
+                        "description": "The value as a person types it, such as 2024-03-01, \
+                            1.50 or yes. Not for unknown.",
+                    },
+                },
+                "required": ["field"],
+                "additionalProperties": false,
+            },
+        }),
     }
 }
 
@@ -1460,7 +1567,9 @@ impl Args<'_> {
         };
         number
             .map(VersionId)
-            .ok_or_else(|| format!("{name} must be the number of a version."))
+            .ok_or_else(|| {
+                format!("{name} must be the number of a version, such as 3. Use versions to see the numbers.")
+            })
     }
 
     pub(crate) fn version(&self, name: &str, default: VersionRef) -> Result<VersionRef, String> {

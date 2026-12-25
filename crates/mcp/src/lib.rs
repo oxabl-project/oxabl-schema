@@ -11,6 +11,7 @@ pub mod bridge;
 mod catalog;
 mod http;
 mod protocol;
+mod scope;
 mod server;
 mod shape;
 pub mod token;
@@ -30,6 +31,9 @@ pub const DEFAULT_PORT: u16 = 7431;
 
 /// The most connections at once. Each has one thread of a fixed pool.
 pub const CONNECTIONS_MAX: usize = 16;
+
+/// The most folders that the person can allow besides the folder of the project.
+pub const FOLDERS_MAX: usize = 64;
 
 /// The most bytes of the answer of one tool. Some clients keep a larger answer out of the
 /// model's sight.
@@ -167,6 +171,19 @@ impl Server {
     /// Takes effect at the next call of a tool.
     pub fn set_permissions(&self, permissions: Permissions) {
         self.shared.set_permissions(permissions);
+    }
+
+    /// The folders, besides the folder of the open project, where an assistant may read and
+    /// write files.
+    #[must_use]
+    pub fn folders(&self) -> Vec<std::path::PathBuf> {
+        self.shared.folders()
+    }
+
+    /// Takes effect at the next call of a tool. Only the first [`FOLDERS_MAX`] count.
+    pub fn set_folders(&self, mut folders: Vec<std::path::PathBuf>) {
+        folders.truncate(FOLDERS_MAX);
+        self.shared.set_folders(folders);
     }
 
     /// Replaces the token. Clients with the old one are refused from now on.

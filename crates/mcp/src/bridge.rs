@@ -3,10 +3,10 @@
 //! Each line of input is one message, which the bridge sends to a running
 //! server over HTTP. Each answer is one line of output.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -45,6 +45,17 @@ struct Shared {
     /// The version that `initialize` agreed, for clients of the older protocol.
     legacy_version: Mutex<Option<String>>,
     in_flight: Mutex<HashMap<String, TcpStream>>,
+    /// The ids of the requests that the client took back while they waited.
+    cancelled: Mutex<HashSet<String>>,
+}
+
+/// A place among the requests that wait for the server, given back when dropped.
+struct Permit(SyncSender<()>);
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.try_send(()).ok();
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -67,12 +78,12 @@ pub fn run(
         output: Arc::new(Mutex::new(output)),
         legacy_version: Mutex::new(None),
         in_flight: Mutex::new(HashMap::new()),
+        cancelled: Mutex::new(HashSet::new()),
     });
     let (free, permits) = sync_channel::<()>(IN_FLIGHT_MAX);
     for _ in 0..IN_FLIGHT_MAX {
         free.try_send(()).ok();
     }
-    let mut threads = Vec::with_capacity(IN_FLIGHT_MAX);
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -95,18 +106,23 @@ pub fn run(
         if permits.recv().is_err() {
             break;
         }
-        threads.retain(|thread: &std::thread::JoinHandle<()>| !thread.is_finished());
-        assert!(threads.len() < IN_FLIGHT_MAX);
         let worker = Arc::clone(&shared);
-        let give_back = free.clone();
+        let permit = Permit(free.clone());
         let body = line.clone();
-        threads.push(std::thread::spawn(move || {
+        let id = message.get("id").cloned();
+        let spawned = std::thread::Builder::new().spawn(move || {
+            let _permit = permit;
             forward(&worker, &message, &body);
-            give_back.try_send(()).ok();
-        }));
+        });
+        if let (Err(error), Some(id)) = (spawned, id) {
+            let text = format!("The bridge could not start a thread: {error}.");
+            write_line(&shared.output, &error_message(&id, &text));
+        }
     }
-    for thread in threads {
-        thread.join().ok();
+    for _ in 0..IN_FLIGHT_MAX {
+        if permits.recv().is_err() {
+            break;
+        }
     }
     Ok(())
 }
@@ -128,7 +144,12 @@ fn parse_line(shared: &Shared, line: &[u8]) -> Option<Value> {
     };
     if message.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
         let id = message.pointer("/params/requestId").map(Value::to_string);
-        if let Some(stream) = id.and_then(|id| lock(&shared.in_flight).remove(&id)) {
+        let waiting = id.and_then(|id| {
+            let stream = lock(&shared.in_flight).remove(&id)?;
+            lock(&shared.cancelled).insert(id);
+            Some(stream)
+        });
+        if let Some(stream) = waiting {
             stream.shutdown(Shutdown::Both).ok();
         }
         return None;
@@ -140,12 +161,14 @@ fn forward(shared: &Shared, message: &Value, body: &[u8]) {
     let id = message.get("id").cloned();
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     let answer = post(shared, message, body);
-    if let Some(id) = &id {
-        lock(&shared.in_flight).remove(&id.to_string());
-    }
     let Some(id) = id else {
         return;
     };
+    let key = id.to_string();
+    lock(&shared.in_flight).remove(&key);
+    if lock(&shared.cancelled).remove(&key) {
+        return;
+    }
     let reply = match answer {
         Ok((_, body)) if !body.is_empty() => serde_json::from_slice::<Value>(&body)
             .ok()
@@ -286,9 +309,13 @@ fn parse_url(url: &str, token: &str) -> std::io::Result<Target> {
     if !loopback {
         return Err(invalid("The address must be on this computer."));
     }
-    let address = host
+    let mut addresses: Vec<SocketAddr> = host
         .to_socket_addrs()?
-        .find(|address| address.ip().is_loopback())
+        .filter(|address| address.ip().is_loopback())
+        .collect();
+    addresses.sort_by_key(|address| !address.is_ipv4());
+    let address = *addresses
+        .first()
         .ok_or_else(|| invalid("The address has no port."))?;
     Ok(Target {
         address,

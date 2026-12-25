@@ -1,4 +1,5 @@
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,6 +22,7 @@ pub struct Shared {
     pub stop: AtomicBool,
     token: Mutex<String>,
     permissions: Mutex<Permissions>,
+    folders: Mutex<Vec<PathBuf>>,
     active: AtomicUsize,
     port: u16,
 }
@@ -45,6 +47,14 @@ impl Shared {
     pub fn set_permissions(&self, permissions: Permissions) {
         *lock(&self.permissions) = permissions;
     }
+
+    pub fn folders(&self) -> Vec<PathBuf> {
+        lock(&self.folders).clone()
+    }
+
+    pub fn set_folders(&self, folders: Vec<PathBuf>) {
+        *lock(&self.folders) = folders;
+    }
 }
 
 pub fn shared(client: Client, options: ServerOptions, port: u16) -> std::io::Result<Shared> {
@@ -59,6 +69,7 @@ pub fn shared(client: Client, options: ServerOptions, port: u16) -> std::io::Res
         stop: AtomicBool::new(false),
         token: Mutex::new(options.token),
         permissions: Mutex::new(options.permissions),
+        folders: Mutex::new(Vec::new()),
         active: AtomicUsize::new(0),
         port,
     })
@@ -163,6 +174,7 @@ fn serve(shared: &Shared, mut connection: Connection) {
         let call = Call {
             client: &shared.client,
             permissions: shared.permissions(),
+            folders: shared.folders(),
             stop: &shared.stop,
             gone: &|| connection.client_gone(),
             head: &head,
@@ -210,6 +222,7 @@ fn answer_whole(shared: &Shared, bytes: &[u8]) -> Result<Option<Response>, ReadE
     let call = Call {
         client: &shared.client,
         permissions: shared.permissions(),
+        folders: shared.folders(),
         stop: &shared.stop,
         gone: &|| false,
         head: &head,
@@ -230,6 +243,7 @@ pub fn answer_message(shared: &Shared, body: &[u8]) -> Option<Vec<u8>> {
     let call = Call {
         client: &shared.client,
         permissions: shared.permissions(),
+        folders: shared.folders(),
         stop: &shared.stop,
         gone: &|| false,
         head: &head,

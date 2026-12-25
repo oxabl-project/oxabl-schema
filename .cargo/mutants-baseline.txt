@@ -144,3 +144,88 @@ crates/store/src/file.rs: replace FileStore::usable -> Result<(), StoreError> wi
 crates/store/src/history.rs: replace -= with /= in by_images
 crates/store/src/history.rs: replace -= with += in FileStore::history_of
 crates/store/src/history.rs: replace -= with /= in FileStore::history_of
+
+# mcp: limits at sizes that no test builds (an answer of 64 MiB for the bridge, a `.df` text of 16 MiB for a resource).
+crates/mcp/src/bridge.rs: replace * with +
+crates/mcp/src/bridge.rs: replace * with +
+crates/mcp/src/bridge.rs: replace * with +
+crates/mcp/src/bridge.rs: replace * with /
+crates/mcp/src/bridge.rs: replace * with /
+crates/mcp/src/bridge.rs: replace * with /
+crates/mcp/src/bridge.rs: replace + with * in read_response
+crates/mcp/src/bridge.rs: replace + with - in read_response
+crates/mcp/src/catalog.rs: replace * with +
+
+# mcp: the time limit of a command is an hour, so no test waits for it.
+crates/mcp/src/bridge.rs: replace + with - in post
+crates/mcp/src/protocol.rs: replace * with +
+crates/mcp/src/protocol.rs: replace * with /
+crates/mcp/src/protocol.rs: replace >= with < in run
+
+# mcp: mutants that hang the server, the bridge or the engine; the tests end by their time limit, so the run counts them as survivors.
+crates/mcp/src/bridge.rs: replace <impl Drop for Permit>::drop with ()
+crates/mcp/src/bridge.rs: replace == with != in run
+crates/mcp/src/http.rs: replace < with <= in Connection::read_body
+crates/mcp/src/http.rs: replace < with == in Connection::read_body
+crates/mcp/src/http.rs: replace Connection::fill -> Result<(), ReadError> with Ok(())
+crates/mcp/src/scope.rs: replace names_a_path -> bool with false
+
+# mcp: a size at exact equality, and the error of a file system that does not fail in a test.
+crates/mcp/src/catalog.rs: delete - in internal
+crates/mcp/src/catalog.rs: replace > with >= in read_bounded
+
+# mcp: the version of the scratch folder for Windows, which Linux does not build.
+crates/mcp/src/catalog.rs: replace create_private -> std::io::Result<()> with Ok(())
+
+# mcp: how long and how much the server reads after it refused a request. It decides only whether a client that keeps sending still gets the answer, and a read size.
+crates/mcp/src/http.rs: replace * with +
+crates/mcp/src/http.rs: replace * with +
+crates/mcp/src/http.rs: replace * with /
+crates/mcp/src/http.rs: replace + with - in linger
+crates/mcp/src/http.rs: replace += with *= in linger
+crates/mcp/src/http.rs: replace += with *= in linger
+crates/mcp/src/http.rs: replace < with <= in linger
+crates/mcp/src/http.rs: replace < with == in linger
+crates/mcp/src/http.rs: replace < with > in linger
+crates/mcp/src/http.rs: replace >= with < in linger
+crates/mcp/src/http.rs: replace find_head_end -> Option<usize> with None
+crates/mcp/src/http.rs: replace || with && in linger
+
+# mcp: a connection that the client resets; no test can send a reset with the standard library.
+crates/mcp/src/http.rs: replace match guard waits(error.kind()) with true in Connection::fill
+crates/mcp/src/http.rs: replace waits -> bool with true
+crates/mcp/src/http.rs: replace waits -> bool with true
+
+# mcp: `|` and `^` give the same result on bits that do not overlap.
+crates/mcp/src/base64.rs: replace | with ^ in decode
+crates/mcp/src/base64.rs: replace | with ^ in encode
+crates/mcp/src/base64.rs: replace | with ^ in encode
+
+# mcp: the depth that the pruning of an answer counts. The real answers hold no object with a list below another object at the top.
+crates/mcp/src/answer.rs: replace + with * in prune
+crates/mcp/src/answer.rs: replace + with * in prune
+
+# mcp: the size of one item and an exact fit of a page.
+crates/mcp/src/answer.rs: replace + with * in page
+crates/mcp/src/answer.rs: replace > with >= in page
+
+# mcp: how much of a long text is cut, and the depth and visit limits of the walk that finds it. Any cut that fits is right, and no answer nests 32 levels.
+crates/mcp/src/answer.rs: replace + with * in fit
+crates/mcp/src/answer.rs: replace += with *= in longest_string
+crates/mcp/src/answer.rs: replace - with + in fit
+crates/mcp/src/answer.rs: replace -= with += in fit
+crates/mcp/src/answer.rs: replace -= with /= in fit
+crates/mcp/src/answer.rs: replace < with <= in fit
+crates/mcp/src/answer.rs: replace < with <= in longest_string
+crates/mcp/src/answer.rs: replace < with <= in longest_string
+crates/mcp/src/answer.rs: replace < with == in fit
+crates/mcp/src/answer.rs: replace > with == in fit
+crates/mcp/src/answer.rs: replace > with == in fit
+crates/mcp/src/answer.rs: replace > with == in longest_string
+crates/mcp/src/answer.rs: replace > with >= in fit
+crates/mcp/src/answer.rs: replace > with >= in fit
+crates/mcp/src/answer.rs: replace > with >= in fit
+crates/mcp/src/answer.rs: replace > with >= in longest_string
+crates/mcp/src/answer.rs: replace > with >= in longest_string
+crates/mcp/src/answer.rs: replace match guard at.len() < DEPTH_MAX with true in longest_string
+crates/mcp/src/answer.rs: replace match guard at.len() < DEPTH_MAX with true in longest_string

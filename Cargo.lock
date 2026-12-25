@@ -5295,6 +5295,8 @@ dependencies = [
  "oxabl_schema_api",
  "oxabl_schema_docs",
  "oxabl_schema_engine",
+ "oxabl_schema_fake_avm",
+ "oxabl_schema_link",
  "serde",
  "serde_json",
 ]

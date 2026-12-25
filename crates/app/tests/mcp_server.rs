@@ -124,12 +124,17 @@ fn oxabl_schema(folder: &Path) -> Command {
 }
 
 fn serve(test: &str, allow: &str) -> Served {
+    serve_with(test, allow, &[])
+}
+
+fn serve_with(test: &str, allow: &str, extra: &[&str]) -> Served {
     let folder = folder(test);
     save_connection(&folder);
     let df = folder.join("shop.df");
     std::fs::copy(link_fixture("shop.df"), &df).must("the .df file");
     let mut child = oxabl_schema(&folder)
         .args(["serve", "shop.df", "--port", "0", "--allow", allow])
+        .args(extra)
         .stdout(Stdio::piped())
         .stdin(Stdio::null())
         .spawn()
@@ -627,7 +632,7 @@ fn edits_versions_and_migrations() {
     tool_ok(
         &served,
         "import_df",
-        json!({ "path": link_fixture("shop.df") }),
+        json!({ "path": served.folder.join("shop.df").display().to_string() }),
     );
     let versions = tool_ok(&served, "versions", json!({}));
     assert_eq!(versions["page"]["total"], 2);
@@ -721,7 +726,7 @@ fn a_load_says_in_its_answer_what_the_app_does_not_keep() {
     let again = tool_ok(
         &served,
         "import_df",
-        json!({ "path": link_fixture("shop.df") }),
+        json!({ "path": served.folder.join("shop.df").display().to_string() }),
     );
     assert!(again["result"].get("not_kept").is_none(), "{again}");
 }
@@ -833,9 +838,7 @@ fn serves_many_clients_and_survives_those_that_go_away() {
             });
         }
     });
-    let idle: Vec<TcpStream> = (0..16)
-        .map(|_| TcpStream::connect(&host).must("an idle connection"))
-        .collect();
+    let idle = hold_idle_connections(&host, 16);
     let deadline = Instant::now() + Duration::from_secs(10);
     while raw_post(&served, &list).status != 503 {
         assert!(
@@ -846,6 +849,32 @@ fn serves_many_clients_and_survives_those_that_go_away() {
     }
     drop(idle);
     wait_for_service(&served, &list);
+}
+
+/// Opens connections that the server keeps. A connection that the server refuses because
+/// an earlier one still closes is replaced.
+fn hold_idle_connections(host: &str, count: usize) -> Vec<TcpStream> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut held = Vec::with_capacity(count);
+    while held.len() < count {
+        assert!(Instant::now() < deadline, "the server kept too few");
+        let mut stream = TcpStream::connect(host).must("an idle connection");
+        stream
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .must("a timeout");
+        let mut byte = [0_u8; 1];
+        let refused = match stream.read(&mut byte) {
+            Ok(_) => true,
+            Err(error) => !matches!(
+                error.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ),
+        };
+        if !refused {
+            held.push(stream);
+        }
+    }
+    held
 }
 
 fn wait_for_service(served: &Served, body: &str) {
@@ -918,4 +947,24 @@ fn a_stdio_client_works_through_the_bridge() {
     drop(bridge.input);
     let status = bridge.child.wait().must("the bridge ends");
     assert!(status.success());
+}
+
+#[test]
+fn files_outside_the_project_folder_need_a_folder_that_the_person_allowed() {
+    let other = folder("elsewhere");
+    let target = other.join("out.df").display().to_string();
+    let served = serve("folders-refused", "edit");
+    let refused = tool_error(&served, "export_df", json!({ "path": target }));
+    assert_eq!(refused["error"], "not_allowed");
+    let message = refused["message"].as_str().must("a message");
+    assert!(message.contains("--allow-folder"), "{message}");
+    assert!(!other.join("out.df").exists());
+    drop(served);
+
+    let flag = other.display().to_string();
+    let served = serve_with("folders-allowed", "edit", &["--allow-folder", &flag]);
+    tool_ok(&served, "export_df", json!({ "path": target }));
+    assert!(other.join("out.df").exists());
+    let inside = served.folder.join("inside.df").display().to_string();
+    tool_ok(&served, "export_df", json!({ "path": inside }));
 }

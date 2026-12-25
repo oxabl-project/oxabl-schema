@@ -1,0 +1,384 @@
+//! Where an assistant may read and write files, and what it never learns about a connection.
+
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use crate::common::{ALL, Must, Rig, empty, path, shop, shop_database};
+
+/// A folder next to the folder of the rig, with a `.df` file in it.
+fn elsewhere(rig: &Rig) -> PathBuf {
+    let name = rig
+        .folder
+        .file_name()
+        .must("a name")
+        .to_string_lossy()
+        .into_owned();
+    let folder = rig.folder.with_file_name(format!("{name}-elsewhere"));
+    std::fs::remove_dir_all(&folder).ok();
+    std::fs::create_dir_all(&folder).must("a folder");
+    std::fs::write(folder.join("other.df"), crate::common::SHOP).must("a file");
+    folder
+}
+
+fn refused(rig: &Rig, tool: &str, arguments: &Value) -> String {
+    let failure = rig.fails(tool, arguments);
+    assert_eq!(failure["error"], "not_allowed", "{tool} {arguments}");
+    failure["message"].as_str().must("a message").to_string()
+}
+
+#[test]
+fn a_file_is_written_only_in_the_folder_of_the_project_or_a_folder_that_was_allowed() {
+    let rig = shop(ALL);
+    let outside = elsewhere(&rig);
+    let target = path(&outside, "out.df");
+    let message = refused(&rig, "export_df", &json!({ "path": target }));
+    let folder = std::fs::canonicalize(&rig.folder).must("the folder");
+    assert!(
+        message.starts_with(&format!(
+            "{target} is outside the folders that an assistant may use."
+        )),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("inside {}.", folder.display())),
+        "{message}"
+    );
+    assert!(message.ends_with(
+        "The person can allow a folder in Settings, or start the server with --allow-folder DIR."
+    ));
+    assert!(!outside.join("out.df").exists());
+
+    let page = path(&outside, "out.html");
+    refused(&rig, "export_report", &json!({ "path": page }));
+    assert!(!outside.join("out.html").exists());
+
+    let inside = path(&rig.folder, "in.df");
+    rig.ok("export_df", &json!({ "path": inside }));
+    assert!(rig.folder.join("in.df").exists());
+    rig.ok("export_df", &json!({ "path": "relative.df" }));
+    assert!(
+        rig.folder.join("relative.df").exists(),
+        "a short path is in the folder of the project"
+    );
+    rig.ok("export_df", &json!({ "path": "new/deeper.df" }));
+    assert!(rig.folder.join("new/deeper.df").exists());
+
+    assert!(rig.server.folders().is_empty());
+    rig.server.set_folders(vec![outside.clone()]);
+    assert_eq!(rig.server.folders(), vec![outside.clone()]);
+    rig.ok("export_df", &json!({ "path": target }));
+    assert!(outside.join("out.df").exists());
+    let message = refused(
+        &rig,
+        "export_df",
+        &json!({ "path": path(&rig.folder, "../third.df") }),
+    );
+    assert!(
+        message.contains(
+            &outside
+                .canonicalize()
+                .must("a folder")
+                .display()
+                .to_string()
+        ),
+        "{message}"
+    );
+    assert!(message.contains(" or "), "{message}");
+    rig.server.set_folders(Vec::new());
+    refused(&rig, "export_df", &json!({ "path": target }));
+    std::fs::remove_dir_all(&outside).ok();
+}
+
+#[test]
+fn a_path_cannot_climb_out_with_dots() {
+    let rig = shop(ALL);
+    let outside = elsewhere(&rig);
+    let name = outside
+        .file_name()
+        .must("a name")
+        .to_string_lossy()
+        .into_owned();
+    refused(
+        &rig,
+        "export_df",
+        &json!({ "path": format!("../{name}/up.df") }),
+    );
+    refused(
+        &rig,
+        "export_df",
+        &json!({ "path": path(&rig.folder, &format!("../{name}/up.df")) }),
+    );
+    let message = refused(&rig, "export_df", &json!({ "path": "missing/../x.df" }));
+    assert_eq!(
+        message,
+        "Give missing/../x.df without .. in a part that is not there."
+    );
+    assert!(!outside.join("up.df").exists());
+    rig.ok("export_df", &json!({ "path": "./dot.df" }));
+    let given = path(&rig.folder, "a/../b.df");
+    let message = refused(&rig, "export_df", &json!({ "path": given }));
+    assert_eq!(
+        message,
+        format!("Give {given} without .. in a part that is not there.")
+    );
+    std::fs::create_dir_all(rig.folder.join("a")).must("a folder");
+    rig.ok("export_df", &json!({ "path": given }));
+    assert!(rig.folder.join("b.df").exists());
+    std::fs::remove_dir_all(&outside).ok();
+}
+
+#[test]
+fn files_are_read_only_from_allowed_folders_and_only_regular_ones() {
+    let rig = shop(ALL);
+    let outside = elsewhere(&rig);
+    let other = path(&outside, "other.df");
+    refused(&rig, "import_df", &json!({ "path": other }));
+    refused(
+        &rig,
+        "create_project",
+        &json!({ "path": path(&rig.folder, "b.oxs"), "df": other }),
+    );
+    refused(&rig, "open_project", &json!({ "path": other }));
+    for version in [format!("file:{other}"), other.clone()] {
+        refused(&rig, "compare", &json!({ "from": version, "to": "head" }));
+        refused(&rig, "compare", &json!({ "from": "head", "to": version }));
+        refused(&rig, "plan_migration", &json!({ "from": version }));
+        refused(&rig, "schema_summary", &json!({ "version": version }));
+        refused(
+            &rig,
+            "table",
+            &json!({ "name": "Item", "version": version }),
+        );
+        refused(
+            &rig,
+            "table",
+            &json!({ "names": ["Item"], "version": version }),
+        );
+        refused(
+            &rig,
+            "export_df",
+            &json!({ "path": "x.df", "version": version }),
+        );
+        let plan = json!({ "from": version, "to": "head", "directory": "plan" });
+        refused(&rig, "export_plan", &plan);
+    }
+    let here = path(&rig.folder, "schema.df");
+    rig.ok(
+        "compare",
+        &json!({ "from": format!("file:{here}"), "to": "head" }),
+    );
+    rig.ok("compare", &json!({ "from": "schema.df", "to": "head" }));
+    rig.ok("schema_summary", &json!({ "version": "schema.df" }));
+    rig.ok(
+        "table",
+        &json!({ "names": ["Item"], "version": "schema.df" }),
+    );
+    rig.ok("import_df", &json!({ "path": "schema.df" }));
+
+    rig.server.set_folders(vec![outside.clone()]);
+    rig.ok("compare", &json!({ "from": other, "to": "head" }));
+    rig.ok("import_df", &json!({ "path": other }));
+
+    let message = refused(
+        &rig,
+        "import_df",
+        &json!({ "path": path(&rig.folder, "none.df") }),
+    );
+    assert!(
+        message.ends_with("is not a file that can be read."),
+        "{message}"
+    );
+    refused(&rig, "import_df", &json!({ "path": path(&rig.folder, "") }));
+    let folder = refused(&rig, "import_df", &json!({ "path": " " }));
+    assert_eq!(folder, "The path is empty.");
+    std::fs::remove_dir_all(&outside).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_lead_out_of_the_allowed_folders() {
+    use std::os::unix::fs::symlink;
+    let rig = shop(ALL);
+    let outside = elsewhere(&rig);
+    symlink(&outside, rig.folder.join("door")).must("a link to a folder");
+    symlink(outside.join("other.df"), rig.folder.join("file.df")).must("a link to a file");
+    refused(&rig, "export_df", &json!({ "path": "door/x.df" }));
+    refused(&rig, "export_df", &json!({ "path": "door/deeper/x.df" }));
+    refused(
+        &rig,
+        "export_plan",
+        &json!({ "from": "empty", "to": "head", "directory": "door/plan" }),
+    );
+    refused(&rig, "import_df", &json!({ "path": "file.df" }));
+    refused(&rig, "export_df", &json!({ "path": "file.df" }));
+    refused(&rig, "compare", &json!({ "from": "file.df", "to": "head" }));
+    assert!(!outside.join("x.df").exists());
+    assert!(!outside.join("plan").exists());
+
+    rig.server.set_folders(vec![outside.clone()]);
+    rig.ok("export_df", &json!({ "path": "door/x.df" }));
+    assert!(outside.join("x.df").exists());
+    rig.ok("import_df", &json!({ "path": "file.df" }));
+
+    let inside = rig.folder.join("real");
+    std::fs::create_dir_all(&inside).must("a folder");
+    symlink(&inside, rig.folder.join("shortcut")).must("a link inside");
+    rig.server.set_folders(Vec::new());
+    rig.ok("export_df", &json!({ "path": "shortcut/y.df" }));
+    assert!(inside.join("y.df").exists());
+    std::fs::remove_dir_all(&outside).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_is_never_opened() {
+    let rig = shop(ALL);
+    let pipe = rig.folder.join("pipe.df");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .must("mkfifo runs");
+    assert!(made.success());
+    let given = pipe.display().to_string();
+    let message = |tool: &str, arguments: Value| {
+        let failure = rig.fails(tool, &arguments);
+        failure["message"].as_str().must("a message").to_string()
+    };
+    assert!(
+        message("import_df", json!({ "path": given })).ends_with("is not a file that can be read.")
+    );
+    assert!(
+        message("compare", json!({ "from": given, "to": "head" }))
+            .ends_with("is not a file that can be read.")
+    );
+    assert!(message("export_df", json!({ "path": given })).ends_with("is not a file."));
+    refused(
+        &rig,
+        "compare",
+        &json!({ "from": "file:/dev/null", "to": "head" }),
+    );
+    let again = rig.ok("project", &json!({}));
+    assert_eq!(again["result"]["table_count"], 2, "the engine is not stuck");
+}
+
+#[test]
+fn the_project_file_is_not_a_place_to_export_to() {
+    let rig = shop(ALL);
+    let project = path(&rig.folder, "project.oxs");
+    let message = refused(&rig, "export_df", &json!({ "path": project }));
+    assert_eq!(
+        message,
+        format!("{project} is the project file. Give another path.")
+    );
+    refused(&rig, "export_df", &json!({ "path": "project.oxs" }));
+    refused(
+        &rig,
+        "export_df",
+        &json!({ "path": "./sub/../project.oxs" }),
+    );
+    rig.ok("open_project", &json!({ "path": "project.oxs" }));
+    assert_eq!(rig.ok("project", &json!({}))["result"]["table_count"], 2);
+}
+
+#[test]
+fn a_folder_of_files_is_a_folder_and_a_file_is_a_file() {
+    let rig = shop(ALL);
+    let target = path(&rig.folder, "dir");
+    let plan = json!({ "from": "empty", "to": "head", "directory": target });
+    rig.ok("export_plan", &plan);
+    assert!(rig.folder.join("dir/up.df").exists());
+    let message = refused(&rig, "export_df", &json!({ "path": target }));
+    assert!(message.ends_with("is not a file."), "{message}");
+    let file = path(&rig.folder, "schema.df");
+    let message = refused(
+        &rig,
+        "export_plan",
+        &json!({ "from": "empty", "to": "head", "directory": file }),
+    );
+    assert!(message.ends_with("is not a folder."), "{message}");
+    let migration = refused(
+        &rig,
+        "export_migration",
+        &json!({ "version": 1, "directory": file }),
+    );
+    assert!(migration.ends_with("is not a folder."));
+    let elsewhere = path(&rig.folder.with_file_name("not-here"), "migration");
+    refused(
+        &rig,
+        "export_migration",
+        &json!({ "version": 1, "directory": elsewhere }),
+    );
+}
+
+#[test]
+fn with_no_project_open_only_an_allowed_folder_will_do() {
+    let rig = empty(ALL);
+    let message = refused(&rig, "export_df", &json!({ "path": "x.df" }));
+    assert_eq!(
+        message,
+        "x.df cannot be used: no folder is allowed. Open a project first. The person can allow a folder in Settings, or start the server with --allow-folder DIR."
+    );
+    let absolute = path(&rig.folder, "x.df");
+    let message = refused(&rig, "create_project", &json!({ "path": absolute }));
+    assert!(message.contains("no folder is allowed"), "{message}");
+    rig.server.set_folders(vec![rig.folder.clone()]);
+    std::fs::write(rig.folder.join("a.df"), crate::common::SHOP).must("a file");
+    rig.ok(
+        "create_project",
+        &json!({ "path": "made.oxs", "df": "a.df" }),
+    );
+    assert_eq!(rig.ok("project", &json!({}))["result"]["name"], "made");
+    assert_eq!(rig.ok("project", &json!({}))["result"]["table_count"], 2);
+}
+
+#[test]
+fn at_most_sixty_four_folders_count() {
+    let rig = shop(ALL);
+    let outside = elsewhere(&rig);
+    let mut folders: Vec<PathBuf> = (0..64)
+        .map(|at| rig.folder.join(format!("f{at}")))
+        .collect();
+    folders.push(outside.clone());
+    rig.server.set_folders(folders);
+    assert_eq!(rig.server.folders().len(), 64);
+    refused(
+        &rig,
+        "export_df",
+        &json!({ "path": path(&outside, "late.df") }),
+    );
+    std::fs::remove_dir_all(&outside).ok();
+}
+
+#[test]
+fn a_connection_is_known_by_its_name_and_its_access_only() {
+    let rig = shop_database(ALL);
+    let listed = rig.ok("connections", &json!({}))["result"].clone();
+    assert_eq!(
+        listed,
+        json!([{ "name": "shop", "access": "develop" }, { "name": "broken", "access": "read_only" }, { "name": "slow", "access": "develop" }])
+    );
+    let failed = rig.fails("connect", &json!({ "name": "broken" }));
+    assert_eq!(failed["error"], "database");
+    let state = rig.ok("connection_state", &json!({}))["result"].clone();
+    assert_eq!(state["state"], "failed");
+    assert_eq!(state["name"], "broken");
+    rig.ok("connect", &json!({ "name": "shop" }));
+    rig.ok("connection_state", &json!({}));
+    rig.ok(
+        "run_abl",
+        &json!({ "abl": "MESSAGE \"hi\".", "confirm": "shop" }),
+    );
+    rig.fails(
+        "apply_migration",
+        &json!({ "version": 1, "confirm": "shop" }),
+    );
+    rig.ok("measure", &json!({}));
+    rig.ok("applied_migrations", &json!({}));
+    for uri in ["oxabl-schema://project", "oxabl-schema://schema/draft.df"] {
+        let read = rig.message("resources/read", &json!({ "uri": uri }));
+        assert!(!read.to_string().contains(crate::common::SECRET));
+    }
+    let tools = rig.message("tools/list", &json!({}));
+    assert!(!tools.to_string().contains(crate::common::SECRET));
+}
