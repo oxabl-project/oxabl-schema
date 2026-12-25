@@ -21,6 +21,7 @@ use gpui_kit::{
     Task, Window, div, point, px,
 };
 use oxabl_schema_api::{Command, Relation, Reply, SchemaSummary, TableView, VersionRef};
+use oxabl_schema_engine::RealWorld;
 
 use self::layout::Layout;
 use crate::actions::GoSchema;
@@ -398,7 +399,7 @@ impl DiagramScreen {
                     export::dbml(&tables, &relations)
                 }
             };
-            std::fs::write(&path, text)
+            oxabl_schema_engine::World::write(&RealWorld::new(), &path, text.as_bytes())
                 .map(|()| path)
                 .map_err(|error| format!("Could not save the file: {error}"))
         });

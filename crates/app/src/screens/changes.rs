@@ -20,6 +20,7 @@ use oxabl_schema_api::{
     ChangeKind, Command, ObjectChange, ObjectKind, ObjectName, RenameHint, Reply, SchemaChanges,
     VersionInfo, VersionRef,
 };
+use oxabl_schema_engine::RealWorld;
 
 use crate::actions::{CellDown, CellFirst, CellLast, CellUp, GRID};
 use crate::session::{Session, Show, failure_parts};
@@ -425,8 +426,11 @@ impl ChangesScreen {
         let page = review::html(&changes, &from, &to);
         let html_path = path.with_extension("html");
         let write = cx.background_spawn(async move {
-            std::fs::write(&path, markdown)
-                .and_then(|()| std::fs::write(&html_path, page))
+            let world = RealWorld::new();
+            oxabl_schema_engine::World::write(&world, &path, markdown.as_bytes())
+                .and_then(|()| {
+                    oxabl_schema_engine::World::write(&world, &html_path, page.as_bytes())
+                })
                 .map(|()| (path, html_path))
                 .map_err(|error| format!("Could not save the review: {error}."))
         });

@@ -444,6 +444,18 @@ impl Session {
         self.selected = None;
         self.table = None;
         self.summary = None;
+        self.send(Command::Project, cx, |_, reply, cx| {
+            if let Reply::Project(Some(Project {
+                repaired: Some(text),
+                ..
+            })) = reply
+            {
+                cx.emit(SessionEvent::Failed(Failure::new(
+                    FailureKind::Storage,
+                    text,
+                )));
+            }
+        });
         self.refresh(cx);
         cx.emit(SessionEvent::Opened);
     }
