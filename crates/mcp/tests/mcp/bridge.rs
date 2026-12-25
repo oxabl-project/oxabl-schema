@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use oxabl_schema_mcp::bridge::{self, BridgeOptions, IN_FLIGHT_MAX};
+use oxabl_schema_mcp::token;
 use serde_json::{Value, json};
 
 use crate::common::{MODERN, Must, NONE, TOKEN, shop};
@@ -169,6 +170,10 @@ struct Upstream {
     peak: Arc<AtomicUsize>,
     hung_up: Arc<AtomicUsize>,
     open: Arc<AtomicBool>,
+    /// Whether it answers a challenge as a server with the token does.
+    honest: Arc<AtomicBool>,
+    /// The challenges that it got.
+    challenges: Arc<AtomicUsize>,
 }
 
 fn read_request(stream: &mut TcpStream) -> Option<Captured> {
@@ -203,6 +208,20 @@ fn read_request(stream: &mut TcpStream) -> Option<Captured> {
     Some(Captured { head, body })
 }
 
+fn port_of(host: &str) -> u16 {
+    let port = host.rsplit(':').next().and_then(|port| port.parse().ok());
+    port.must("a port")
+}
+
+/// Answers a challenge with the proof of the token, or with a wrong one.
+fn answer_challenge(stream: &mut TcpStream, request: &Captured, port: u16, honest: bool) {
+    let proof = token::proof(TOKEN, port, request.body.trim())
+        .filter(|_| honest)
+        .unwrap_or_else(|| "0".repeat(64));
+    let text = format!("HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{proof}");
+    stream.write_all(text.as_bytes()).ok();
+}
+
 fn gone(stream: &TcpStream) -> bool {
     if stream.set_nonblocking(true).is_err() {
         return true;
@@ -227,7 +246,10 @@ impl Upstream {
             peak: Arc::new(AtomicUsize::new(0)),
             hung_up: Arc::new(AtomicUsize::new(0)),
             open: Arc::new(AtomicBool::new(!gated)),
+            honest: Arc::new(AtomicBool::new(true)),
+            challenges: Arc::new(AtomicUsize::new(0)),
         };
+        let port = port_of(&upstream.host);
         let responder: Arc<Responder> = Arc::new(responder);
         let shared = (
             Arc::clone(&upstream.captured),
@@ -235,16 +257,30 @@ impl Upstream {
             Arc::clone(&upstream.peak),
             Arc::clone(&upstream.hung_up),
             Arc::clone(&upstream.open),
+            (
+                Arc::clone(&upstream.honest),
+                Arc::clone(&upstream.challenges),
+            ),
         );
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
-                let (captured, active, peak, hung_up, open) = shared.clone();
+                let (captured, active, peak, hung_up, open, (honest, challenges)) = shared.clone();
                 let responder = Arc::clone(&responder);
                 std::thread::spawn(move || {
                     let Some(request) = read_request(&mut stream) else {
                         return;
                     };
+                    if request.head.starts_with("POST /prove ") {
+                        challenges.fetch_add(1, Ordering::SeqCst);
+                        answer_challenge(
+                            &mut stream,
+                            &request,
+                            port,
+                            honest.load(Ordering::SeqCst),
+                        );
+                        return;
+                    }
                     lock(&captured).push(request.clone());
                     let now = active.fetch_add(1, Ordering::SeqCst) + 1;
                     peak.fetch_max(now, Ordering::SeqCst);
@@ -769,5 +805,36 @@ fn a_cancel_right_behind_its_request_is_never_lost() {
     upstream.open.store(true, Ordering::SeqCst);
     assert_eq!(session.receive()["id"], "last");
     assert!(session.quiet_for(Duration::from_millis(200)));
+    session.finish().1.must("the bridge ends");
+}
+
+#[test]
+fn the_token_goes_only_to_a_server_that_proves_it_holds_it() {
+    let upstream = Upstream::start(echo(), false);
+    upstream.honest.store(false, Ordering::SeqCst);
+    let mut session = Session::start(&upstream.url());
+    session.send(&call(1, "tools/list", &json!({})));
+    let answer = session.receive();
+    let message = answer["error"]["message"].as_str().must("a message");
+    assert!(message.contains("did not send the token"), "{message}");
+    session.send(&call(2, "tools/list", &json!({})));
+    session.receive();
+    assert!(upstream.requests().is_empty(), "no request with the token");
+    assert_eq!(upstream.challenges.load(Ordering::SeqCst), 2);
+    upstream.honest.store(true, Ordering::SeqCst);
+    session.send(&call(3, "tools/list", &json!({})));
+    assert_eq!(session.receive()["id"], 3);
+    let sent = upstream.wait_for(1);
+    assert_eq!(
+        sent[0].header("authorization"),
+        Some(format!("Bearer {TOKEN}"))
+    );
+    session.send(&call(4, "tools/list", &json!({})));
+    session.receive();
+    assert_eq!(
+        upstream.challenges.load(Ordering::SeqCst),
+        3,
+        "a server that proved itself is not asked again"
+    );
     session.finish().1.must("the bridge ends");
 }

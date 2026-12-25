@@ -127,6 +127,7 @@ pub fn start(
         address,
         shared,
         threads,
+        address_file: None,
     })
 }
 
@@ -203,7 +204,12 @@ fn serve(shared: &Shared, mut connection: Connection) {
             disk: shared.disk.as_ref(),
             running: &shared.running,
         };
-        let Some(response) = protocol::handle(&call, &body) else {
+        let answered = if head.path == PROVE_PATH {
+            Some(prove(shared, &body))
+        } else {
+            protocol::handle(&call, &body)
+        };
+        let Some(response) = answered else {
             return;
         };
         if connection.write(&response, head.keep_alive).is_err() || !head.keep_alive {
@@ -254,7 +260,11 @@ fn answer_whole(shared: &Shared, bytes: &[u8]) -> Result<Option<Response>, ReadE
         disk: shared.disk.as_ref(),
         running: &shared.running,
     };
-    Ok(protocol::handle(&call, &body[..head.content_length]))
+    let body = &body[..head.content_length];
+    if head.path == PROVE_PATH {
+        return Ok(Some(prove(shared, body)));
+    }
+    Ok(protocol::handle(&call, body))
 }
 
 /// Answers one JSON-RPC message with no HTTP around it, as a client of the earlier
@@ -308,6 +318,9 @@ fn admit(shared: &Shared, head: &Head) -> Result<(), Response> {
             return Err(Response::text(403, "Requests from web pages are refused."));
         }
     }
+    if head.path == PROVE_PATH {
+        return admit_proof(head);
+    }
     let path_token = match head.path.as_str() {
         "/mcp" => None,
         path => match path.strip_prefix("/mcp/") {
@@ -339,6 +352,28 @@ fn admit(shared: &Shared, head: &Head) -> Result<(), Response> {
         return Err(Response::text(415, "Send JSON."));
     }
     Ok(())
+}
+
+/// The path where a client checks that the server holds the token, before it sends it.
+pub const PROVE_PATH: &str = "/prove";
+
+fn admit_proof(head: &Head) -> Result<(), Response> {
+    if head.method != "POST" {
+        let mut response = Response::text(405, "Send the challenge with POST.");
+        response.headers.push(("Allow", "POST".into()));
+        return Err(response);
+    }
+    Ok(())
+}
+
+/// Answers a challenge: the body is a nonce, the answer is the proof that this server holds
+/// the token.
+fn prove(shared: &Shared, body: &[u8]) -> Response {
+    let nonce = std::str::from_utf8(body).unwrap_or_default().trim();
+    match token::proof(&shared.token(), shared.port, nonce) {
+        Some(proof) => Response::text(200, &proof),
+        None => Response::text(400, "Send a nonce of 64 hexadecimal characters."),
+    }
 }
 
 fn is_local_host(host: Option<&str>, port: u16) -> bool {

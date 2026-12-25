@@ -32,7 +32,7 @@ oxabl-schema mcp-stdio
 oxabl-schema mcp-stdio --url http://127.0.0.1:PORT/mcp
 ```
 
-The bridge reads the token from your settings folder, so it needs no token of its own. On Windows, the program of the bridge is `oxabl-schema-cli`: `oxabl-schema-cli mcp-stdio`.
+The bridge reads the token and the address of the server from your settings folder, so it needs no token of its own, and it follows the server to another port. Before it sends the token, the server must prove that it holds the same token, so another program that listens on the port never gets it. On Windows, the program of the bridge is `oxabl-schema-cli`: `oxabl-schema-cli mcp-stdio`.
 
 To let an assistant work with no window, run the server alone. See [Command line](command-line.md).
 
@@ -130,5 +130,6 @@ Look at what it changes before you commit.
 - The token is a secret. Do not share it. It does not leave your computer. It is kept in the file `mcp-token` of your settings folder, which only you can read.
 - If you think someone else has the token, make a new one in **Settings**. Clients with the old token stop working.
 - The server refuses requests from web pages and from other computers.
+- On a computer that other people use too, another person can take port 7431 first. The bridge then does not send the token, but a client that you gave the address and the token sends both: copy the line from **Settings** again after each start.
 - Keep connections read-only unless you need the assistant to load changes.
 - A schema can hold names and labels that you do not want to share with an assistant that runs in the cloud. Check what your assistant does with what it reads.

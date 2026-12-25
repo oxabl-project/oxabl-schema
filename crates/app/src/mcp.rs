@@ -256,11 +256,12 @@ impl Mcp {
         ))
     }
 
-    /// The command that bridges a client that starts programs to this server.
+    /// The command that bridges a client that starts programs to this server. The bridge finds
+    /// the address in the file that the server writes.
     #[must_use]
     pub fn stdio_line(&self) -> Option<String> {
-        let url = self.url.as_ref()?;
-        Some(format!("{CLI_PROGRAM} mcp-stdio --url {url}"))
+        self.url.as_ref()?;
+        Some(format!("{CLI_PROGRAM} mcp-stdio"))
     }
 }
 
@@ -283,7 +284,7 @@ fn start_server(
         token: token.clone(),
         permissions,
     };
-    let server = match Server::start(client.clone(), options(DEFAULT_PORT)) {
+    let mut server = match Server::start(client.clone(), options(DEFAULT_PORT)) {
         Ok(server) => server,
         Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
             Server::start(client, options(0))
@@ -293,5 +294,9 @@ fn start_server(
     };
     server.set_folders(folders);
     server.set_develop(develop);
+    let address = token::address_path(&path);
+    server
+        .publish_address(address)
+        .map_err(|error| format!("The address of the server was not saved: {error}"))?;
     Ok((server, token))
 }

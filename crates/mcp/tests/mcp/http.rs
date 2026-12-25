@@ -723,3 +723,27 @@ fn a_client_that_hangs_up_does_not_stop_the_server() {
     }
     wait_for_service(&rig);
 }
+
+#[test]
+fn the_server_proves_that_it_holds_the_token_without_sending_it() {
+    let rig = shop(NONE);
+    let nonce = oxabl_schema_mcp::token::nonce().must("a nonce");
+    let challenge = |host: &str, body: &str, method: &str| {
+        let text = format!(
+            "{method} /prove HTTP/1.1\r\nHost: {host}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        exchange(&rig.host, text.as_bytes())
+    };
+    let answer = challenge(&rig.host, &nonce, "POST");
+    assert_eq!(answer.status, 200);
+    let port = rig.server.port();
+    let expected = oxabl_schema_mcp::token::proof(TOKEN, port, &nonce).must("a proof");
+    assert_eq!(String::from_utf8_lossy(&answer.body), expected);
+    assert!(!String::from_utf8_lossy(&answer.body).contains(TOKEN));
+    let other_port = oxabl_schema_mcp::token::proof(TOKEN, port + 1, &nonce);
+    assert_ne!(other_port.as_deref(), Some(expected.as_str()));
+    assert_eq!(challenge(&rig.host, "short", "POST").status, 400);
+    assert_eq!(challenge(&rig.host, &nonce, "GET").status, 405);
+    assert_eq!(challenge("evil.example", &nonce, "POST").status, 403);
+}

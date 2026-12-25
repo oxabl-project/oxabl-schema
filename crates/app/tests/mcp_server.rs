@@ -1084,3 +1084,94 @@ fn ctrl_c_waits_for_a_program_and_a_second_one_stops_it() {
     let status = ended_within(&mut served, Duration::from_secs(10)).must("the server ends");
     assert!(status.success(), "nobody reads its errors now: {status:?}");
 }
+
+fn bridge_without_url(folder: &Path) -> Bridge {
+    let mut child = oxabl_schema(folder)
+        .args(["mcp-stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .must("the bridge starts");
+    let input = child.stdin.take().must("the input of the bridge");
+    let output = BufReader::new(child.stdout.take().must("the output of the bridge"));
+    Bridge {
+        child,
+        input,
+        output,
+    }
+}
+
+#[test]
+fn the_bridge_finds_the_server_by_the_address_that_it_wrote() {
+    let mut served = serve("address", "");
+    let file = served.folder.join("config/oxabl-schema/mcp-address");
+    let written = std::fs::read_to_string(&file).must("the address file");
+    assert_eq!(written.trim(), served.url);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file)
+            .must("the file")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let mut bridge = bridge_without_url(&served.folder);
+    bridge.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "project", "arguments": {} } }));
+    let answer = bridge.receive();
+    assert_eq!(
+        answer["result"]["structuredContent"]["result"]["table_count"], 2,
+        "{answer}"
+    );
+    drop(bridge.input);
+    bridge.child.wait().must("the bridge ends");
+    #[cfg(unix)]
+    {
+        interrupt(&served);
+        ended_within(&mut served, Duration::from_secs(5)).must("the server ends");
+        assert!(!file.exists(), "a clean stop removes the address");
+    }
+}
+
+#[test]
+fn a_stale_address_never_gets_the_token() {
+    let folder = folder("stale-address");
+    let token_path = folder.join("config/oxabl-schema/mcp-token");
+    let token = oxabl_schema_mcp::token::load_or_create(&token_path).must("a token");
+    let impostor = std::net::TcpListener::bind("127.0.0.1:0").must("a port");
+    let url = format!("http://{}/mcp", impostor.local_addr().must("an address"));
+    std::fs::write(folder.join("config/oxabl-schema/mcp-address"), &url).must("the file");
+    let heard = std::thread::spawn(move || {
+        let mut heard = String::new();
+        for stream in impostor.incoming().take(2) {
+            let mut stream = stream.must("a client");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .must("a timeout");
+            let mut bytes = [0_u8; 4096];
+            let count = stream.read(&mut bytes).unwrap_or(0);
+            heard.push_str(&String::from_utf8_lossy(&bytes[..count]));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n")
+                .ok();
+            stream.write_all("0".repeat(64).as_bytes()).ok();
+        }
+        heard
+    });
+    let mut bridge = bridge_without_url(&folder);
+    for id in 1..=2 {
+        bridge.send(&json!({ "jsonrpc": "2.0", "id": id, "method": "ping" }));
+        let answer = bridge.receive();
+        let message = answer["error"]["message"].as_str().must("an error");
+        assert!(message.contains("did not send the token"), "{message}");
+    }
+    drop(bridge.input);
+    bridge.child.wait().must("the bridge ends");
+    let heard = heard.join().must("the impostor");
+    assert!(heard.contains("POST /prove "), "{heard}");
+    assert!(
+        !heard.contains(&token),
+        "the impostor got the token: {heard}"
+    );
+}

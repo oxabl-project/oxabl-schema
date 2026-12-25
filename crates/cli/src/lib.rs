@@ -293,8 +293,12 @@ fn serve(args: &Arguments) -> Result<u8, String> {
         token: secret,
         permissions,
     };
-    let server = Server::start(client, options)
+    let mut server = Server::start(client, options)
         .map_err(|error| format!("The server did not start on port {port}: {error}"))?;
+    let address = token::address_path(&token_path);
+    server
+        .publish_address(address.clone())
+        .map_err(|error| format!("{}: {error}", address.display()))?;
     server.set_folders(folders.clone());
     let develop: Vec<String> = args.all("--connection").map(str::to_string).collect();
     server.set_develop(Develop::new(&develop));
@@ -427,11 +431,12 @@ fn stdio(args: &Arguments) -> Result<u8, String> {
     if !args.positional.is_empty() {
         return Err("Usage: oxabl-schema mcp-stdio [--url URL]".into());
     }
-    let url = args.option("--url").map_or_else(
-        || format!("http://127.0.0.1:{DEFAULT_PORT}/mcp"),
-        str::to_string,
-    );
     let token_path = token::default_path().ok_or("The configuration directory is not known.")?;
+    let url = args
+        .option("--url")
+        .map(str::to_string)
+        .or_else(|| token::read_address(&token::address_path(&token_path)))
+        .unwrap_or_else(|| format!("http://127.0.0.1:{DEFAULT_PORT}/mcp"));
     let secret = token::load_or_create(&token_path)
         .map_err(|error| format!("{}: {error}", token_path.display()))?;
     let options = BridgeOptions { url, token: secret };

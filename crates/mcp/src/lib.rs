@@ -107,6 +107,8 @@ pub struct Server {
     address: SocketAddr,
     shared: Arc<server::Shared>,
     threads: Vec<JoinHandle<()>>,
+    /// The file where the server wrote its address, removed when it stops.
+    address_file: Option<std::path::PathBuf>,
 }
 
 /// The answers of the server without a socket, for fuzzing and for tests.
@@ -263,6 +265,18 @@ impl Server {
         self.shared.running.stop_all();
     }
 
+    /// Writes the address of the server to `path`, which only this person can read, for the
+    /// bridge. The file is removed when the server stops.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be written.
+    pub fn publish_address(&mut self, path: std::path::PathBuf) -> std::io::Result<()> {
+        token::write_address(&path, &self.url())?;
+        self.address_file = Some(path);
+        Ok(())
+    }
+
     /// Replaces the token. Clients with the old one are refused from now on.
     ///
     /// # Panics
@@ -276,6 +290,9 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        if let Some(path) = &self.address_file {
+            token::remove_address(path, &self.url());
+        }
         server::stop(&self.shared, self.address);
         for thread in self.threads.drain(..) {
             thread.join().ok();

@@ -19,7 +19,7 @@ Here you set how the app looks, manage your connections and turn on the server f
 - **Run the MCP server** turns the server on or off. The status bar says `MCP on` or `MCP off`; click it to come here. While an assistant applies a migration or runs ABL, Settings says so and offers **Stop**, and turning the server off asks first.
 - **Address** is where the server listens, with **Copy**.
 - **Claude Code** is the command that adds the server to Claude Code. The token shows as dots; the eye shows it, and **Copy** copies the whole command with the token.
-- **Other clients** is the command of the bridge for clients that start a program: `oxabl-schema mcp-stdio --url ADDRESS`, or `oxabl-schema-cli` on Windows.
+- **Other clients** is the command of the bridge for clients that start a program: `oxabl-schema mcp-stdio`, or `oxabl-schema-cli mcp-stdio` on Windows.
 - **Edit**, **Database**, **Rows** and **Programs** decide what an assistant may do besides reading. **Programs** lets it run ABL, which can do all that you can do.
 - **Add folder…** allows a folder for an assistant besides the folder of the open project. You can also type the whole path of a folder in the box and press `Enter` or choose **Add**. **Remove** takes a folder out of the list. A change works at once.
 - **New token** makes a new token. Clients with the old one stop working.
@@ -40,5 +40,6 @@ The files are in the `oxabl-schema` folder of your user configuration folder: `~
   Two runs of the app keep each other's pins, filters and allowed folders. A `settings.json` that the app cannot read is kept as `settings.json.bad`, and the app says so when it starts with the defaults.
 - `connections.json` holds the connections. It holds no passwords.
 - `mcp-token` holds the token of the server. Only you can read it.
+- `mcp-address` holds the address of the server while it runs, for the bridge. Only you can read it.
 
 A project is the `.oxs` file where you saved it. See [Project files](files.md).
