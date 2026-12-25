@@ -1006,10 +1006,18 @@ fn styled_text<E: Styled + ParentElement>(
             )
             .text_xs()
             .text_color(look.c(|p| p.text_muted))
-            .truncate()
-            .child(SharedString::from(text)),
-        _ => cell.truncate().child(SharedString::from(text)),
+            .child(clipped(text)),
+        _ => cell.child(clipped(text)),
     }
+}
+
+/// Text that ends in an ellipsis when its cell is too narrow.
+fn clipped(text: String) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .child(SharedString::from(text))
 }
 
 fn header(cx: &App) -> impl IntoElement {

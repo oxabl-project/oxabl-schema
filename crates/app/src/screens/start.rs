@@ -84,7 +84,7 @@ pub fn render(
             div()
                 .flex_none()
                 .w_full()
-                .max_w(look.grid(150))
+                .max_w(look.grid(200))
                 .px(look.grid(6))
                 .pt(look.grid(24))
                 .pb(look.grid(8))
