@@ -296,3 +296,65 @@ fn a_last_change_whose_end_did_not_reach_the_disk_is_set_aside() {
     drop(store);
     assert_eq!(open(&path).must("the project opens").repaired(), None);
 }
+
+fn tear(path: &Path) -> Vec<u8> {
+    let mut torn = std::fs::read(path).must("the file");
+    let len = torn.len();
+    torn[len - 40..].fill(0);
+    std::fs::write(path, &torn).must("a torn file");
+    torn
+}
+
+fn beside(directory: &Path, path: &Path) -> Vec<PathBuf> {
+    let mut kept: Vec<_> = std::fs::read_dir(directory)
+        .must("the folder")
+        .map(|entry| entry.must("an entry").path())
+        .filter(|kept| kept != path)
+        .collect();
+    kept.sort();
+    kept
+}
+
+#[test]
+fn a_second_cut_at_the_same_place_keeps_the_first() {
+    let (directory, path) = project();
+    two_versions(&path);
+    let torn = tear(&path);
+    drop(open(&path).must("the project opens"));
+    let first = beside(directory.path(), &path);
+    assert_eq!(first.len(), 1, "{first:?}");
+    std::fs::write(&first[0], b"older").must("an older cut");
+    std::fs::write(&path, &torn).must("a torn file again");
+    let store = open(&path).must("the project opens");
+    let said = store.repaired().must("the open says what it cut");
+    let kept = beside(directory.path(), &path);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(std::fs::read(&first[0]).must("the older cut"), b"older");
+    let second = kept
+        .iter()
+        .find(|kept| **kept != first[0])
+        .must("a new cut");
+    assert!(said.contains(&second.display().to_string()), "{said}");
+    assert!(torn.ends_with(&std::fs::read(second).must("the new cut")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cut_that_cannot_be_kept_leaves_the_file_and_says_what_to_do() {
+    use std::os::unix::fs::PermissionsExt;
+    let (directory, path) = project();
+    two_versions(&path);
+    let torn = tear(&path);
+    let folder = std::fs::Permissions::from_mode(0o555);
+    std::fs::set_permissions(directory.path(), folder).must("a folder without new files");
+    let refused = open(&path).err();
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755))
+        .must("the folder back");
+    let Some(StoreError::Io(said)) = refused else {
+        panic!("the open went on: {refused:?}");
+    };
+    assert!(said.contains("Free some disk space"), "{said}");
+    assert_eq!(std::fs::read(&path).must("the file"), torn);
+    assert!(beside(directory.path(), &path).is_empty());
+    assert!(open(&path).must("the project opens").repaired().is_some());
+}

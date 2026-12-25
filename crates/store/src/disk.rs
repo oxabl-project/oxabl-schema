@@ -10,6 +10,8 @@ const LOCK_ATTEMPTS: u32 = 20;
 const LOCK_RETRY: Duration = Duration::from_millis(50);
 /// How often an open follows the path to a file that took the place of the one it locked.
 const REOPEN_ATTEMPTS: u32 = 8;
+/// How many names a cut change tries beside the project file.
+const ASIDE_NAMES_MAX: u32 = 64;
 
 /// On Windows the open is the lock: other programs may read the file, and may
 /// not write it. A lock of a range would keep a backup from reading it.
@@ -173,14 +175,14 @@ impl Disk for FileDisk {
     }
 
     fn set_aside(&mut self, at: u64) -> Result<Option<String>, StoreError> {
-        let failed = |error: std::io::Error| io_error("Could not keep a cut change", &error);
         let mut bytes = vec![0; usize::try_from(self.len.saturating_sub(at)).unwrap_or(0)];
         self.read_at(at, &mut bytes)?;
-        let path = self.aside_path(at);
-        let mut file = File::create(&path).map_err(failed)?;
-        file.write_all(&bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(failed)?;
+        let (path, mut file) = self.new_aside(at)?;
+        if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+            drop(file);
+            std::fs::remove_file(&path).ok();
+            return Err(not_kept(&error));
+        }
         sync_directory(&path)?;
         Ok(Some(path.display().to_string()))
     }
@@ -208,10 +210,25 @@ impl Disk for FileDisk {
 }
 
 impl FileDisk {
-    fn aside_path(&self, at: u64) -> PathBuf {
-        let mut name = self.path.file_name().unwrap_or_default().to_os_string();
-        name.push(format!(".cut-at-{at}"));
-        self.path.with_file_name(name)
+    /// Makes a file beside this one under a name that no file has yet.
+    fn new_aside(&self, at: u64) -> Result<(PathBuf, File), StoreError> {
+        for attempt in 0..ASIDE_NAMES_MAX {
+            let mut name = self.path.file_name().unwrap_or_default().to_os_string();
+            name.push(format!(".cut-at-{at}"));
+            if attempt > 0 {
+                name.push(format!("-{attempt}"));
+            }
+            let path = self.path.with_file_name(name);
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => return Ok((path, file)),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(not_kept(&error)),
+            }
+        }
+        Err(StoreError::Io(format!(
+            "The last change in the project file was not written whole, and the app could not keep its bytes: {ASIDE_NAMES_MAX} files named {}.cut-at-{at} are there already. Move them out of the folder, then open the project again. The project file was not changed.",
+            self.path.file_name().unwrap_or_default().to_string_lossy()
+        )))
     }
 
     /// Whether the path still names the file that this disk holds: another
@@ -380,6 +397,12 @@ fn sync_directory(path: &Path) -> Result<(), StoreError> {
 #[cfg(not(unix))]
 fn sync_directory(_path: &Path) -> Result<(), StoreError> {
     Ok(())
+}
+
+fn not_kept(error: &std::io::Error) -> StoreError {
+    StoreError::Io(format!(
+        "The last change in the project file was not written whole, and the app could not keep its bytes beside the file: {error}. Free some disk space, or allow new files in the folder, then open the project again. The project file was not changed."
+    ))
 }
 
 fn io_error(what: &str, error: &std::io::Error) -> StoreError {
