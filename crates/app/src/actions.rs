@@ -55,6 +55,9 @@ gpui_kit::actions!(
         GoOverview,
         CopyFind,
         CopyForEach,
+        TogglePin,
+        ExportReport,
+        ExportReportFindings,
     ]
 );
 
@@ -142,6 +145,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("alt-left", GuideBack, Some("Guide")),
         KeyBinding::new("alt-left", GoBack, shell),
         KeyBinding::new("alt-right", GoForward, shell),
+        KeyBinding::new("ctrl-shift-p", TogglePin, shell),
         KeyBinding::new("ctrl-v", PasteFields, grid),
         KeyBinding::new("ctrl-d", DuplicateTable, shell),
         KeyBinding::new("up", CellUp, grid),
@@ -269,6 +273,17 @@ pub const PALETTE: &[PaletteEntry] = &[
     entry("Back to the table before", || Box::new(GoBack), true),
     entry("Forward to the next table", || Box::new(GoForward), true),
     entry("Overview of the schema", || Box::new(GoOverview), true),
+    entry("Pin or unpin the table", || Box::new(TogglePin), true),
+    entry(
+        "Export a report of the schema",
+        || Box::new(ExportReport),
+        true,
+    ),
+    entry(
+        "Export a report with the findings",
+        || Box::new(ExportReportFindings),
+        true,
+    ),
     entry("Copy the chosen fields", || Box::new(CopyFields), true),
     entry("Move the chosen fields up", || Box::new(MoveUp), true),
     entry("Move the chosen fields down", || Box::new(MoveDown), true),

@@ -18,6 +18,7 @@ use crate::actions::{
     GRID, GoOverview,
 };
 use crate::session::{Selected, Session};
+use crate::settings::Prefs;
 use crate::theme::Look;
 use crate::widgets::{change_mark, change_word, finding_dot, icon_button, quiet};
 
@@ -27,6 +28,9 @@ struct Item {
     name: SharedString,
     changed: Option<ChangeKind>,
     findings: u32,
+    pinned: bool,
+    /// Whether the last pinned table is this one, and others follow.
+    rule_below: bool,
 }
 
 pub enum ObjectsEvent {
@@ -40,6 +44,8 @@ pub struct ObjectList {
     filter_text: String,
     source: Option<Rc<SchemaSummary>>,
     items: Rc<Vec<Item>>,
+    /// The pinned tables of the project, in lower case.
+    pins: Vec<String>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -77,6 +83,7 @@ impl ObjectList {
             filter_text: String::new(),
             source: None,
             items: Rc::new(Vec::new()),
+            pins: Vec::new(),
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -97,6 +104,36 @@ impl ObjectList {
         };
         if !same {
             self.source = summary;
+            self.pins = self.pins_now(cx);
+            self.rebuild();
+            cx.notify();
+        } else {
+            self.refresh_pins(cx);
+        }
+    }
+
+    fn pins_now(&self, cx: &App) -> Vec<String> {
+        let session = self.session.read(cx);
+        let Some(project) = &session.project else {
+            return Vec::new();
+        };
+        Prefs::get(cx)
+            .project(&project.path)
+            .map(|prefs| {
+                prefs
+                    .pinned
+                    .iter()
+                    .map(|n| n.to_ascii_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Lists the tables again when the pins changed.
+    pub fn refresh_pins(&mut self, cx: &mut Context<Self>) {
+        let pins = self.pins_now(cx);
+        if pins != self.pins {
+            self.pins = pins;
             self.rebuild();
             cx.notify();
         }
@@ -119,7 +156,8 @@ impl ObjectList {
                 || name.to_lowercase().contains(needle)
                 || label.is_some_and(|l| l.to_lowercase().contains(needle))
         };
-        let tables = summary
+        let pins = &self.pins;
+        let (mut pinned, tables): (Vec<Item>, Vec<Item>) = summary
             .tables
             .iter()
             .filter(|t| keep(&t.name, t.label.as_deref()))
@@ -128,7 +166,10 @@ impl ObjectList {
                 name: t.name.clone().into(),
                 changed: t.changed,
                 findings: t.finding_count,
-            });
+                pinned: pins.contains(&t.name.to_ascii_lowercase()),
+                rule_below: false,
+            })
+            .partition(|item| item.pinned);
         let sequences = summary
             .sequences
             .iter()
@@ -138,8 +179,14 @@ impl ObjectList {
                 name: s.name.clone().into(),
                 changed: s.changed,
                 findings: 0,
-            });
-        self.items = Rc::new(tables.chain(sequences).collect());
+                pinned: false,
+                rule_below: false,
+            })
+            .collect::<Vec<_>>();
+        if let Some(last) = pinned.last_mut() {
+            last.rule_below = !tables.is_empty() || !sequences.is_empty();
+        }
+        self.items = Rc::new(pinned.into_iter().chain(tables).chain(sequences).collect());
     }
 
     fn cursor(&self, cx: &App) -> Option<usize> {
@@ -231,6 +278,9 @@ fn row(
     if matches!(item.selected, Selected::Sequence(_)) {
         label = format!("{label}, sequence");
     }
+    if item.pinned {
+        label = format!("{label}, pinned");
+    }
     let is_sequence = matches!(item.selected, Selected::Sequence(_));
     div()
         .id(ElementId::NamedInteger("object".into(), index as u64))
@@ -258,6 +308,9 @@ fn row(
         .rounded(look.grid(1))
         .text_sm()
         .cursor_pointer()
+        .when(item.rule_below, |this| {
+            this.border_b_1().border_color(look.c(|p| p.border))
+        })
         .when(selected, |this| this.bg(look.c(|p| p.selection)))
         .when(selected && focused, |this| {
             this.border_1().border_color(look.c(|p| p.accent))
@@ -273,6 +326,13 @@ fn row(
             .text_color(look.c(|p| p.text_faint)),
         )
         .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
+        .when(item.pinned, |this| {
+            this.child(
+                gpui_kit::component::Icon::new(Icons::Pin)
+                    .size(look.grid(3))
+                    .text_color(look.c(|p| p.text_faint)),
+            )
+        })
         .when(item.findings > 0, |this| {
             this.child(finding_dot(item.findings, cx))
         })

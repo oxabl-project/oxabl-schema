@@ -35,9 +35,10 @@ use self::overview::{Overview, OverviewEvent};
 use crate::actions::{
     AddField, AddIndex, CopyFields, CopyFind, CopyForEach, CopyTableDf, CopyTableJson,
     CopyTempTable, DuplicateTable, GoBack, GoForward, GoOverview, MoveDown, MoveUp, PasteFields,
-    RemoveSelected, RenameSelected, ToggleInspector,
+    RemoveSelected, RenameSelected, ToggleInspector, TogglePin,
 };
 use crate::session::{Selected, Session};
+use crate::settings::Prefs;
 use crate::theme::Look;
 use crate::widgets::history::HistoryPanel;
 use crate::widgets::{df_highlight, icon_button, quiet};
@@ -482,6 +483,37 @@ impl SchemaScreen {
             self.focus_table(window, cx);
             return;
         }
+    }
+
+    /// The project file and the table in view, when there are both.
+    fn pin_target(&self, cx: &App) -> Option<(String, String)> {
+        let session = self.session.read(cx);
+        let Some(Selected::Table(name)) = &session.selected else {
+            return None;
+        };
+        let project = session.project.as_ref()?;
+        Some((project.path.clone(), name.clone()))
+    }
+
+    fn is_pinned(&self, cx: &App) -> bool {
+        let Some((path, table)) = self.pin_target(cx) else {
+            return false;
+        };
+        Prefs::get(cx)
+            .project(&path)
+            .is_some_and(|prefs| prefs.is_pinned(&table))
+    }
+
+    pub fn toggle_pin(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((path, table)) = self.pin_target(cx) else {
+            return;
+        };
+        Prefs::update(cx, |settings| {
+            settings.project_mut(&path).toggle_pin(&table);
+        });
+        self.objects
+            .update(cx, |objects, cx| objects.refresh_pins(cx));
+        cx.notify();
     }
 
     pub fn go_overview(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -939,7 +971,7 @@ impl SchemaScreen {
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleInspector), cx)),
                 )
             })
-            .child(more_menu(narrow))
+            .child(more_menu(narrow, self.is_pinned(cx)))
     }
 
     fn walk_buttons(&self) -> impl IntoElement {
@@ -1293,6 +1325,7 @@ impl Render for SchemaScreen {
             .on_action(cx.listener(|this, _: &GoBack, w, cx| this.go_back(w, cx)))
             .on_action(cx.listener(|this, _: &GoForward, w, cx| this.go_forward(w, cx)))
             .on_action(cx.listener(|this, _: &GoOverview, w, cx| this.go_overview(w, cx)))
+            .on_action(cx.listener(|this, _: &TogglePin, w, cx| this.toggle_pin(w, cx)))
             .on_action(cx.listener(|this, _: &CopyFind, w, cx| this.copy_find(w, cx)))
             .on_action(cx.listener(|this, _: &CopyForEach, w, cx| this.copy_for_each(w, cx)))
             .relative()
@@ -1331,7 +1364,7 @@ fn chosen_caption(chosen: usize, look: &Look) -> impl IntoElement + use<> {
         .child(SharedString::from(format!("{chosen} chosen")))
 }
 
-fn more_menu(narrow: bool) -> impl IntoElement {
+fn more_menu(narrow: bool, pinned: bool) -> impl IntoElement {
     icon_button("table-more", IconName::Ellipsis, "More").dropdown_menu(move |menu, _, _| {
         let menu = if narrow {
             menu.menu("Add index", Box::new(AddIndex))
@@ -1348,6 +1381,10 @@ fn more_menu(narrow: bool) -> impl IntoElement {
             .menu("Copy a FIND", Box::new(CopyFind))
             .menu("Copy a FOR EACH", Box::new(CopyForEach))
             .menu("Duplicate table", Box::new(DuplicateTable))
+            .menu(
+                if pinned { "Unpin table" } else { "Pin table" },
+                Box::new(TogglePin),
+            )
             .separator()
             .menu("Copy fields", Box::new(CopyFields))
             .menu("Paste fields", Box::new(PasteFields))

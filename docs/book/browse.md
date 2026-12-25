@@ -27,6 +27,10 @@ Before you pick a table, the centre shows an overview of the schema:
 
 Move in the list with the arrow keys, `Home` and `End`. `Enter` opens the table.
 
+### Pin a table
+
+Choose **More** above the table, then **Pin table**, or press `Ctrl+Shift+P`. Pinned tables come first in the list, with a pin on each and a thin line under the last one. The same choice, now **Unpin table**, takes the pin away. A pin is a note for you: it changes nothing in the schema. The app keeps your pins for each project in its settings, not in the project file, so a colleague who opens the same file does not see them. See [Settings](settings.md#where-things-are-kept).
+
 In a narrow window, the list and the details open on top of the table instead. `Ctrl+B` shows or hides the list, and `Ctrl+I` the details. `Esc` closes them. **Add index**, **Rename**, **Remove** and **Details** move into **More** above the table.
 
 ## Go back and forward

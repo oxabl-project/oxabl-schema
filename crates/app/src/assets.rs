@@ -45,6 +45,7 @@ icon_assets!(
         Tag,
         ArrowLeftRight,
         Download,
+        Pin,
     ]
 );
 
