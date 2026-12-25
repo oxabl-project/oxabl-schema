@@ -24,6 +24,7 @@ use std::thread::JoinHandle;
 use oxabl_schema_engine::Client;
 
 pub use protocol::{LEGACY_VERSIONS, MODERN_VERSIONS};
+pub use scope::real_path;
 pub use tools::{LEFT_OUT, tool_names, version_ref};
 
 /// The port of the server when the person names none.

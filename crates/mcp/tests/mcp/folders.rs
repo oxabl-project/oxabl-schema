@@ -33,7 +33,7 @@ fn a_file_is_written_only_in_the_folder_of_the_project_or_a_folder_that_was_allo
     let outside = elsewhere(&rig);
     let target = path(&outside, "out.df");
     let message = refused(&rig, "export_df", &json!({ "path": target }));
-    let folder = std::fs::canonicalize(&rig.folder).must("the folder");
+    let folder = oxabl_schema_mcp::real_path(&rig.folder).must("the folder");
     assert!(
         message.starts_with(&format!(
             "{target} is outside the folders that an assistant may use."

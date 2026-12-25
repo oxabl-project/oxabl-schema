@@ -326,7 +326,7 @@ fn refuse_unless_forced(client: &Client, force: bool) -> Result<(), String> {
 fn allowed_folders(args: &Arguments) -> Result<Vec<PathBuf>, String> {
     let mut folders = Vec::new();
     for given in args.all("--allow-folder") {
-        let folder = std::fs::canonicalize(given)
+        let folder = oxabl_schema_mcp::real_path(Path::new(given))
             .ok()
             .filter(|folder| folder.is_dir())
             .ok_or_else(|| format!("{given} is not a folder."))?;

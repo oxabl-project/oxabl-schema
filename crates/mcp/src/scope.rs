@@ -2,7 +2,7 @@
 //! and the folders that the person allowed.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use oxabl_schema_api::{Command, Reply, VersionRef};
 
@@ -157,7 +157,7 @@ fn scope_of(call: &Call<'_>) -> Option<Scope> {
     let allowed = call
         .folders
         .iter()
-        .filter_map(|folder| std::fs::canonicalize(folder).ok())
+        .filter_map(|folder| real_path(folder).ok())
         .collect();
     Some(Scope {
         project_folder,
@@ -166,14 +166,56 @@ fn scope_of(call: &Call<'_>) -> Option<Scope> {
     })
 }
 
+/// The longest path that Windows takes without the `\\?\` form.
+const PATH_CHARS_MAX: usize = 259;
+
+/// The path with every link followed, in the form that a person types. On Windows the system
+/// gives `\\?\C:\folder`, which takes no `/` and which no other program shows.
+///
+/// # Errors
+///
+/// When the path does not exist or cannot be read.
+pub fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    if !cfg!(windows) {
+        return Ok(real);
+    }
+    let Some(text) = real.to_str() else {
+        return Ok(real);
+    };
+    let typed = match text.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(text).to_owned(),
+    };
+    if typed.chars().count() > PATH_CHARS_MAX {
+        return Ok(real);
+    }
+    Ok(PathBuf::from(typed))
+}
+
+/// Whether a `..` follows a part that is not a folder.
+fn climbs_from_nowhere(path: &Path) -> bool {
+    let mut so_far = PathBuf::new();
+    for part in path.components() {
+        if part == Component::ParentDir && !so_far.is_dir() {
+            return true;
+        }
+        so_far.push(part);
+    }
+    false
+}
+
 /// The path with every link followed. The part of the path that does not exist yet is added
 /// as it is, so a new file in a folder that is a link leads to the folder behind it. `None`
 /// for a path with `..` in the part that does not exist.
 fn resolve_links(path: &Path) -> Option<PathBuf> {
+    if climbs_from_nowhere(path) {
+        return None;
+    }
     let mut head = path.to_path_buf();
     let mut tail: Vec<OsString> = Vec::new();
     for _ in 0..=path.components().count() {
-        if let Ok(mut real) = std::fs::canonicalize(&head) {
+        if let Ok(mut real) = real_path(&head) {
             real.extend(tail.iter().rev());
             return Some(real);
         }

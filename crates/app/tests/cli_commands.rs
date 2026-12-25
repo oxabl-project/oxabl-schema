@@ -584,7 +584,7 @@ fn serve_with_force_replaces_the_changes_and_names_the_allowed_folders() {
         "{lines:?}"
     );
     assert_eq!(lines[2], "Allowed: read\n");
-    let more = std::fs::canonicalize(folder.join("more")).must("the folder");
+    let more = oxabl_schema_mcp::real_path(&folder.join("more")).must("the folder");
     assert_eq!(lines[3], format!("Folder: {}\n", more.display()));
     let missing = run(&folder, &["serve", "--allow-folder", "nowhere"]);
     assert_eq!(missing.status.code(), Some(2));

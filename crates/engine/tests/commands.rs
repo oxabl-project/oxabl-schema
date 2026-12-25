@@ -132,7 +132,8 @@ impl Case {
             let bytes = self.world.get(&file).must();
             put!(
                 self.out,
-                "=== {file} ===\n{}",
+                "=== {} ===\n{}",
+                file.replace('\\', "/"),
                 String::from_utf8_lossy(&bytes)
             );
         }
