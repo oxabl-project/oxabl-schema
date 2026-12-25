@@ -41,6 +41,8 @@ pub(crate) enum Code {
     TableAttributes,
     SequenceAttributes,
     Unique,
+    Decimals,
+    Range,
 }
 
 /// What can go wrong with one kind of change of a migration.
@@ -260,6 +262,20 @@ pub const RISKS: &[RiskRule] = &[
         false,
         "An index is new and unique, or becomes unique. A script lists the duplicate values first.",
     ),
+    rule(
+        "MG030",
+        Caution,
+        true,
+        false,
+        "A decimal field gets fewer decimal places. Values are rounded the next time they are written.",
+    ),
+    rule(
+        "MG031",
+        Caution,
+        true,
+        false,
+        "The range of a sequence gets narrower, or its cycling changes. The next value can fail or repeat.",
+    ),
 ];
 
 pub(crate) fn risk(code: Code, object: ObjectName, title: impl Into<String>) -> Risk {
@@ -388,8 +404,10 @@ fn attribute_risks(out: &mut Vec<Risk>, object: &ObjectName, changes: &[AttrChan
         "PRIMARY",
         "INACTIVE",
     ];
+    let guarded = guarded_risks(out, object, changes);
     let others: Vec<&str> = (changes.iter())
         .filter(|c| c.class == AttrClass::Logical && !shared.contains(&c.keyword.as_str()))
+        .filter(|c| !guarded.contains(&c.keyword.as_str()))
         .map(|c| c.keyword.as_str())
         .collect();
     if !others.is_empty() {
@@ -399,6 +417,68 @@ fn attribute_risks(out: &mut Vec<Risk>, object: &ObjectName, changes: &[AttrChan
         );
         out.push(risk(rest, object.clone(), title));
     }
+}
+
+/// Raises the risks of the attributes that lose precision or stop programs
+/// at run time, and gives the keywords that it covered.
+fn guarded_risks<'c>(
+    out: &mut Vec<Risk>,
+    object: &ObjectName,
+    changes: &'c [AttrChange],
+) -> Vec<&'c str> {
+    let mut covered = Vec::new();
+    for change in changes {
+        let (old, new) = (number(&change.old), number(&change.new));
+        let found = match change.keyword.as_str() {
+            "DECIMALS" if object.kind == ObjectKind::Field => {
+                let lower = new.unwrap_or(DECIMALS_DEFAULT) < old.unwrap_or(DECIMALS_DEFAULT);
+                lower.then_some((
+                    Code::Decimals,
+                    "Fewer decimal places. Values are rounded the next time they are written.",
+                ))
+            }
+            "MAX-VAL" if object.kind == ObjectKind::Sequence => {
+                let lower = matches!((old, new), (Some(old), Some(new)) if new < old)
+                    || (old.is_none() && new.is_some());
+                lower.then_some((
+                    Code::Range,
+                    "The largest value gets lower. The next value can fail.",
+                ))
+            }
+            "MIN-VAL" if object.kind == ObjectKind::Sequence => {
+                let higher = matches!((old, new), (Some(old), Some(new)) if new > old);
+                higher.then_some((
+                    Code::Range,
+                    "The smallest value gets higher. The next value can fail.",
+                ))
+            }
+            "CYCLE-ON-LIMIT" if object.kind == ObjectKind::Sequence => Some((
+                Code::Range,
+                "Cycling changes. A sequence that cycles repeats its values.",
+            )),
+            _ => None,
+        };
+        let Some((code, title)) = found else {
+            continue;
+        };
+        covered.push(change.keyword.as_str());
+        let raised = out
+            .iter()
+            .any(|r| r.code == RISKS[code as usize].code && r.object == *object);
+        if !raised {
+            out.push(risk(code, object.clone(), title));
+        }
+    }
+    covered
+}
+
+/// The places that a decimal field has when its `.df` gives none.
+const DECIMALS_DEFAULT: i64 = 10;
+
+fn number(value: &Option<String>) -> Option<i64> {
+    value
+        .as_deref()
+        .and_then(|v| v.trim_matches('"').parse().ok())
 }
 
 fn field_risks(

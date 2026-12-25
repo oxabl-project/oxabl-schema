@@ -84,6 +84,8 @@ const CASES: &[Case] = &[
     ("trigger", &[Trigger], &["MG008"], &[]),
     ("sequences", &[PreDeploy], &["MG002", "MG028"], &[]),
     ("label", &[PreDeploy], &["MG006"], &[]),
+    ("fewer-decimals", &[PreDeploy], &["MG030"], &[]),
+    ("narrower-sequence", &[PreDeploy], &["MG031"], &[]),
     (
         "new-primary",
         &[Offline],

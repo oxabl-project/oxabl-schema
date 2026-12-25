@@ -1,0 +1,73 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG030 Item.Price: Fewer decimal places. Values are rounded the next time they are written.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "UPDATE FIELD \"Price\" OF \"Item\"\n  DECIMALS 0\n\n",
+  "down": "UPDATE FIELD \"Price\" OF \"Item\"\n  DECIMALS 2\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "UPDATE FIELD \"Price\" OF \"Item\"\n  DECIMALS 0\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG030",
+      "level": "caution",
+      "object": {
+        "kind": "field",
+        "table": "Item",
+        "name": "Price"
+      },
+      "title": "Fewer decimal places. Values are rounded the next time they are written.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+UPDATE FIELD "Price" OF "Item"
+  DECIMALS 0
+
+
+=== down.df ===
+UPDATE FIELD "Price" OF "Item"
+  DECIMALS 2
+
+
+=== 1-pre-deploy.df ===
+UPDATE FIELD "Price" OF "Item"
+  DECIMALS 0
+
+
