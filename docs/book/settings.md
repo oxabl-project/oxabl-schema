@@ -16,7 +16,7 @@ Here you set how the app looks, manage your connections and turn on the server f
 
 ## AI assistants
 
-- **Run the MCP server** turns the server on or off. The status bar says `MCP on` or `MCP off`; click it to come here.
+- **Run the MCP server** turns the server on or off. The status bar says `MCP on` or `MCP off`; click it to come here. While an assistant applies a migration or runs ABL, Settings says so and offers **Stop**, and turning the server off asks first.
 - **Address** is where the server listens, with **Copy**.
 - **Claude Code** is the command that adds the server to Claude Code. The token shows as dots; the eye shows it, and **Copy** copies the whole command with the token.
 - **Other clients** is the command of the bridge for clients that start a program: `oxabl-schema mcp-stdio --url ADDRESS`, or `oxabl-schema-cli` on Windows.

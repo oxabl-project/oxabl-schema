@@ -89,6 +89,8 @@ An assistant can do what you can do in the app, except that it cannot do what a 
 
 On a read-only connection it cannot load a migration or run a script. On a **Develop** connection it still has to give the name of the connection to do so, as you do.
 
+An apply, the end of an apply and a run of ABL go on to their end when the assistant stops waiting, times out or closes, and they have no time limit, so a step is never cut off in the middle. The assistant reads how an apply ended with `applied_migrations`, and the answer of a program with `last_abl_run`. While one runs, **Settings** says what the assistant does and offers **Stop**, and turning the server off or quitting asks first.
+
 The assistant can also read and search this guide. To have it review your work, see [Review with an assistant](review-with-an-assistant.md).
 
 ## Ready-made requests

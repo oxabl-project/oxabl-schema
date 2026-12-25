@@ -7,6 +7,8 @@
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use oxabl_schema_api::{
     ChangeKind, Command, Failure, FilterOp, Finding, FindingLevel, ObjectChange, ObjectKind,
@@ -301,9 +303,51 @@ fn serve(args: &Arguments) -> Result<u8, String> {
     out.write_all(notice.as_bytes())
         .and_then(|()| out.flush())
         .ok();
-    // The server runs until the process is stopped.
+    wait_for_stop(&server)?;
+    drop(server);
+    Ok(EXIT_OK)
+}
+
+/// Writes a line for the person, also when nobody reads it.
+fn say(line: &str) {
+    writeln!(std::io::stderr(), "{line}").ok();
+}
+
+/// How often serve looks for Ctrl+C.
+const STOP_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Waits for Ctrl+C. When an assistant changes a database then, waits for that to end, and a
+/// second Ctrl+C stops it.
+fn wait_for_stop(server: &Server) -> Result<(), String> {
+    let asked = Arc::new(AtomicBool::new(false));
+    for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
+        signal_hook::flag::register(signal, Arc::clone(&asked))
+            .map_err(|error| format!("Ctrl+C cannot be caught: {error}"))?;
+    }
+    let mut waiting = false;
+    // The loop ends at Ctrl+C, or when what an assistant runs ends after one.
     loop {
-        std::thread::park();
+        std::thread::sleep(STOP_POLL);
+        if !asked.swap(false, Ordering::AcqRel) {
+            if waiting && server.running().is_empty() {
+                return Ok(());
+            }
+            continue;
+        }
+        if waiting {
+            server.stop_running();
+            say("Stopped what the assistant ran.");
+            return Ok(());
+        }
+        let running = server.running();
+        if running.is_empty() {
+            return Ok(());
+        }
+        say(&format!(
+            "Waiting for {} to end. Press Ctrl+C again to stop it now.",
+            running.join(", ")
+        ));
+        waiting = true;
     }
 }
 

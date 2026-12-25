@@ -10,7 +10,7 @@ use oxabl_schema_engine::Client;
 use crate::http::{
     Connection, HEAD_BYTES_MAX, Head, ReadError, Response, find_head_end, parse_head, refuse,
 };
-use crate::protocol::{self, Call};
+use crate::protocol::{self, Call, Running};
 use crate::scope::{Disk, RealDisk};
 use crate::{CONNECTIONS_MAX, Permissions, Server, ServerOptions, token};
 
@@ -27,6 +27,7 @@ pub struct Shared {
     active: AtomicUsize,
     port: u16,
     disk: Box<dyn Disk>,
+    pub running: Arc<Running>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -75,6 +76,7 @@ pub fn shared(client: Client, options: ServerOptions, port: u16) -> std::io::Res
         active: AtomicUsize::new(0),
         port,
         disk: Box::new(RealDisk),
+        running: Arc::new(Running::default()),
     })
 }
 
@@ -188,6 +190,7 @@ fn serve(shared: &Shared, mut connection: Connection) {
             gone: &|| connection.client_gone(),
             head: &head,
             disk: shared.disk.as_ref(),
+            running: &shared.running,
         };
         let Some(response) = protocol::handle(&call, &body) else {
             return;
@@ -237,6 +240,7 @@ fn answer_whole(shared: &Shared, bytes: &[u8]) -> Result<Option<Response>, ReadE
         gone: &|| false,
         head: &head,
         disk: shared.disk.as_ref(),
+        running: &shared.running,
     };
     Ok(protocol::handle(&call, &body[..head.content_length]))
 }
@@ -259,6 +263,7 @@ pub fn answer_message(shared: &Shared, body: &[u8]) -> Option<Vec<u8>> {
         gone: &|| false,
         head: &head,
         disk: shared.disk.as_ref(),
+        running: &shared.running,
     };
     protocol::handle(&call, body)
         .map(|response| response.body)

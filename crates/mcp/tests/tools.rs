@@ -53,7 +53,7 @@ fn every_command_has_a_tool_or_is_left_out_on_purpose() {
             "{left} is not a command"
         );
     }
-    let tools_with_a_command = tool_names().len() - 1;
+    let tools_with_a_command = tool_names().len() - 2;
     assert_eq!(
         names.len(),
         tools_with_a_command + LEFT_OUT.len(),

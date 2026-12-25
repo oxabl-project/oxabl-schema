@@ -23,7 +23,7 @@ fn connected() -> Rig {
 fn connects_reports_its_state_and_disconnects() {
     let rig = shop_database(ALL);
     let connections = rig.ok("connections", &json!({}))["result"].clone();
-    assert_eq!(connections.as_array().must("connections").len(), 3);
+    assert_eq!(connections.as_array().must("connections").len(), 4);
     assert_eq!(connections[0]["name"], "shop");
     assert_eq!(connections[0]["access"], "develop");
     assert_eq!(
@@ -544,4 +544,79 @@ fn the_schema_of_the_database_needs_the_database_switch() {
     for (tool, arguments) in &asks {
         rig.ok(tool, arguments);
     }
+}
+
+/// Sends a call and hangs up at once, before any answer.
+fn post_and_leave(rig: &Rig, body: &Value) {
+    use std::io::Write;
+    let auth = rig.bearer();
+    let headers = [
+        ("Host", rig.host.as_str()),
+        ("Content-Type", "application/json"),
+        ("Authorization", auth.as_str()),
+    ];
+    let bytes = crate::common::post_bytes("/mcp", &headers, &body.to_string());
+    let mut stream = std::net::TcpStream::connect(&rig.host).must("a connection");
+    stream.write_all(&bytes).must("the request");
+}
+
+/// Calls the tool until `ready` holds for its answer, for at most a few seconds.
+fn wait_for(rig: &Rig, tool: &str, arguments: &Value, ready: impl Fn(&Value) -> bool) -> Value {
+    let started = std::time::Instant::now();
+    loop {
+        let answer = rig.tool(tool, arguments);
+        if ready(&answer) {
+            return answer;
+        }
+        assert!(started.elapsed().as_secs() < 20, "{tool}: {answer}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_program_runs_to_its_end_when_its_client_hangs_up() {
+    let rig = shop_database(ALL);
+    rig.ok("connect", &json!({ "name": "lagging" }));
+    assert_eq!(
+        rig.fails("last_abl_run", &json!({}))["message"],
+        "No ABL program ran since the server started."
+    );
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "run_abl", "arguments": {
+            "abl": "CREATE Item ItemNum=900 Name=late.", "confirm": "lagging" } } });
+    post_and_leave(&rig, &call);
+    let last = wait_for(&rig, "last_abl_run", &json!({}), |answer| {
+        answer["isError"] == false
+    });
+    assert!(last["structuredContent"]["note"].is_string(), "{last}");
+    assert!(rig.server.running().is_empty());
+    let filters = json!([{ "field": "ItemNum", "op": "equals", "value": "900" }]);
+    let page = rig.ok("rows", &json!({ "table": "Item", "filters": filters }));
+    assert_eq!(rows_of(&page), vec!["late".to_string()], "{page}");
+}
+
+#[test]
+fn a_program_that_runs_is_named_and_a_person_can_stop_it() {
+    let rig = shop_database(ALL);
+    rig.ok("connect", &json!({ "name": "lagging" }));
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "run_abl", "arguments": {
+            "abl": "CREATE Item ItemNum=901 Name=stopped.", "confirm": "lagging" } } });
+    post_and_leave(&rig, &call);
+    let started = std::time::Instant::now();
+    while rig.server.running().is_empty() {
+        assert!(started.elapsed().as_secs() < 5, "the program never ran");
+        std::thread::yield_now();
+    }
+    assert_eq!(rig.server.running(), vec!["run_abl"]);
+    rig.server.stop_running();
+    let last = wait_for(&rig, "last_abl_run", &json!({}), |answer| {
+        answer["structuredContent"]["error"] != "not_found"
+    });
+    assert_eq!(last["isError"], true, "{last}");
+    assert!(
+        rig.server.running().is_empty(),
+        "{last} {:?}",
+        rig.server.running()
+    );
 }

@@ -1,9 +1,11 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use oxabl_schema_api::{Command, Failure, FailureKind, Reply};
 use oxabl_schema_engine::Client;
+use oxabl_schema_link::Cancel;
 use serde_json::{Map, Value, json};
 
 use crate::http::{Head, POLL, Response};
@@ -15,8 +17,11 @@ pub const MODERN_VERSIONS: [&str; 1] = ["2026-07-28"];
 /// The versions of the protocol that start with `initialize`, newest first.
 pub const LEGACY_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
-/// The longest time that one command may take.
+/// The longest time that one command may take, but one that changes a database.
 pub const COMMAND_TIME_MAX: Duration = Duration::from_secs(60 * 60);
+
+/// The most commands that change a database and run at once for assistants.
+pub const RUNNING_MAX: usize = 16;
 
 const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
@@ -44,6 +49,101 @@ pub struct Call<'a> {
     pub gone: &'a dyn Fn() -> bool,
     pub head: &'a Head,
     pub disk: &'a dyn crate::scope::Disk,
+    pub running: &'a Arc<Running>,
+}
+
+/// The commands that change a database and that run to their end, whatever the client does.
+#[derive(Default)]
+pub struct Running {
+    next: AtomicU64,
+    now: Mutex<Vec<Durable>>,
+    /// The answer of the last `run_abl`.
+    last_run: Mutex<Option<Result<Reply, Failure>>>,
+}
+
+/// One command that runs to its end.
+struct Durable {
+    id: u64,
+    tool: &'static str,
+    /// What stops it, once the engine took it.
+    cancel: Option<Cancel>,
+    /// Whether a person stopped it, also before the engine took it.
+    stopped: bool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Running {
+    /// The tools whose commands run now.
+    pub fn tools(&self) -> Vec<&'static str> {
+        lock(&self.now).iter().map(|durable| durable.tool).collect()
+    }
+
+    /// Stops every command that runs now.
+    pub fn stop_all(&self) {
+        for durable in lock(&self.now).iter_mut() {
+            durable.stopped = true;
+            if let Some(cancel) = &durable.cancel {
+                cancel.cancel();
+            }
+        }
+    }
+
+    pub fn last_run(&self) -> Option<Result<Reply, Failure>> {
+        lock(&self.last_run).clone()
+    }
+
+    fn begin(&self, tool: &'static str) -> Option<u64> {
+        let mut now = lock(&self.now);
+        if now.len() >= RUNNING_MAX {
+            return None;
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        now.push(Durable {
+            id,
+            tool,
+            cancel: None,
+            stopped: false,
+        });
+        Some(id)
+    }
+
+    fn started(&self, id: u64, cancel: Cancel) {
+        if let Some(durable) = lock(&self.now).iter_mut().find(|durable| durable.id == id) {
+            if durable.stopped {
+                cancel.cancel();
+            }
+            durable.cancel = Some(cancel);
+        }
+    }
+
+    fn end(&self, id: u64, answer: &Result<Reply, Failure>) {
+        let mut now = lock(&self.now);
+        let tool = now
+            .iter()
+            .find(|durable| durable.id == id)
+            .map(|durable| durable.tool);
+        now.retain(|durable| durable.id != id);
+        drop(now);
+        if tool == Some("run_abl") {
+            *lock(&self.last_run) = Some(answer.clone());
+        }
+    }
+}
+
+/// The tools whose commands change a database and run to their end, with no time limit.
+pub const DURABLE_TOOLS: [&str; 3] = ["apply_migration", "end_apply", "run_abl"];
+
+/// The tool of a command that changes a database, which no client stops.
+fn durable(command: &Command) -> Option<&'static str> {
+    match command {
+        Command::ApplyMigration { .. } => Some("apply_migration"),
+        Command::EndApply { .. } => Some("end_apply"),
+        Command::RunScript { .. } => Some("run_abl"),
+        _ => None,
+    }
 }
 
 #[derive(Debug)]
@@ -120,20 +220,21 @@ pub fn handle(call: &Call<'_>, body: &[u8]) -> Option<Response> {
 }
 
 /// Runs a command and waits for its answer. `None` when the client went away.
+///
+/// A command that changes a database runs to its end when the client goes away or the server
+/// stops, and has no time limit; its answer stays readable by another tool.
 pub fn run(call: &Call<'_>, command: Command) -> Option<Result<Reply, Failure>> {
+    if let Some(tool) = durable(&command) {
+        return run_to_the_end(call, command, tool);
+    }
     let (sender, receiver) = sync_channel(1);
     let cancel = call.client.send_with(command, move |answer| {
         sender.try_send(answer).ok();
     });
     let deadline = Instant::now() + COMMAND_TIME_MAX;
     loop {
-        match receiver.recv_timeout(POLL) {
-            Ok(answer) => return Some(answer),
-            Err(RecvTimeoutError::Disconnected) => {
-                let failure = Failure::new(FailureKind::Cancelled, "The app is closing.");
-                return Some(Err(failure));
-            }
-            Err(RecvTimeoutError::Timeout) => {}
+        if let Some(answer) = receive(&receiver) {
+            return Some(answer);
         }
         if call.stop.load(Ordering::Acquire) || (call.gone)() {
             cancel.cancel();
@@ -143,6 +244,45 @@ pub fn run(call: &Call<'_>, command: Command) -> Option<Result<Reply, Failure>> 
             cancel.cancel();
             let failure = Failure::new(FailureKind::Cancelled, "The command took too long.");
             return Some(Err(failure));
+        }
+    }
+}
+
+/// The answer, when it came in the time of one poll.
+fn receive(receiver: &Receiver<Result<Reply, Failure>>) -> Option<Result<Reply, Failure>> {
+    match receiver.recv_timeout(POLL) {
+        Ok(answer) => Some(answer),
+        Err(RecvTimeoutError::Disconnected) => Some(Err(Failure::new(
+            FailureKind::Cancelled,
+            "The app is closing.",
+        ))),
+        Err(RecvTimeoutError::Timeout) => None,
+    }
+}
+
+fn run_to_the_end(
+    call: &Call<'_>,
+    command: Command,
+    tool: &'static str,
+) -> Option<Result<Reply, Failure>> {
+    let Some(id) = call.running.begin(tool) else {
+        let message = format!("{RUNNING_MAX} commands change a database now. Wait for one to end.");
+        return Some(Err(Failure::new(FailureKind::Refused, message)));
+    };
+    let (sender, receiver) = sync_channel(1);
+    let running = Arc::clone(call.running);
+    let cancel = call.client.send_with(command, move |answer| {
+        running.end(id, &answer);
+        sender.try_send(answer).ok();
+    });
+    call.running.started(id, cancel);
+    // The loop ends when the command answers, the client goes away or the server stops.
+    loop {
+        if let Some(answer) = receive(&receiver) {
+            return Some(answer);
+        }
+        if call.stop.load(Ordering::Acquire) || (call.gone)() {
+            return None;
         }
     }
 }

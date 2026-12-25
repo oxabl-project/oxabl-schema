@@ -352,7 +352,12 @@ fn a_connection_is_known_by_its_name_and_its_access_only() {
     let listed = rig.ok("connections", &json!({}))["result"].clone();
     assert_eq!(
         listed,
-        json!([{ "name": "shop", "access": "develop" }, { "name": "broken", "access": "read_only" }, { "name": "slow", "access": "develop" }])
+        json!([
+            { "name": "shop", "access": "develop" },
+            { "name": "broken", "access": "read_only" },
+            { "name": "slow", "access": "develop" },
+            { "name": "lagging", "access": "develop" },
+        ])
     );
     let failed = rig.fails("connect", &json!({ "name": "broken" }));
     assert_eq!(failed["error"], "database");

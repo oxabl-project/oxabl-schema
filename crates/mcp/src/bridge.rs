@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::base64;
 use crate::http::BODY_BYTES_MAX;
-use crate::protocol::COMMAND_TIME_MAX;
+use crate::protocol::{COMMAND_TIME_MAX, DURABLE_TOOLS};
 
 /// The most requests that wait for the server at once.
 pub const IN_FLIGHT_MAX: usize = 8;
@@ -227,7 +227,12 @@ fn post(
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()?;
-    read_response(&mut stream, cancelled)
+    let durable = message.get("method").and_then(Value::as_str) == Some("tools/call")
+        && message
+            .pointer("/params/name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| DURABLE_TOOLS.contains(&name));
+    read_response(&mut stream, cancelled, durable)
 }
 
 fn request_head(shared: &Shared, message: &Value, length: usize) -> String {
@@ -269,7 +274,12 @@ fn request_head(shared: &Shared, message: &Value, length: usize) -> String {
 }
 
 /// Reads until the server closes, the limit, the deadline, or the client takes the request back.
-fn read_all(stream: &mut TcpStream, cancelled: &AtomicBool) -> std::io::Result<Vec<u8>> {
+/// A command that changes a database has no deadline.
+fn read_all(
+    stream: &mut TcpStream,
+    cancelled: &AtomicBool,
+    durable: bool,
+) -> std::io::Result<Vec<u8>> {
     let deadline = Instant::now() + COMMAND_TIME_MAX + CONNECT_TIME;
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; READ_CHUNK_BYTES];
@@ -282,7 +292,7 @@ fn read_all(stream: &mut TcpStream, cancelled: &AtomicBool) -> std::io::Result<V
             Ok(count) => bytes.extend_from_slice(&chunk[..count]),
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                if Instant::now() >= deadline {
+                if !durable && Instant::now() >= deadline {
                     return Err(ErrorKind::TimedOut.into());
                 }
             }
@@ -295,8 +305,9 @@ fn read_all(stream: &mut TcpStream, cancelled: &AtomicBool) -> std::io::Result<V
 fn read_response(
     stream: &mut TcpStream,
     cancelled: &AtomicBool,
+    durable: bool,
 ) -> std::io::Result<(u16, Vec<u8>)> {
-    let mut bytes = read_all(stream, cancelled)?;
+    let mut bytes = read_all(stream, cancelled, durable)?;
     let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not an HTTP answer");
     let end = bytes
         .windows(4)

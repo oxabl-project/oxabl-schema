@@ -25,7 +25,7 @@ use std::thread::JoinHandle;
 use oxabl_schema_engine::Client;
 
 pub use path_text::{Flavor, Problem, Root, TextPath, absolute as text_path};
-pub use protocol::{LEGACY_VERSIONS, MODERN_VERSIONS};
+pub use protocol::{DURABLE_TOOLS, LEGACY_VERSIONS, MODERN_VERSIONS};
 pub use scope::{Disk, Kind, RealDisk, real_path};
 pub use tools::{LEFT_OUT, tool_names, version_ref};
 
@@ -200,6 +200,18 @@ impl Server {
     pub fn set_folders(&self, mut folders: Vec<std::path::PathBuf>) {
         folders.truncate(FOLDERS_MAX);
         self.shared.set_folders(folders);
+    }
+
+    /// The tools of the commands that change a database and run now for assistants. They run to
+    /// their end when their client goes away or the server stops.
+    #[must_use]
+    pub fn running(&self) -> Vec<&'static str> {
+        self.shared.running.tools()
+    }
+
+    /// Stops the commands that change a database and run now for assistants.
+    pub fn stop_running(&self) {
+        self.shared.running.stop_all();
     }
 
     /// Replaces the token. Clients with the old one are refused from now on.

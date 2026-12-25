@@ -94,21 +94,29 @@ fn folder(test: &str) -> PathBuf {
     path
 }
 
-fn save_connection(folder: &Path) {
+fn shop_connection(folder: &Path, name: &str, extra: &[&str]) -> Connection {
     let mut command: Vec<String> = vec!["--df".into(), link_fixture("shop.df")];
     command.extend(["--rows".into(), link_fixture("shop.rows")]);
     command.extend(["--state".into(), "{directory}/state".into()]);
+    command.extend(extra.iter().map(|word| (*word).to_string()));
     command.extend(["-p".into(), "{program}".into()]);
-    let connection = Connection {
-        name: "shop".into(),
+    Connection {
+        name: name.into(),
         command: fake(&command),
         directory: Some(folder.join("runtime").display().to_string()),
         runtime_directory: None,
         access: Access::Develop,
         scratch_command: fake(&["-p".into(), "{program}".into()]),
-    };
+    }
+}
+
+fn save_connection(folder: &Path) {
+    let connections = [
+        shop_connection(folder, "shop", &[]),
+        shop_connection(folder, "slow", &["--fault", "slow@RUN"]),
+    ];
     std::fs::create_dir_all(folder.join("runtime")).must("the runtime folder");
-    let text = serde_json::to_vec_pretty(&[connection]).must("the connection as JSON");
+    let text = serde_json::to_vec_pretty(&connections).must("the connections as JSON");
     let path = folder.join("config/oxabl-schema/connections.json");
     std::fs::write(path, text).must("the connections file");
 }
@@ -136,6 +144,7 @@ fn serve_with(test: &str, allow: &str, extra: &[&str]) -> Served {
         .args(["serve", "shop.df", "--port", "0", "--allow", allow])
         .args(extra)
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .spawn()
         .must("the server starts");
@@ -988,4 +997,71 @@ fn the_folders_of_the_app_are_never_written() {
     tool_error(&served, "export_report", report);
     assert!(!own.join("out.df").exists() && !own.join("page.html").exists());
     tool_ok(&served, "export_df", json!({ "path": "config/out.df" }));
+}
+
+#[cfg(unix)]
+fn interrupt(served: &Served) {
+    let pid = served.child.id().to_string();
+    let sent = Command::new("kill")
+        .args(["-INT", &pid])
+        .status()
+        .must("kill runs");
+    assert!(sent.success());
+}
+
+#[cfg(unix)]
+fn ended_within(served: &mut Served, time: Duration) -> Option<std::process::ExitStatus> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < time {
+        if let Some(status) = served.child.try_wait().must("the state of the server") {
+            return Some(status);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_stops_a_server_that_has_nothing_to_finish() {
+    let mut served = serve("ctrl-c-idle", "read");
+    interrupt(&served);
+    let status = ended_within(&mut served, Duration::from_secs(5)).must("the server ends");
+    assert!(status.success(), "{status:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_waits_for_a_program_and_a_second_one_stops_it() {
+    let mut served = serve("ctrl-c-busy", "database");
+    tool_ok(&served, "connect", json!({ "name": "slow" }));
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "run_abl", "arguments": { "abl": "MESSAGE 1.", "confirm": "slow" } } });
+    let body = body.to_string();
+    let host = host_port(&served.url);
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
+         Authorization: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        bearer(&served),
+        body.len()
+    );
+    TcpStream::connect(&host)
+        .must("a connection")
+        .write_all(request.as_bytes())
+        .must("the request");
+    std::thread::sleep(Duration::from_millis(1500));
+    interrupt(&served);
+    let stderr = served.child.stderr.take().must("the errors of the server");
+    let mut line = String::new();
+    BufReader::new(stderr)
+        .read_line(&mut line)
+        .must("a line of the server");
+    assert_eq!(
+        line.trim(),
+        "Waiting for run_abl to end. Press Ctrl+C again to stop it now."
+    );
+    assert!(ended_within(&mut served, Duration::from_millis(800)).is_none());
+    interrupt(&served);
+    let status = ended_within(&mut served, Duration::from_secs(10)).must("the server ends");
+    assert!(status.success(), "nobody reads its errors now: {status:?}");
 }

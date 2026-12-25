@@ -260,6 +260,7 @@ pub fn rig_on(start: &Start<'_>, disk: Box<dyn Disk>) -> Rig {
                 shop_connection(&folder, "shop", &[]),
                 broken_connection(),
                 shop_connection(&folder, "slow", &["--fault", "slow@ROWS"]),
+                shop_connection(&folder, "lagging", &["--line-delay", "150"]),
             ])
             .must("connections");
     }

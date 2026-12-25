@@ -825,7 +825,7 @@ const EDIT_TOOLS: [Tool; 17] = [
     ),
 ];
 
-const DATABASE_TOOLS: [Tool; 11] = [
+const DATABASE_TOOLS: [Tool; 12] = [
     needs(
         reads(
             tool(
@@ -923,7 +923,8 @@ const DATABASE_TOOLS: [Tool; 11] = [
                 "Runs the steps of the migration of a version in the connected database, in \
                  the order of the plan: sections, scripts, index builds and area moves. A step \
                  that the app cannot run says what to do; apply again when it is done. Needs a \
-                 Develop connection. Simulate it first.",
+                 Develop connection. Simulate it first. It runs to its end even when the client \
+                 stops waiting; applied_migrations shows how it ended.",
             ),
             &[VERSION_NUMBER, CONFIRM],
             |args| {
@@ -963,7 +964,8 @@ const DATABASE_TOOLS: [Tool; 11] = [
                 "run_abl",
                 "Run ABL",
                 "Runs an ABL program in the connected database and returns its output. Needs a \
-                 Develop connection.",
+                 Develop connection. It runs to its end even when the client stops waiting; \
+                 last_abl_run gives its answer then.",
             ),
             &[param("abl", Kind::Text, "The ABL source."), CONFIRM],
             |args| {
@@ -975,6 +977,16 @@ const DATABASE_TOOLS: [Tool; 11] = [
         ),
         Switch::Database,
         Effect::Destructive,
+    ),
+    needs(
+        tool(
+            "last_abl_run",
+            "Last ABL run",
+            "The answer of the last run_abl since the server started, also when the client \
+             stopped waiting for it. A program runs to its end once it started.",
+        ),
+        Switch::Database,
+        Effect::Read,
     ),
     needs(
         reads(
@@ -1226,7 +1238,10 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
         Err(message) => return Ok(Some(answer::error("invalid", &message))),
     };
     let Some(build) = tool.build else {
-        return Ok(Some(guide(&args)));
+        return Ok(Some(match tool.name {
+            "last_abl_run" => last_run(call),
+            _ => guide(&args),
+        }));
     };
     if tool.name == "table" && args.present("names").is_some() {
         return Ok(shape::tables(call, &args, offset));
@@ -1311,6 +1326,17 @@ pub(crate) fn refusal_of(list: &str) -> String {
     )
 }
 
+fn last_run(call: &Call<'_>) -> Value {
+    match call.running.last_run() {
+        None => answer::error("not_found", "No ABL program ran since the server started."),
+        Some(Ok(reply)) => match answer::data(&reply) {
+            Ok(data) => answer::shaped(data, None, 0, true),
+            Err(error) => error,
+        },
+        Some(Err(failure)) => answer::failure(&failure, None),
+    }
+}
+
 /// The most places of the guide that a search gives.
 const GUIDE_HITS_MAX: usize = 10;
 
@@ -1359,7 +1385,7 @@ fn guide(args: &Args<'_>) -> Value {
 fn describe(tool: &Tool) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
-    let params: &[Param] = if tool.build.is_none() {
+    let params: &[Param] = if tool.name == "guide" {
         &[
             optional("search", Kind::Text, "Words to find in the guide."),
             optional("page", Kind::Text, "The page to read, such as migrations."),

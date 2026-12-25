@@ -2,6 +2,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context};
 use oxabl_schema_engine::Client;
@@ -19,6 +20,9 @@ pub const CLI_PROGRAM: &str = if cfg!(windows) {
 /// What the window shows in place of the token.
 const HIDDEN: &str = "••••••••••••";
 
+/// How often the window looks at what assistants run.
+const BUSY_POLL: Duration = Duration::from_millis(500);
+
 pub struct Mcp {
     client: Client,
     server: Option<Server>,
@@ -31,6 +35,8 @@ pub struct Mcp {
     /// Why the server did not start, for a person.
     pub error: Option<String>,
     pub starting: bool,
+    /// The tools of the commands that change a database and run now for assistants.
+    pub busy: Vec<&'static str>,
 }
 
 impl Mcp {
@@ -45,6 +51,7 @@ impl Mcp {
             folders: Vec::new(),
             error: None,
             starting: false,
+            busy: Vec::new(),
         }
     }
 
@@ -86,6 +93,7 @@ impl Mcp {
                         this.url = Some(server.url());
                         this.token = Some(token);
                         this.server = Some(server);
+                        this.watch_busy(cx);
                     }
                     Err(message) => this.error = Some(message),
                 }
@@ -97,10 +105,46 @@ impl Mcp {
         cx.notify();
     }
 
-    /// Stops the server. It closes its connections off the window's thread.
+    /// Looks at what assistants run while the server runs.
+    fn watch_busy(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            // The loop ends when the server stops or the window closes.
+            loop {
+                cx.background_executor().timer(BUSY_POLL).await;
+                let on = this.update(cx, |this, cx| {
+                    let busy = this
+                        .server
+                        .as_ref()
+                        .map(Server::running)
+                        .unwrap_or_default();
+                    if busy != this.busy {
+                        this.busy = busy;
+                        cx.notify();
+                    }
+                    this.server.is_some()
+                });
+                if !on.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Stops the commands that change a database and run for assistants.
+    pub fn stop_running(&mut self, cx: &mut Context<Self>) {
+        if let Some(server) = &self.server {
+            server.stop_running();
+        }
+        cx.notify();
+    }
+
+    /// Stops the server. It closes its connections off the window's thread. A command that
+    /// changes a database runs on to its end, unless [`Mcp::stop_running`] stopped it.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.url = None;
         self.token = None;
+        self.busy.clear();
         if let Some(server) = self.server.take() {
             cx.background_spawn(async move { drop(server) }).detach();
         }

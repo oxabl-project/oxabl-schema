@@ -77,17 +77,45 @@ impl SettingsScreen {
         self.session.read(cx).mcp.clone()
     }
 
-    fn set_server(&mut self, on: bool, cx: &mut Context<Self>) {
+    fn set_server(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mcp = self.mcp(cx);
+        if !on && !mcp.read(cx).busy.is_empty() {
+            crate::screens::migration::ask_during_apply(
+                window,
+                cx,
+                "Turn off while an assistant changes a database?",
+                "Turn off",
+                move |cx: &mut App| {
+                    Prefs::update(cx, |s| s.mcp = false);
+                    mcp.update(cx, |mcp, cx| {
+                        mcp.stop_running(cx);
+                        mcp.stop(cx);
+                    });
+                },
+            );
+            return;
+        }
         let permissions = allowed(cx);
         let token_path = Prefs::token_path(cx);
         Prefs::update(cx, |s| s.mcp = on);
-        self.mcp(cx).update(cx, |mcp, cx| {
+        mcp.update(cx, |mcp, cx| {
             if on {
                 mcp.start(permissions, token_path.clone(), cx);
             } else {
                 mcp.stop(cx);
             }
         });
+    }
+
+    fn ask_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mcp = self.mcp(cx);
+        crate::screens::migration::ask_during_apply(
+            window,
+            cx,
+            "Stop what the assistant runs?",
+            "Stop",
+            move |cx: &mut App| mcp.update(cx, |mcp, cx| mcp.stop_running(cx)),
+        );
     }
 
     /// Looks for the allowed folders that are gone, off the window's thread.
@@ -203,6 +231,20 @@ fn folder_problem(text: &str, settings: &Settings) -> Option<String> {
         return Some(format!("You can allow {FOLDERS_MAX} folders."));
     }
     None
+}
+
+/// What the window says while assistants change a database.
+fn busy_text(busy: &[&str]) -> Option<String> {
+    let what = |tool: &&str| match *tool {
+        "apply_migration" => "applies a migration",
+        "end_apply" => "ends an apply",
+        _ => "runs an ABL program",
+    };
+    let first = busy.first().map(what)?;
+    Some(match busy.len() {
+        1 => format!("An assistant {first}."),
+        count => format!("Assistants run {count} commands in a database."),
+    })
 }
 
 /// The switches that the person turned on, from the settings.
@@ -387,6 +429,7 @@ impl SettingsScreen {
         let secret = mcp.claude_line(true);
         let stdio = mcp.stdio_line();
         let error = mcp.error.clone();
+        let busy = busy_text(&mcp.busy);
         let permissions = mcp.permissions;
         let mut body = section("settings-mcp", "AI assistants", cx)
             .child(
@@ -394,7 +437,11 @@ impl SettingsScreen {
                     .label("Run the MCP server")
                     .accessibility_label("Run the MCP server")
                     .checked(on)
-                    .on_click(cx.listener(|this, on: &bool, _, cx| this.set_server(*on, cx))),
+                    .on_click(
+                        cx.listener(|this, on: &bool, window, cx| {
+                            this.set_server(*on, window, cx)
+                        }),
+                    ),
             )
             .child(div().text_xs().text_color(look.c(|p| p.text_muted)).child(
                 "An assistant on this computer, such as Claude Code, can then read the schema. Other computers cannot reach it.",
@@ -411,6 +458,9 @@ impl SettingsScreen {
                     .child(SharedString::from(error)),
             );
         }
+        if let Some(busy) = busy {
+            body = body.child(self.busy_row(busy, cx));
+        }
         if let (Some(url), Some(line_text), Some(secret), Some(stdio)) =
             (url, line_text, secret, stdio)
         {
@@ -418,6 +468,30 @@ impl SettingsScreen {
                 body.child(self.server_details((url, line_text, secret, stdio), permissions, cx));
         }
         body.into_any_element()
+    }
+
+    fn busy_row(&self, text: String, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        div()
+            .flex()
+            .items_center()
+            .gap(look.grid(3))
+            .child(
+                div()
+                    .id("mcp-busy")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .child(SharedString::from(text)),
+            )
+            .child(
+                Button::new("mcp-stop")
+                    .label("Stop")
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_stop(window, cx))),
+            )
+            .into_any_element()
     }
 
     fn server_details(

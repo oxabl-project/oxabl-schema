@@ -260,7 +260,7 @@ const EDIT_TOOLS: [&str; 17] = [
     "open_project",
     "create_project",
 ];
-const READ_TOOLS: [&str; 20] = [
+const READ_TOOLS: [&str; 21] = [
     "project",
     "schema_summary",
     "table",
@@ -281,6 +281,7 @@ const READ_TOOLS: [&str; 20] = [
     "connections",
     "rows",
     "search_rows",
+    "last_abl_run",
 ];
 const DESTRUCTIVE_TOOLS: [&str; 12] = [
     "export_report",
@@ -296,7 +297,7 @@ const DESTRUCTIVE_TOOLS: [&str; 12] = [
     "apply_migration",
     "run_abl",
 ];
-const DATABASE_TOOLS: [&str; 7] = [
+const DATABASE_TOOLS: [&str; 8] = [
     "connections",
     "connect",
     "disconnect",
@@ -304,6 +305,7 @@ const DATABASE_TOOLS: [&str; 7] = [
     "simulate_migration",
     "apply_migration",
     "run_abl",
+    "last_abl_run",
 ];
 
 fn tools_of(rig: &crate::common::Rig) -> Vec<Value> {
@@ -328,7 +330,7 @@ fn switch_words(name: &str) -> &'static str {
 #[test]
 fn a_tool_that_only_reads_says_so_and_the_others_say_how_far_they_reach() {
     let tools = tools_of(&shop(NONE));
-    assert_eq!(tools.len(), 45);
+    assert_eq!(tools.len(), 46);
     let read_only: Vec<&str> = tools
         .iter()
         .filter(|tool| tool["annotations"]["readOnlyHint"] == true)
