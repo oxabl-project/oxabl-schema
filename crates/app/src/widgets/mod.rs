@@ -108,6 +108,14 @@ pub fn level_word(level: FindingLevel) -> &'static str {
     }
 }
 
+/// What a lost connection says besides that it was lost.
+#[must_use]
+pub fn after_lost(why: &str) -> &str {
+    why.strip_prefix("The connection was lost.")
+        .unwrap_or(why)
+        .trim()
+}
+
 /// The words of a change, for a screen reader.
 #[must_use]
 pub fn change_word(kind: ChangeKind) -> &'static str {

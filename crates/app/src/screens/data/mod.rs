@@ -4,6 +4,7 @@ mod filter;
 mod grid;
 mod hits;
 mod pages;
+mod saved;
 mod search;
 
 use std::cell::Cell;
@@ -30,7 +31,7 @@ use self::search::Search;
 use crate::actions::OpenConnect;
 use crate::session::{Session, failure_parts};
 use crate::theme::Look;
-use crate::widgets::{caption, quiet};
+use crate::widgets::{after_lost, caption, quiet};
 
 type Choices = Entity<SelectState<Vec<SharedString>>>;
 
@@ -75,6 +76,11 @@ pub struct DataScreen {
     conditions: Vec<filter::Condition>,
     applied: Vec<RowFilter>,
     filter_open: bool,
+    /// The saved filters of the table, and the one that the conditions came from.
+    saved: Choices,
+    saved_name: Option<String>,
+    /// Whether `saved` needs the names again.
+    saved_dirty: bool,
     /// Whether no index answered the filters of the last page.
     scan: bool,
     /// Whether a limit of a scan ended the last page before it was full.
@@ -105,8 +111,15 @@ impl DataScreen {
                 cx,
             )
         });
+        let saved = cx.new(|cx| SelectState::new(Vec::<SharedString>::new(), None, window, cx));
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search the data"));
-        let subscriptions = subscribe(&session, (&tables, &order), &search_input, window, cx);
+        let subscriptions = subscribe(
+            &session,
+            (&tables, &order, &saved),
+            &search_input,
+            window,
+            cx,
+        );
         let mut screen = DataScreen {
             session,
             tables,
@@ -140,6 +153,9 @@ impl DataScreen {
             conditions: Vec::new(),
             applied: Vec::new(),
             filter_open: false,
+            saved,
+            saved_name: None,
+            saved_dirty: false,
             scan: false,
             partial: false,
             stopped: false,
@@ -202,6 +218,8 @@ impl DataScreen {
         self.conditions.clear();
         self.applied.clear();
         self.filter_open = false;
+        self.saved_name = None;
+        self.saved_dirty = true;
         let this = cx.entity().downgrade();
         let command = Command::Table {
             version: VersionRef::Draft,
@@ -241,6 +259,37 @@ impl DataScreen {
         cx.notify();
     }
 
+    /// The first choice of the order: the primary index, or the index that a
+    /// filter made the database read by.
+    fn primary_label(&self) -> SharedString {
+        let primary = self
+            .view
+            .iter()
+            .flat_map(|view| view.indexes.iter())
+            .find(|index| index.primary)
+            .map(|index| index.name.as_str());
+        match &self.read_by {
+            Some(read) if self.index.is_none() && !self.applied.is_empty() => {
+                if Some(read.as_str()) == primary {
+                    SharedString::from(PRIMARY)
+                } else {
+                    SharedString::from(format!("Read by {read}"))
+                }
+            }
+            _ => SharedString::from(PRIMARY),
+        }
+    }
+
+    fn refresh_primary_label(&mut self) {
+        let label = self.primary_label();
+        if let Some(first) = self.order_names.first_mut() {
+            if *first != label {
+                *first = label;
+                self.order_dirty = true;
+            }
+        }
+    }
+
     fn sync_order(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.table_dirty) {
             let at = self.table.as_ref().and_then(|t| {
@@ -256,9 +305,14 @@ impl DataScreen {
             return;
         }
         let names = self.order_names.clone();
+        let at = self
+            .index
+            .as_ref()
+            .and_then(|index| names.iter().position(|n| n.as_ref() == index.as_str()))
+            .unwrap_or(0);
         self.order.update(cx, |state, cx| {
             state.set_items(names, window, cx);
-            state.set_selected_index(Some(IndexPath::new(0)), window, cx);
+            state.set_selected_index(Some(IndexPath::new(at)), window, cx);
         });
     }
 
@@ -408,7 +462,7 @@ impl DataScreen {
 
 fn subscribe(
     session: &Entity<Session>,
-    (tables, order): (&Choices, &Choices),
+    (tables, order, saved): (&Choices, &Choices, &Choices),
     search_input: &Entity<InputState>,
     window: &mut Window,
     cx: &mut Context<DataScreen>,
@@ -428,8 +482,18 @@ fn subscribe(
             window,
             |this, _, event: &SelectEvent<Vec<SharedString>>, _, cx| {
                 if let SelectEvent::Confirm(Some(name)) = event {
-                    let index = (name.as_ref() != PRIMARY).then(|| name.to_string());
+                    let first = this.order_names.first();
+                    let index = (first != Some(name)).then(|| name.to_string());
                     this.choose_index(index, cx);
+                }
+            },
+        ),
+        cx.subscribe_in(
+            saved,
+            window,
+            |this, _, event: &SelectEvent<Vec<SharedString>>, window, cx| {
+                if let SelectEvent::Confirm(Some(name)) = event {
+                    this.use_saved(name, window, cx);
                 }
             },
         ),
@@ -459,10 +523,9 @@ impl DataScreen {
             ConnectionState::Failed { message, .. } => {
                 let why = failure_parts(message).0;
                 if session.is_lost() {
-                    let why = why.strip_prefix("The connection was lost.").unwrap_or(why);
                     (
                         "Lost the connection",
-                        why.trim().to_string(),
+                        after_lost(why).to_string(),
                         ("Reconnect", true),
                     )
                 } else {
@@ -523,6 +586,7 @@ impl Render for DataScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
         self.sync_order(window, cx);
+        self.sync_saved(window, cx);
         let root = div()
             .id("data")
             .test_support()

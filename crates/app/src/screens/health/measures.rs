@@ -17,7 +17,7 @@ use super::series::{self, RATES, Ranked};
 use crate::actions::OpenConnect;
 use crate::session::failure_parts;
 use crate::theme::Look;
-use crate::widgets::{caption, count, quiet};
+use crate::widgets::{after_lost, caption, count, quiet};
 
 /// The size of one cell of the heat strip, in steps of the grid.
 const HEAT_CELL: u16 = 2;
@@ -314,7 +314,7 @@ impl HealthScreen {
             let why = failure_parts(message).0;
             return if session.is_lost() {
                 (
-                    Some(format!("Lost the connection. {why}")),
+                    Some(format!("Lost the connection. {}", after_lost(why))),
                     Some(Next::Reconnect),
                 )
             } else {

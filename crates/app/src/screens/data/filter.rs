@@ -63,7 +63,7 @@ pub(super) fn describe(filter: &RowFilter) -> String {
 }
 
 impl DataScreen {
-    fn new_condition(
+    pub(super) fn new_condition(
         &self,
         filter: Option<&RowFilter>,
         window: &mut Window,
@@ -101,7 +101,7 @@ impl DataScreen {
     }
 
     /// The filters that the conditions say; a condition with no field is left out.
-    fn written(&self, cx: &Context<Self>) -> Vec<RowFilter> {
+    pub(super) fn written(&self, cx: &Context<Self>) -> Vec<RowFilter> {
         self.conditions
             .iter()
             .filter_map(|c| {
@@ -125,6 +125,8 @@ impl DataScreen {
     pub(super) fn clear_filters(&mut self, cx: &mut Context<Self>) {
         self.conditions.clear();
         self.filter_open = false;
+        self.saved_name = None;
+        self.saved_dirty = true;
         if !self.applied.is_empty() {
             self.applied.clear();
             self.reload(cx);
@@ -280,7 +282,9 @@ impl DataScreen {
                                 .label("Clear")
                                 .accessibility_label("Clear the filter")
                                 .on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx))),
-                        ),
+                        )
+                        .child(div().flex_1())
+                        .child(self.saved_controls(cx)),
                 ),
         )
     }

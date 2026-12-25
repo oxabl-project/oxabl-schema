@@ -789,6 +789,15 @@ fn data_says_a_connection_is_lost_and_reconnects(cx: &mut TestAppContext) {
     wait_until(cx, handle, "the lost state", |window, _| {
         label(window, "data-why") == "Lost the connection"
     });
+    act(cx, handle, |window, cx| window.click("go-health", cx));
+    wait_until(cx, handle, "Health to say it", |window, _| {
+        label(window, "health-next").starts_with("Lost the connection.")
+    });
+    act(cx, handle, |window, cx| {
+        let said = label(window, "health-next");
+        assert!(!said.contains("was lost"), "{said}");
+        window.click("go-data", cx);
+    });
     act(cx, handle, |window, cx| window.click("data-connect", cx));
     wait_until(cx, handle, "the toolbar again", |window, _| {
         window.try_find("data-table").is_some()
@@ -810,4 +819,131 @@ impl<T> Sure<T> for Option<T> {
     fn sure(self) -> T {
         self.unwrap_or_else(|| panic!("a value is there"))
     }
+}
+
+fn kept_filters(cx: &mut TestAppContext) -> Vec<(String, String)> {
+    cx.update(|cx| {
+        oxabl_schema_app::settings::Prefs::get(cx)
+            .projects
+            .iter()
+            .flat_map(|project| project.filters.iter())
+            .map(|saved| (saved.table.clone(), saved.name.clone()))
+            .collect()
+    })
+}
+
+fn apply_name_filter(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    act(cx, handle, |window, cx| {
+        window.click("data-filter-toggle", cx)
+    });
+    act(cx, handle, |window, cx| {
+        window.click(("data-filter-field", 0_u64), cx)
+    });
+    pick(cx, handle, "Name");
+    act(cx, handle, |window, cx| {
+        window.click(("data-filter-op", 0_u64), cx)
+    });
+    pick(cx, handle, "begins");
+    act(cx, handle, |window, cx| {
+        window.click(("data-filter-value", 0_u64), cx);
+        window.input("Part 10", cx);
+        window.click("data-filter-apply", cx);
+    });
+    wait_until(cx, handle, "the filtered rows", |window, _| {
+        column(window, 1).first().map(String::as_str) == Some("Name Part 100")
+    });
+}
+
+fn name_the_dialog(cx: &mut TestAppContext, handle: AnyWindowHandle, name: &str, replace: bool) {
+    wait_until(cx, handle, "the name dialog", |window, _| {
+        window.try_find("saved-filter-name").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        window.click("saved-filter-name", cx);
+        if replace {
+            window.press("ctrl-a", cx);
+        }
+        window.input(name, cx);
+        window.click("saved-filter-ok", cx);
+    });
+    wait_until(cx, handle, "the dialog to close", |window, _| {
+        window.try_find("saved-filter-name").is_none()
+    });
+}
+
+#[gpui_kit::test]
+fn a_filter_is_saved_picked_renamed_and_removed(cx: &mut TestAppContext) {
+    let (handle, _shell) = data_at_item(cx, "ui-saved", &[]);
+    wait_until(cx, handle, "the rows", |window, _| {
+        !column(window, 1).is_empty()
+    });
+    apply_name_filter(cx, handle);
+    act(cx, handle, |window, cx| window.click("data-saved-save", cx));
+    name_the_dialog(cx, handle, "Parts 10", false);
+    assert_eq!(
+        kept_filters(cx),
+        [("Item".to_string(), "Parts 10".to_string())]
+    );
+
+    act(cx, handle, |window, cx| {
+        window.click("data-filter-clear", cx)
+    });
+    wait_until(cx, handle, "every row again", |window, _| {
+        !label(window, "data-status").contains("Where")
+            && column(window, 1).first().map(String::as_str) == Some("Name Anvil")
+    });
+    act(cx, handle, |window, cx| {
+        window.click("data-filter-toggle", cx)
+    });
+    act(cx, handle, |window, cx| window.click("data-saved", cx));
+    pick(cx, handle, "Parts 10");
+    wait_until(cx, handle, "the saved filter to apply", |window, _| {
+        label(window, "data-status").contains("Where Name begins Part 10")
+            && column(window, 1).first().map(String::as_str) == Some("Name Part 100")
+    });
+
+    act(cx, handle, |window, cx| {
+        window.click("data-saved-rename", cx)
+    });
+    name_the_dialog(cx, handle, "Parts of ten", true);
+    assert_eq!(
+        kept_filters(cx),
+        [("Item".to_string(), "Parts of ten".to_string())]
+    );
+    act(cx, handle, |window, cx| {
+        window.click("data-saved-remove", cx)
+    });
+    assert!(kept_filters(cx).is_empty());
+}
+
+/// Whether the open list has an option of this label.
+fn has_option(window: &Window, option: &str) -> bool {
+    window.elements().into_iter().any(|e| {
+        e.role() == Some(Role::ListItem)
+            && e.label() == Some(option)
+            && e.path().iter().any(
+                |id| matches!(id, ElementId::NamedInteger(n, _) if n.as_ref() == "select-popup"),
+            )
+    })
+}
+
+#[gpui_kit::test]
+fn the_order_names_the_index_that_a_filter_reads_by(cx: &mut TestAppContext) {
+    let (handle, _shell) = data_at_item(cx, "ui-order-label", &["--index-by-filter"]);
+    wait_until(cx, handle, "the rows", |window, _| {
+        !column(window, 1).is_empty()
+    });
+    act(cx, handle, |window, cx| window.click("data-order", cx));
+    wait_until(cx, handle, "the primary index", |window, _| {
+        has_option(window, "Primary index")
+    });
+    act(cx, handle, |window, cx| window.press("escape", cx));
+    apply_name_filter(cx, handle);
+    wait_until(cx, handle, "the page by index", |window, _| {
+        label(window, "data-status").contains("read by index Name")
+    });
+    act(cx, handle, |window, cx| window.click("data-order", cx));
+    wait_until(cx, handle, "the index of the filter", |window, _| {
+        has_option(window, "Read by Name") && !has_option(window, "Primary index")
+    });
 }

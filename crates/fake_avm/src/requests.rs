@@ -111,6 +111,21 @@ fn page<'r>(
     Ok((rows, next, previous))
 }
 
+/// The index that a page is read by: the order, or with `--index-by-filter`
+/// and no order, the index of a filtered field.
+fn read_index<'t>(
+    database: &Database,
+    (table, ordered): (&'t Table, Option<&'t Index>),
+    request: &Request,
+    filters: &[filter::Filter],
+) -> Option<&'t Index> {
+    if database.index_by_filter && request.field(1).is_empty() {
+        filter::led_by(table, filters).or(ordered)
+    } else {
+        ordered
+    }
+}
+
 pub fn rows<W: Write>(
     database: &mut Database,
     request: &Request,
@@ -131,11 +146,12 @@ pub fn rows<W: Write>(
         Err(text) => return out.refuse(&text),
     };
     let (index, columns) = picked;
-    let by = encode(index.map_or("", |index| index.display_name.as_str()));
     let filters = match filter::read(table, request) {
         Ok(filters) => filters,
         Err(text) => return out.refuse(&text),
     };
+    let index = read_index(database, (table, index), request, &filters);
+    let by = encode(index.map_or("", |index| index.display_name.as_str()));
     let scan = !filter::indexed(table, index, !request.field(1).is_empty(), &filters);
     let key = table.display_name.to_lowercase();
     let records = database.records.get(&key).map_or(&[][..], Vec::as_slice);

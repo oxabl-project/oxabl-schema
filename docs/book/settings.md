@@ -33,7 +33,7 @@ Each saved connection, with its access and whether it is connected. **Connect** 
 
 The files are in the `oxabl-schema` folder of your user configuration folder: `~/.config` on Linux and `%APPDATA%` on Windows.
 
-- `settings.json` holds the look, the recent projects and the switches of the server.
+- `settings.json` holds the look, the recent projects, the switches of the server, and for each project the tables that you pinned and the filters that you saved on Data. It keeps these for the last 16 projects.
 - `connections.json` holds the connections. It holds no passwords.
 - `mcp-token` holds the token of the server. Only you can read it.
 

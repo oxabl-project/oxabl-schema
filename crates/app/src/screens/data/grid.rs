@@ -202,6 +202,7 @@ impl DataScreen {
                 self.scan = page.scan;
                 self.partial = page.partial;
                 self.read_by = page.index.clone();
+                self.refresh_primary_label();
                 let shift = self.pages.put(page, direction);
                 self.shifted(shift);
                 if let Some(field) = self.want_column.take() {

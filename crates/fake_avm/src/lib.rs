@@ -62,6 +62,8 @@ struct Options {
     faults: Vec<(FaultKind, String)>,
     /// Whether `proutil` is missing, as on a machine with a client only.
     no_proutil: bool,
+    /// Reads a page of filtered rows by the index of a filtered field.
+    index_by_filter: bool,
     /// The wait before each line that the fake writes.
     line_delay: Duration,
     /// Lines that the fake prints at its start before it ends with code 2,
@@ -98,6 +100,7 @@ fn options(args: &[String]) -> Options {
             "--state" => options.state = next(),
             "--fault" => options.faults.extend(next().as_deref().and_then(fault)),
             "--no-proutil" => options.no_proutil = true,
+            "--index-by-filter" => options.index_by_filter = true,
             "--line-delay" => {
                 let millis = next().and_then(|n| n.parse().ok()).unwrap_or(0);
                 options.line_delay = Duration::from_millis(millis);
@@ -158,6 +161,7 @@ fn open(options: &Options) -> Result<Option<Database>, String> {
         let text = std::fs::read_to_string(path).map_err(|error| format!("** {path}: {error}"))?;
         database.insert_text(&text)?;
     }
+    database.index_by_filter = options.index_by_filter;
     Ok(Some(database))
 }
 

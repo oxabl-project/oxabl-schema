@@ -47,7 +47,7 @@ Point at a chart, or move with the `Left` and `Right` keys, to read one point. C
 
 Below the charts:
 
-- **Area fill**: how full each storage area is.
+- **Area fill**: how full each storage area is. An area whose last extent is variable shows **grows**: it takes more disk space as it fills, so it has no fixed limit. Its forecast says that the area grows, not when it fills up.
 - **Busiest tables** and **Busiest indexes**, by reads.
 - **Reads by table**: a strip with one mark per table. Darker is busier. An outline marks a table that the server does not measure.
 - The number of sessions that wait for a record lock now.
