@@ -32,7 +32,7 @@ FUNCTION storageWords RETURNS CHARACTER (INPUT pcKind AS CHARACTER, INPUT pcTabl
 
     IF pcKind = "ACTIVATE" THEN DO:
         cPrimary = IF plOnline THEN primaryIndex(pcTable) ELSE "".
-        IF NOT isObjectName(cPrimary) THEN cPrimary = "".
+        IF NOT isObjectName(cPrimary) OR NOT shellSafe(cPrimary) THEN cPrimary = "".
         RETURN "idxactivate " + shellWord(pcTable + "." + pcIndex)
              + (IF cPrimary <> "" AND cPrimary <> pcIndex THEN " useindex " + shellWord(cPrimary) ELSE "").
     END.
