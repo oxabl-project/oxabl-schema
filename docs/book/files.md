@@ -28,9 +28,10 @@ A version stores only what changed since the one before. An object that did not 
 
 The app saves your working copy two seconds after each change. When the disk is full, a network drive is gone or the file cannot be written, the save fails and nothing in the file is harmed.
 
-- The app tries again every two seconds, so freeing space or bringing the drive back is enough.
-- To keep your changes another way, export the working copy as a `.df` file.
+- A red line under the title bar says so and stays until a save works. The app tries again every two seconds, so freeing space or bringing the drive back is enough.
+- To keep your changes another way, choose **Export .df** on that line to write the working copy as a `.df` file.
 - **Close project** and opening another project are refused first, with the reason. Choose it again to go on without the changes that were not saved.
+- Quitting asks first too.
 
 ## Share a schema
 

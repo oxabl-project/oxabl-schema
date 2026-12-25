@@ -4,6 +4,7 @@ use std::rc::Rc;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
@@ -12,7 +13,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, PathPromptOptions,
     Role, SharedString, Subscription, Window, div, px,
 };
-use oxabl_schema_api::{Command, ConnectionState};
+use oxabl_schema_api::{Command, ConnectionState, VersionRef};
 use oxabl_schema_engine::Client;
 
 use crate::Options;
@@ -562,6 +563,10 @@ impl Shell {
     /// Quits, after a question when an apply changes a database now.
     fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let applying = (self.screens.migration.as_ref()).is_some_and(|m| m.read(cx).applying());
+        if !applying && self.save_failed(cx).is_some() {
+            ask_quit_unsaved(window, cx);
+            return;
+        }
         if !applying {
             cx.quit();
             return;
@@ -573,6 +578,67 @@ impl Shell {
             "Quit",
             |cx: &mut App| cx.quit(),
         );
+    }
+
+    /// Why the working copy could not be saved, while that lasts.
+    fn save_failed(&self, cx: &App) -> Option<String> {
+        self.session.read(cx).project.as_ref()?.save_failed.clone()
+    }
+
+    /// Asks for a place and writes the working copy there as a `.df` file.
+    fn export_working_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = std::env::current_dir().unwrap_or_default();
+        let path = cx.prompt_for_new_path(&directory, Some("working-copy.df"));
+        let session = self.session.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let path = path.to_string_lossy().into_owned();
+            let command = Command::ExportDf {
+                version: VersionRef::Draft,
+                path: path.clone(),
+            };
+            session.update(cx, |session, cx| {
+                session.send(command, cx, move |session, _, cx| {
+                    session.announce(format!("Saved {path}."), cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn save_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let failed = self.save_failed(cx)?;
+        let look = *Look::global(cx);
+        let text = SharedString::from(format!(
+            "Your changes are not saved. {failed} The app keeps trying."
+        ));
+        Some(
+            div()
+                .id("save-failed")
+                .test_support()
+                .role(Role::Alert)
+                .aria_label(text.clone())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(look.grid(3))
+                .px(look.grid(3))
+                .py(look.grid(1))
+                .text_sm()
+                .text_color(look.c(|p| p.removed))
+                .bg(look.c(|p| p.surface))
+                .border_b_1()
+                .border_color(look.c(|p| p.removed))
+                .child(div().flex_1().child(text))
+                .child(
+                    Button::new("save-failed-export")
+                        .label("Export .df")
+                        .small()
+                        .on_click(cx.listener(|this, _, w, cx| this.export_working_copy(w, cx))),
+                ),
+        )
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1190,6 +1256,7 @@ impl Render for Shell {
             }
         }))
         .child(self.title_bar(cx))
+        .children(self.save_banner(cx))
         .child(
             div()
                 .flex_1()
@@ -1230,4 +1297,26 @@ impl Render for Shell {
             )
         })
     }
+}
+
+/// Asks before a quit loses the changes that could not be saved.
+fn ask_quit_unsaved(window: &mut Window, cx: &mut Context<Shell>) {
+    window.open_dialog(cx, |dialog, _, cx| {
+        let look = *Look::global(cx);
+        dialog
+            .title("Quit without your changes?")
+            .w(look.grid(120))
+            .child(div().text_sm().child(
+                "Your changes could not be saved. Export the working copy as a .df file first, or quit and lose them.",
+            ))
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| b.label("Keep open").ghost()))
+                    .child(DialogAction::new().child(Button::new("quit-unsaved").label("Quit").danger())),
+            )
+            .on_ok(|_, _, cx| {
+                cx.quit();
+                true
+            })
+    });
 }
