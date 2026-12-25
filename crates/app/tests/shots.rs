@@ -379,7 +379,15 @@ fn folders_part(run: &mut Run) {
         run.dark(true);
         run.shot(handle, &format!("settings-folders-dark-{tag}"));
         run.dark(false);
-        run.act(handle, |window, cx| window.click("mcp-on", cx));
+        run.act(handle, |window, cx| {
+            window.scroll(
+                "settings",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(4000.))),
+                cx,
+            );
+            window.render_frame(cx);
+            window.click("mcp-on", cx);
+        });
         run.settle();
     }
 }
