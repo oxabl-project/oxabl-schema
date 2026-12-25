@@ -1,8 +1,13 @@
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::StoreError;
+
+/// Windows can hold the lock of a program for a moment after it ended.
+const LOCK_ATTEMPTS: u32 = 20;
+const LOCK_RETRY: Duration = Duration::from_millis(50);
 
 /// The file under a store, so that a simulated disk can stand in.
 pub trait Disk: Send {
@@ -209,13 +214,19 @@ fn short() -> StoreError {
 }
 
 fn lock(file: &File) -> Result<(), StoreError> {
-    match file.try_lock() {
-        Ok(()) => Ok(()),
-        Err(std::fs::TryLockError::WouldBlock) => Err(StoreError::Locked),
-        Err(std::fs::TryLockError::Error(error)) => {
-            Err(io_error("Could not lock the project file", &error))
+    for attempt in 0..LOCK_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(LOCK_RETRY);
+        }
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(std::fs::TryLockError::Error(error)) => {
+                return Err(io_error("Could not lock the project file", &error));
+            }
         }
     }
+    Err(StoreError::Locked)
 }
 
 #[cfg(unix)]

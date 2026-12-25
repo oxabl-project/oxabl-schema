@@ -75,6 +75,21 @@ fn a_second_open_is_refused() {
 }
 
 #[test]
+fn an_open_waits_for_a_program_that_is_ending() {
+    let (_directory, path) = project();
+    two_versions(&path);
+    let store = open(&path).must("the project opens");
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(store);
+        });
+        let next = open(&path).must("the project opens after the first program ends");
+        assert_eq!(next.head(), Some(VersionId(2)));
+    });
+}
+
+#[test]
 fn other_files_are_refused() {
     let (directory, path) = project();
     std::fs::write(&path, SPORTS).must("a file");
