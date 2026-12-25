@@ -18,7 +18,7 @@ use oxabl_schema_mcp::Permissions;
 use crate::actions::{UseDark, UseLight, UseSystem, ZoomIn, ZoomOut, ZoomReset};
 use crate::mcp::Mcp;
 use crate::screens::connect;
-use crate::session::Session;
+use crate::session::{Session, failure_parts};
 use crate::settings::Prefs;
 use crate::theme::{self, Appearance, Contrast, Look};
 use crate::widgets::{caption, icon_button, quiet};
@@ -383,16 +383,25 @@ impl SettingsScreen {
         let look = *Look::global(cx);
         let session = self.session.read(cx);
         let connections = session.connections.clone();
-        let current = match &session.connection {
-            ConnectionState::Connected { name, .. } | ConnectionState::Connecting { name } => {
-                Some(name.clone())
-            }
-            _ => None,
-        };
+        let state = session.connection.clone();
+        let lost = session.is_lost();
+        let last_failure = session.last_failure.clone();
         let rows: Vec<AnyElement> = connections
             .into_iter()
             .enumerate()
-            .map(|(i, c)| self.connection_row(i, c, current.as_deref(), cx))
+            .map(|(i, c)| {
+                let state = match (row_state(&state, lost, &c.name), &last_failure) {
+                    (RowState::Idle, Some((name, message))) if *name == c.name => {
+                        RowState::Failed(failure_parts(message).0.to_string())
+                    }
+                    (state, _) => state,
+                };
+                let row = Row {
+                    state,
+                    connection: c,
+                };
+                self.connection_row(i, row, cx)
+            })
             .collect();
         let session = self.session.clone();
         section("settings-connections", "Connections", cx)
@@ -425,24 +434,22 @@ impl SettingsScreen {
             .into_any_element()
     }
 
-    fn connection_row(
-        &self,
-        index: usize,
-        connection: Connection,
-        current: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn connection_row(&self, index: usize, row: Row, cx: &mut Context<Self>) -> AnyElement {
         let look = *Look::global(cx);
-        let connected = current == Some(connection.name.as_str());
+        let Row { connection, state } = row;
+        let connected = matches!(state, RowState::Connected | RowState::Connecting);
         let access = match connection.access {
             Access::ReadOnly => "Read-only",
             Access::Develop => "Develop",
         };
-        let detail = if connected {
-            format!("{access} · connected")
-        } else {
-            access.to_string()
+        let detail = match &state {
+            RowState::Idle => access.to_string(),
+            RowState::Connecting => format!("{access} · connecting…"),
+            RowState::Connected => format!("{access} · connected"),
+            RowState::Lost(why) => format!("{access} · lost: {why}"),
+            RowState::Failed(why) => format!("{access} · could not connect: {why}"),
         };
+        let failed = matches!(state, RowState::Lost(_) | RowState::Failed(_));
         let id = |what: &str| {
             ElementId::NamedInteger(
                 SharedString::from(format!("connection-{what}")),
@@ -476,8 +483,16 @@ impl SettingsScreen {
                     )
                     .child(
                         div()
+                            .id(id("detail"))
+                            .test_support()
+                            .role(Role::Label)
+                            .aria_label(SharedString::from(detail.clone()))
                             .text_xs()
-                            .text_color(look.c(|p| p.text_muted))
+                            .text_color(if failed {
+                                look.c(|p| p.removed)
+                            } else {
+                                look.c(|p| p.text_muted)
+                            })
                             .child(SharedString::from(detail)),
                     ),
             )
@@ -511,13 +526,7 @@ impl SettingsScreen {
                     if connected {
                         s.disconnect(cx);
                     } else {
-                        s.send(
-                            oxabl_schema_api::Command::Connect { name },
-                            cx,
-                            |s, _, cx| {
-                                s.load_connections(cx);
-                            },
-                        );
+                        s.connect(name, cx);
                     }
                 });
             }));
@@ -543,6 +552,37 @@ impl SettingsScreen {
             edit.into_any_element(),
             remove.into_any_element(),
         ]
+    }
+}
+
+/// A saved connection and how it stands.
+struct Row {
+    connection: Connection,
+    state: RowState,
+}
+
+enum RowState {
+    Idle,
+    Connecting,
+    Connected,
+    /// It worked, then failed; the plain sentence of the failure.
+    Lost(String),
+    Failed(String),
+}
+
+fn row_state(state: &ConnectionState, lost: bool, name: &str) -> RowState {
+    match state {
+        ConnectionState::Connected { name: n, .. } if n == name => RowState::Connected,
+        ConnectionState::Connecting { name: n } if n == name => RowState::Connecting,
+        ConnectionState::Failed { name: n, message } if n == name => {
+            let why = failure_parts(message).0.to_string();
+            if lost {
+                RowState::Lost(why)
+            } else {
+                RowState::Failed(why)
+            }
+        }
+        _ => RowState::Idle,
     }
 }
 

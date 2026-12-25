@@ -10,11 +10,12 @@ use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Hsla, Pixels, Role, SharedString, Window, canvas, div,
     fill, outline, point, px, size,
 };
-use oxabl_schema_api::{Forecast, Telemetry};
+use oxabl_schema_api::{ConnectionState, Forecast, Telemetry};
 
 use super::HealthScreen;
 use super::series::{self, RATES, Ranked};
 use crate::actions::OpenConnect;
+use crate::session::failure_parts;
 use crate::theme::Look;
 use crate::widgets::{caption, count, quiet};
 
@@ -287,22 +288,7 @@ impl HealthScreen {
     /// What to do next when the page cannot measure everything, in one line.
     fn next_step(&self, connected: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = *Look::global(cx);
-        let (text, connect) = if connected {
-            (self.unmeasured(), false)
-        } else if self.history.is_empty() {
-            (
-                Some("Not connected. Connect to a database to measure it.".to_string()),
-                true,
-            )
-        } else {
-            (
-                Some(
-                    "Not connected. These are the stored measurements; connect to measure again."
-                        .to_string(),
-                ),
-                true,
-            )
-        };
+        let (text, button) = self.next_text(connected, cx);
         let text = text
             .unwrap_or_else(|| "Measuring every 5 seconds while this page is open.".to_string());
         div()
@@ -319,18 +305,58 @@ impl HealthScreen {
                     .text_color(look.c(|p| p.text_muted))
                     .child(SharedString::from(text)),
             )
-            .when(connect, |d| {
-                d.child(
-                    Button::new("health-connect")
-                        .small()
-                        .outline()
-                        .label("Connect…")
-                        .accessibility_label("Connect to a database")
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(OpenConnect), cx)
-                        }),
+            .children(button.map(|next| self.next_button(next, cx)))
+    }
+
+    fn next_text(&self, connected: bool, cx: &App) -> (Option<String>, Option<Next>) {
+        let session = self.session.read(cx);
+        if let ConnectionState::Failed { message, .. } = &session.connection {
+            let why = failure_parts(message).0;
+            return if session.is_lost() {
+                (
+                    Some(format!("Lost the connection. {why}")),
+                    Some(Next::Reconnect),
                 )
-            })
+            } else {
+                (Some(format!("Could not connect. {why}")), Some(Next::Retry))
+            };
+        }
+        if connected {
+            return match &self.measure_failed {
+                Some(why) => (
+                    Some(format!("Could not measure. {why}")),
+                    Some(Next::Measure),
+                ),
+                None => (self.unmeasured(), None),
+            };
+        }
+        let text = if self.history.is_empty() {
+            "Not connected. Connect to a database to measure it."
+        } else {
+            "Not connected. These are the stored measurements; connect to measure again."
+        };
+        (Some(text.to_string()), Some(Next::Connect))
+    }
+
+    fn next_button(&self, next: Next, cx: &mut Context<Self>) -> Button {
+        let (label, name) = match next {
+            Next::Connect => ("Connect…", "Connect to a database"),
+            Next::Reconnect => ("Reconnect", "Connect to the database again"),
+            Next::Retry => ("Retry", "Try to connect again"),
+            Next::Measure => ("Retry", "Measure again"),
+        };
+        Button::new("health-connect")
+            .small()
+            .outline()
+            .label(label)
+            .accessibility_label(name)
+            .on_click(cx.listener(move |this, _, window, cx| match next {
+                Next::Connect => window.dispatch_action(Box::new(OpenConnect), cx),
+                Next::Reconnect | Next::Retry => {
+                    this.session.update(cx, |s, cx| s.reconnect(cx));
+                }
+                Next::Measure => this.measure(cx),
+            }))
     }
 
     /// The server parameter to raise when tables or indexes are out of its measured range.
@@ -403,4 +429,13 @@ impl HealthScreen {
             .child(self.forecasts_part(cx))
             .into_any_element()
     }
+}
+
+/// What the button beside the next step does.
+#[derive(Debug, Clone, Copy)]
+enum Next {
+    Connect,
+    Reconnect,
+    Retry,
+    Measure,
 }

@@ -27,7 +27,7 @@ use crate::screens::schema::SchemaScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::versions::VersionsScreen;
 use crate::screens::{Screen, connect, start};
-use crate::session::{SLOW, Session, SessionEvent, Show};
+use crate::session::{SLOW, Session, SessionEvent, Show, failure_parts};
 use crate::settings::Prefs;
 use crate::theme::{self, Appearance, Look, SCALE_MAX, SCALE_MIN, SCALE_STEP};
 use crate::widgets::palette::{Palette, PaletteEvent};
@@ -176,8 +176,45 @@ impl Shell {
     ) {
         match event {
             SessionEvent::Failed(failure) => {
-                self.alert = failure.message.clone().into();
-                window.push_notification(Notification::error(failure.message.clone()), cx);
+                let (summary, details) = failure_parts(&failure.message);
+                self.alert = SharedString::from(summary.to_string());
+                let mut note = Notification::error(summary.to_string());
+                if let Some(details) = details.map(str::to_string) {
+                    note = note.action(move |_, _, _| {
+                        let details = details.clone();
+                        Button::new("copy-details")
+                            .label("Copy details")
+                            .small()
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                    details.clone(),
+                                ));
+                            })
+                    });
+                }
+                window.push_notification(note, cx);
+            }
+            SessionEvent::FailedRetry(failure, command) => {
+                let (summary, _) = failure_parts(&failure.message);
+                self.alert = SharedString::from(summary.to_string());
+                let session = self.session.downgrade();
+                let command = command.clone();
+                let note = Notification::error(summary.to_string()).action(move |_, _, _| {
+                    let session = session.clone();
+                    let command = command.clone();
+                    Button::new("retry")
+                        .label("Retry")
+                        .small()
+                        .on_click(move |_, _, cx| {
+                            let command = command.clone();
+                            session
+                                .update(cx, |s, cx| {
+                                    s.send_retry(command, cx, |s, _, cx| s.refresh(cx))
+                                })
+                                .ok();
+                        })
+                });
+                window.push_notification(note, cx);
             }
             SessionEvent::Opened => {
                 self.screen = Screen::Schema;
@@ -199,7 +236,9 @@ impl Shell {
     fn announce_connection(&mut self, cx: &App) {
         let text = match &self.session.read(cx).connection {
             ConnectionState::Connected { name, .. } => Some(format!("Connected to {name}.")),
-            ConnectionState::Failed { name, message } => Some(format!("{name} failed: {message}")),
+            ConnectionState::Failed { name, message } => {
+                Some(format!("{name} failed: {}", failure_parts(message).0))
+            }
             ConnectionState::Disconnected | ConnectionState::Connecting { .. } => None,
         };
         if text != self.connection_seen {
@@ -393,7 +432,7 @@ impl Shell {
                         },
                         cx,
                         |s, _, cx| {
-                            s.send(Command::ImportDatabase, cx, |s, _, cx| s.refresh(cx));
+                            s.send_retry(Command::ImportDatabase, cx, |s, _, cx| s.refresh(cx));
                             s.refresh(cx);
                         },
                     );
@@ -719,6 +758,26 @@ impl Shell {
         }))
     }
 
+    fn register_table_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
+        root.on_action(
+            cx.listener(|this, _: &GoBack, w, cx| this.with_schema(w, cx, SchemaScreen::go_back)),
+        )
+        .on_action(cx.listener(|this, _: &GoForward, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::go_forward)
+        }))
+        .on_action(cx.listener(|this, _: &GoOverview, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::go_overview)
+        }))
+        .on_action(
+            cx.listener(|this, _: &CopyFind, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::copy_find)
+            }),
+        )
+        .on_action(cx.listener(|this, _: &CopyForEach, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::copy_for_each)
+        }))
+    }
+
     fn register_view_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
         root.on_action(cx.listener(|this, _: &ZoomIn, w, cx| {
             this.set_look(
@@ -762,13 +821,26 @@ impl Shell {
         .on_action(cx.listener(|this, _: &GoSettings, w, cx| this.go(Screen::Settings, w, cx)))
         .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
         .on_action(cx.listener(|this, _: &Dismiss, w, cx| this.dismiss(w, cx)))
-        .on_action(cx.listener(|this, _: &OpenConnect, w, cx| {
-            connect::open(this.session.clone(), None, w, cx);
-        }))
+        .on_action(cx.listener(|this, _: &OpenConnect, w, cx| this.open_connect(w, cx)))
         .on_action(cx.listener(|this, _: &ToggleGuide, w, cx| this.toggle_guide(w, cx)))
         .on_action(cx.listener(|this, _: &DisconnectDatabase, _, cx| {
             this.session.update(cx, |s, cx| s.disconnect(cx));
         }))
+    }
+
+    /// Opens the connection dialog: for the connection that failed, so that
+    /// its failure shows, or for a new one.
+    fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let failed = match &session.connection {
+            ConnectionState::Failed { name, .. } => session
+                .connections
+                .iter()
+                .find(|c| c.name == *name)
+                .cloned(),
+            _ => None,
+        };
+        connect::open(self.session.clone(), failed, window, cx);
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -913,12 +985,6 @@ impl Shell {
                 count(s.index_count)
             )
         });
-        let connection = match &session.connection {
-            ConnectionState::Disconnected => "Not connected".to_string(),
-            ConnectionState::Connecting { name } => format!("Connecting to {name}"),
-            ConnectionState::Connected { name, .. } => format!("Connected to {name}"),
-            ConnectionState::Failed { name, .. } => format!("{name} failed"),
-        };
         let mcp = session.mcp_url.as_ref().map_or("MCP off", |_| "MCP on");
         let busy = session.busy_for().is_some_and(|waited| waited >= SLOW);
         div()
@@ -940,17 +1006,7 @@ impl Shell {
             .children(counts.map(SharedString::from))
             .child(div().flex_1())
             .when(busy, |this| this.child(working(cx)))
-            .child(
-                div()
-                    .id("status-connection")
-                    .test_support()
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(connection.clone()))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(look.c(|p| p.text)))
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenConnect), cx))
-                    .child(SharedString::from(connection)),
-            )
+            .child(self.connection_status(cx))
             .child(
                 div()
                     .id("status-mcp")
@@ -962,6 +1018,60 @@ impl Shell {
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(GoSettings), cx))
                     .child(mcp),
             )
+    }
+}
+
+impl Shell {
+    /// The state of the connection, and a button that connects again after a failure.
+    fn connection_status(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = *Look::global(cx);
+        let session = self.session.read(cx);
+        let connection = match &session.connection {
+            ConnectionState::Disconnected => "Not connected".to_string(),
+            ConnectionState::Connecting { name } => format!("Connecting to {name}…"),
+            ConnectionState::Connected { name, .. } => format!("Connected to {name}"),
+            ConnectionState::Failed { name, .. } if session.is_lost() => format!("Lost {name}"),
+            ConnectionState::Failed { name, .. } => format!("Could not connect to {name}"),
+        };
+        let failed = match &session.connection {
+            ConnectionState::Failed { message, .. } => Some(failure_parts(message).0.to_string()),
+            _ => None,
+        };
+        let again = if session.is_lost() {
+            "Reconnect"
+        } else {
+            "Retry"
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .child(
+                div()
+                    .id("status-connection")
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(connection.clone()))
+                    .aria_description(SharedString::from(failed.clone().unwrap_or_default()))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(look.c(|p| p.text)))
+                    .when(failed.is_some(), |this| {
+                        this.text_color(look.c(|p| p.removed))
+                    })
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenConnect), cx))
+                    .child(SharedString::from(connection)),
+            )
+            .when(failed.is_some(), |this| {
+                this.child(
+                    Button::new("status-reconnect")
+                        .label(again)
+                        .xsmall()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.session.update(cx, |s, cx| s.reconnect(cx));
+                        })),
+                )
+            })
     }
 }
 
@@ -1057,6 +1167,7 @@ impl Render for Shell {
         let root = self.register_actions(root, cx);
         let root = self.register_field_actions(root, cx);
         let root = self.register_view_actions(root, cx);
+        let root = self.register_table_actions(root, cx);
         root.on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
             if let Some(path) = paths.paths().first() {
                 this.open_path(path, window, cx);

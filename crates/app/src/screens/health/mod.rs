@@ -12,7 +12,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, FocusHandle, ListAlignment, ListState, Role, Task, Window, div};
 use oxabl_schema_api::{
-    Command, ConnectionState, Finding, FindingLevel, Forecast, Reply, Telemetry,
+    Command, ConnectionState, FailureKind, Finding, FindingLevel, Forecast, Reply, Telemetry,
 };
 
 use crate::session::Session;
@@ -55,6 +55,8 @@ pub struct HealthScreen {
     /// What the last fix did, for the person to see and undo.
     fixed: Option<Result<String, String>>,
     sampling: bool,
+    /// Why the last measure failed, while the connection still works.
+    measure_failed: Option<String>,
     /// Whether the page was drawn since the last tick; a hidden page is not.
     drawn: bool,
     _tick: Task<()>,
@@ -90,6 +92,7 @@ impl HealthScreen {
             list: ListState::new(0, ListAlignment::Top, gpui_kit::px(200.)),
             fixed: None,
             sampling: false,
+            measure_failed: None,
             drawn: false,
             _tick: tick,
         }
@@ -138,10 +141,30 @@ impl HealthScreen {
         let client = self.session.read(cx).client().clone();
         client.sample(on.then_some(SAMPLE_EVERY));
         if on {
-            self.session.update(cx, |session, cx| {
-                session.send_cancellable(Command::Measure, cx, |_, _, _| {});
-            });
+            self.measure(cx);
         }
+    }
+
+    /// Measures now, and keeps why it failed.
+    pub(crate) fn measure(&mut self, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.send_cancellable(Command::Measure, cx, move |_, answer, cx| {
+                let failed = match answer {
+                    Err(failure) if failure.kind != FailureKind::Cancelled => Some(
+                        crate::session::failure_parts(&failure.message)
+                            .0
+                            .to_string(),
+                    ),
+                    _ => None,
+                };
+                this.update(cx, |screen, cx| {
+                    screen.measure_failed = failed;
+                    cx.notify();
+                })
+                .ok();
+            });
+        });
     }
 
     fn read_findings(&mut self, cx: &mut Context<Self>) {

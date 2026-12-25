@@ -27,10 +27,33 @@ Then:
 2. Under **OpenEdge runs on**, pick **This computer**, **Container**, **Server** or **Command**.
 3. Fill in the fields. The app shows the command it builds below them, before you save.
 4. Pick the **Access**: **Read-only** or **Develop**.
-5. Choose **Test** to try it. The result shows in the dialog, such as "Connected to sports, OpenEdge 12.8, UTF-8". **Stop** ends a test that takes too long.
+5. Choose **Test** to try it. The result shows in the dialog, such as "Connected to sports, OpenEdge 12.8, UTF-8". **Stop** ends a test that takes too long. If it fails, the dialog says what failed and what to do; **Details** shows what OpenEdge printed, and **Copy details** copies it.
 6. Choose **Connect**, or **Save** to keep it for later.
 
 The status bar then shows `Connected to` and the name. Click it to open the dialog again. **Settings** lists every saved connection, with **Connect**, **Disconnect**, **Change** and **Remove**.
+
+When you connect to another saved connection, the one before stays connected until the new one works. If the new one fails, you keep the old one.
+
+## When a connection fails
+
+The status bar always says how the connection stands:
+
+- `Could not connect to` and the name: the connection did not start. **Retry** tries again. Click the name to open the connection with its failure.
+- `Lost` and the name: the connection worked, then ended, for example because the database stopped. **Reconnect** connects again.
+
+**Settings** shows the same next to the connection, and Health offers the same button. A slow answer or a failed read after the connection, such as reading the schema, does not end the connection: the message offers **Retry**.
+
+The message names the cause in one sentence, for example:
+
+- the OpenEdge folder or the program is not on this computer;
+- SSH does not know the key of the host, or refuses the login;
+- there is no container of that name, or it is not running;
+- no database server answers on that host and port;
+- the server on that port serves another database;
+- the database refused the user or the password;
+- OpenEdge did not answer in time.
+
+See [Troubleshooting](troubleshooting.md) for what to do in each case.
 
 ### This computer
 
@@ -43,6 +66,20 @@ Give the name of the **Container**, the **OpenEdge folder** inside it and the pa
 ### Server
 
 Give the **Database** name, the **Host** and the **Port** of the database server, as for a client connection with `-H` and `-S`. OpenEdge must be installed on this computer.
+
+The port is the one that the database broker listens on: the `-S` of `proserve`, such as `20500`, or a service name from the services file. The database name is the name that the server serves, such as `sports`, not a path. The app checks nothing more before it connects: if no server answers there, the message says so.
+
+### A database on another machine over SSH
+
+When OpenEdge runs only on another machine, or in a container there, start the session there with `ssh`. Choose **Command** and type, for example:
+
+```
+ssh -T ana@db1 "docker exec -i -e DLC=/usr/dlc oe-db sh -c 'cd /tmp && F={program}; head -c {program_bytes} > $F && $DLC/bin/_progres -b -db /db/sports -p $F; rm -f $F'"
+```
+
+Without a container, run `_progres` on the machine itself in the same way. The program comes over the standard input, so the machine needs no shared folder.
+
+SSH must log in with a key, without a password. The app adds `-o BatchMode=yes`, so `ssh` never waits for a password that nobody can type. Run `ssh ana@db1` once in a terminal first, to accept the key of the host.
 
 ### Command
 
@@ -60,6 +97,8 @@ For the scratch database of a [simulation](migrations.md), the app starts the sa
 ## User and password
 
 Never type a password into a connection. Put it in an environment variable and give the name of the variable under **Password from variable**, such as `OE_PASSWORD`. The app reads the variable when it connects. The password is never saved, logged or shown in a message. The dialog refuses a password in that field.
+
+When OpenEdge runs on this computer, the app gives the password to it in a parameter file (`-pf`) that only your user may read, and removes the file once the session has started. So the list of processes does not show it. In a container, the command that the dialog builds does the same inside the container. A **Command** that you type yourself, for example over SSH, puts `{env:NAME}` in its words as they are: there, the list of processes of the machine that runs the command shows the password.
 
 ## Read-only or develop
 

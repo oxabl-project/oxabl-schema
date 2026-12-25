@@ -91,9 +91,22 @@ pub enum Show {
     Migration(VersionId),
 }
 
+/// The plain sentence of a failure, and what the runtime printed, if anything.
+#[must_use]
+pub fn failure_parts(message: &str) -> (&str, Option<&str>) {
+    match message.split_once("\n\n") {
+        Some((summary, details)) if !details.trim().is_empty() => (summary.trim(), Some(details)),
+        Some((summary, _)) => (summary.trim(), None),
+        None => (message.trim(), None),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
     Failed(Failure),
+    /// A step after the connect failed, such as reading the schema; the
+    /// command may work when it runs again.
+    FailedRetry(Failure, Command),
     Opened,
     Closed,
     Changed,
@@ -110,6 +123,11 @@ pub struct Session {
     pub table: Option<Rc<TableView>>,
     pub selected: Option<Selected>,
     pub connection: ConnectionState,
+    /// The connection that worked last, so that a failure of it reads as lost.
+    pub last_connected: Option<String>,
+    /// The name and the failure of the last connect that failed, also when
+    /// the connection before it stayed.
+    pub last_failure: Option<(String, String)>,
     /// The address of the MCP server, when it runs.
     pub mcp_url: Option<String>,
     /// The MCP server of the window.
@@ -162,6 +180,8 @@ impl Session {
             table: None,
             selected: None,
             connection: ConnectionState::Disconnected,
+            last_connected: None,
+            last_failure: None,
             mcp_url: None,
             mcp,
             connections: Vec::new(),
@@ -187,6 +207,91 @@ impl Session {
     #[must_use]
     pub fn is_busy(&self) -> bool {
         self.busy > 0
+    }
+
+    fn busy_start(&mut self, cx: &mut Context<Self>) {
+        if self.busy == 0 {
+            self.busy_since = Some(Instant::now());
+            self.stopped = false;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SLOW).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+        self.busy = self.busy.saturating_add(1);
+    }
+
+    fn busy_end(&mut self) {
+        self.busy = self.busy.saturating_sub(1);
+        if self.busy == 0 {
+            self.busy_since = None;
+        }
+    }
+
+    /// Whether the connection failed after it worked.
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        matches!(&self.connection, ConnectionState::Failed { name, .. }
+            if self.last_connected.as_deref() == Some(name.as_str()))
+    }
+
+    fn set_connection(&mut self, state: ConnectionState) {
+        if let ConnectionState::Connected { name, .. } = &state {
+            self.last_connected = Some(name.clone());
+        }
+        self.connection = state;
+    }
+
+    /// Connects to the saved connection `name`. A failure becomes an event.
+    pub fn connect(&mut self, name: String, cx: &mut Context<Self>) {
+        let command = Command::Connect { name: name.clone() };
+        self.send_cancellable(command, cx, move |this, result, cx| {
+            this.connected(&name, result.as_ref().err());
+            this.load_connections(cx);
+            match result {
+                Err(failure) if failure.kind != FailureKind::Cancelled => {
+                    cx.emit(SessionEvent::Failed(failure));
+                }
+                _ => {}
+            }
+        });
+    }
+
+    /// Keeps the failure of a connect to `name`, or forgets it when it worked.
+    pub fn connected(&mut self, name: &str, failure: Option<&Failure>) {
+        match failure {
+            Some(failure) if failure.kind != FailureKind::Cancelled => {
+                self.last_failure = Some((name.to_string(), failure.message.clone()));
+            }
+            Some(_) => {}
+            None => self.last_failure = None,
+        }
+    }
+
+    /// Connects again to the connection that failed.
+    pub fn reconnect(&mut self, cx: &mut Context<Self>) {
+        if let ConnectionState::Failed { name, .. } = &self.connection {
+            let name = name.clone();
+            self.connect(name, cx);
+        }
+    }
+
+    /// Sends a command that may fail for a while, such as a read of the
+    /// database. A failure becomes an event that offers to run it again.
+    pub fn send_retry<F>(&mut self, command: Command, cx: &mut Context<Self>, done: F)
+    where
+        F: FnOnce(&mut Session, Reply, &mut Context<Session>) + 'static,
+    {
+        let again = command.clone();
+        self.try_send(command, cx, move |this, result, cx| match result {
+            Ok(reply) => done(this, reply, cx),
+            Err(failure) if failure.kind == FailureKind::Cancelled => {}
+            Err(failure) if failure.kind == FailureKind::Database => {
+                cx.emit(SessionEvent::FailedRetry(failure, again));
+            }
+            Err(failure) => cx.emit(SessionEvent::Failed(failure)),
+        });
     }
 
     /// Sends a command. `done` runs with the reply; a failure becomes an event.
@@ -239,16 +344,7 @@ impl Session {
         let cancel = self.client.send_with(command, move |answer| {
             sender.send(answer).ok();
         });
-        if self.busy == 0 {
-            self.busy_since = Some(Instant::now());
-            self.stopped = false;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SLOW).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
-            })
-            .detach();
-        }
-        self.busy = self.busy.saturating_add(1);
+        self.busy_start(cx);
         let timer = cx.background_executor().clone();
         let reply = cx.background_spawn(async move {
             for _ in 0..REPLY_POLLS_MAX {
@@ -263,10 +359,7 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let result = reply.await;
             this.update(cx, |this, cx| {
-                this.busy = this.busy.saturating_sub(1);
-                if this.busy == 0 {
-                    this.busy_since = None;
-                }
+                this.busy_end();
                 done(this, result, cx);
                 cx.notify();
             })
@@ -286,7 +379,7 @@ impl Session {
         });
         self.send(Command::ConnectionState, cx, |this, reply, cx| {
             if let Reply::ConnectionState(state) = reply {
-                this.connection = state;
+                this.set_connection(state);
                 cx.emit(SessionEvent::Changed);
             }
         });
@@ -310,12 +403,12 @@ impl Session {
         F: FnOnce(&mut Session, Result<Reply, Failure>, &mut Context<Session>) + 'static,
     {
         let pending = self.client.send(command);
-        self.busy = self.busy.saturating_add(1);
+        self.busy_start(cx);
         let reply = cx.background_spawn(async move { pending.wait() });
         cx.spawn(async move |this, cx| {
             let result = reply.await;
             this.update(cx, |this, cx| {
-                this.busy = this.busy.saturating_sub(1);
+                this.busy_end();
                 done(this, result, cx);
                 cx.notify();
             })
@@ -553,7 +646,7 @@ impl Session {
         if connection {
             self.send(Command::ConnectionState, cx, |this, reply, cx| {
                 if let Reply::ConnectionState(state) = reply {
-                    this.connection = state;
+                    this.set_connection(state);
                     cx.emit(SessionEvent::Changed);
                 }
             });
