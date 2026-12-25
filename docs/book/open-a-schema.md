@@ -44,6 +44,8 @@ Nothing is lost: `Ctrl+Z` brings the old working copy back. See [Edit](edit.md).
 
 Open **Versions**, pick a version and choose **Export .df**. The app writes the file in the code page that the schema came with. See [Versions and tags](versions.md).
 
+An export never replaces a project: the app refuses a name that ends in `.oxs` and any file that is a project, also through a link. The app reads only plain files, so a version from a file cannot name a pipe or a device.
+
 ## Close a project
 
 Choose **Close project** in the command palette. The app saves the working copy first.

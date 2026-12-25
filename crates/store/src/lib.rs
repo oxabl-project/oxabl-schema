@@ -21,6 +21,7 @@ use oxabl_schema_image::{Image, Object, ObjectKey};
 
 pub use disk::{Disk, FileDisk, MemoryDisk};
 pub use file::{FileShelf, FileStore, read_bytes};
+pub use scan::is_project;
 
 /// How much a project file keeps of what grows without end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

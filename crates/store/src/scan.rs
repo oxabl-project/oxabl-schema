@@ -11,6 +11,12 @@ const MAGIC: [u8; 8] = *b"OXSCHEMA";
 const FORMAT: u32 = 1;
 const SEARCH_CHUNK_BYTES: usize = 1024 * 1024;
 
+/// Whether bytes are the start of a project file.
+#[must_use]
+pub fn is_project(start: &[u8]) -> bool {
+    start.starts_with(&MAGIC)
+}
+
 pub(crate) fn header() -> Vec<u8> {
     let mut bytes = MAGIC.to_vec();
     bytes.extend_from_slice(&FORMAT.to_le_bytes());

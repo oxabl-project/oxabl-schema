@@ -47,6 +47,48 @@ fn io_text(path: &Path, error: &std::io::Error) -> String {
     format!("{}: {error}", path.display())
 }
 
+/// Refuses a path that names a project file, by its name or by its bytes, so
+/// that an export cannot put a `.df` file in the place of a project.
+fn refuse_project(path: &Path) -> Result<(), String> {
+    let named = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("oxs"));
+    let project = || format!("{} is a project file. Choose another file.", path.display());
+    if named {
+        return Err(project());
+    }
+    match std::fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(io_text(path, &error)),
+    }
+    let mut start = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(16).read_to_end(&mut start))
+        .map_err(|e| io_text(path, &e))?;
+    if oxabl_schema_store::is_project(&start) {
+        return Err(project());
+    }
+    Ok(())
+}
+
+/// Opens a file to read only when it is a regular file, so that a pipe or a
+/// device cannot keep the engine waiting.
+fn open_regular(path: &Path) -> Result<std::fs::File, String> {
+    let not_a_file = || format!("{} is not a file.", path.display());
+    let metadata = std::fs::metadata(path).map_err(|e| io_text(path, &e))?;
+    if !metadata.is_file() {
+        return Err(not_a_file());
+    }
+    let file = std::fs::File::open(path).map_err(|e| io_text(path, &e))?;
+    let opened = file.metadata().map_err(|e| io_text(path, &e))?;
+    if !opened.is_file() {
+        return Err(not_a_file());
+    }
+    Ok(file)
+}
+
 /// Writes a file beside `path`, then moves it over `path`.
 fn write_whole(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -55,8 +97,14 @@ fn write_whole(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".new");
     let temporary = PathBuf::from(temporary);
+    match std::fs::remove_file(&temporary) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(io_text(&temporary, &error));
+        }
+        _ => {}
+    }
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     if private {
         use std::os::unix::fs::OpenOptionsExt;
@@ -89,7 +137,7 @@ impl World for RealWorld {
     }
 
     fn read(&self, path: &Path) -> Result<Vec<u8>, String> {
-        let file = std::fs::File::open(path).map_err(|e| io_text(path, &e))?;
+        let file = open_regular(path)?;
         let mut bytes = Vec::new();
         file.take(READ_BYTES_MAX + 1)
             .read_to_end(&mut bytes)
@@ -101,6 +149,7 @@ impl World for RealWorld {
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        refuse_project(path)?;
         write_whole(path, bytes, false)
     }
 
