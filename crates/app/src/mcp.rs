@@ -82,6 +82,7 @@ impl Mcp {
                 match result {
                     Ok((server, token)) => {
                         server.set_permissions(this.permissions);
+                        server.set_folders(this.folders.clone());
                         this.url = Some(server.url());
                         this.token = Some(token);
                         this.server = Some(server);

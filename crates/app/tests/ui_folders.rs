@@ -322,3 +322,42 @@ fn the_folders_in_the_settings_are_allowed_when_the_server_starts(cx: &mut TestA
     assert!(worked, "{said}");
     assert!(world.get(&target.display().to_string()).is_some());
 }
+
+#[gpui_kit::test]
+fn a_folder_removed_while_the_server_starts_is_not_allowed(cx: &mut TestAppContext) {
+    let base = folder("starting");
+    let settings = base.join("settings.json");
+    let allowed = oxabl_schema_mcp::real_path(&base)
+        .unwrap_or_else(|error| panic!("a real folder: {error}"))
+        .join("allowed");
+    std::fs::create_dir_all(&allowed).unwrap_or_else(|error| panic!("a folder: {error}"));
+    let text = json!({ "mcp_allow": "edit", "mcp_folders": [allowed.display().to_string()] });
+    std::fs::write(&settings, text.to_string())
+        .unwrap_or_else(|error| panic!("the settings: {error}"));
+
+    let (handle, shell, _world) = open(cx, &settings);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Customer").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        window.click(SharedString::from("go-settings"), cx);
+    });
+    let mcp = cx.update(|cx| shell.read(cx).session().read(cx).mcp.clone());
+    cx.update_window(handle, |_, window, cx| {
+        window.click(SharedString::from("mcp-on"), cx);
+        mcp.update(cx, |mcp, cx| mcp.set_folders(Vec::new(), cx));
+    })
+    .unwrap_or_else(|error| panic!("the window is open: {error}"));
+    wait_until(cx, handle, "the server", |window, _| {
+        label(window, "mcp-url").starts_with("http://127.0.0.1:")
+    });
+    let (address, token) = cx.update(|cx| {
+        let mcp = mcp.read(cx);
+        (
+            mcp.url.clone().unwrap_or_default(),
+            mcp.token.clone().unwrap_or_default(),
+        )
+    });
+    let (worked, said) = export(&address, &token, &allowed.join("out.df"));
+    assert!(!worked && said.contains("Settings"), "{said}");
+}
