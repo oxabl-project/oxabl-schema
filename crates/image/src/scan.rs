@@ -693,7 +693,7 @@ mod tests {
             "  /* a\ncomment */ CAN-WRITE \"x\"\n",
             "  # a comment\n  LABEL-SA \"R\"\n",
             "  LABEL \"a \"\"quoted\"\" word\" VALMSG-SA \"R\"\n",
-            "  LABEL a/b VALMSG-SA \"R\"\n",
+            "  LABEL a/b /c VALMSG-SA \"R\"\n",
             "  LABEL-SA \"*\"\n",
             "  CAN-READ \"*\" ,\n",
             "  LABEL \"x\" ADD\n  CAN-WRITE \"y\"\n",
@@ -715,12 +715,7 @@ mod tests {
         ] {
             assert!(!agrees(&before_sequences(&insert), true), "{insert}");
         }
-        let later = "UPDATE TABLE \"Customer\"\n  CAN-READ \"x\"\n\n";
-        let dotted = after_table("  LABEL x.y\n").replacen(
-            "ADD SEQUENCE",
-            &format!("{later}ADD SEQUENCE"),
-            1,
-        );
+        let dotted = before_sequences("UPDATE TABLE \"Customer\" .\n  CAN-READ \"x\"\n\n");
         assert!(!agrees(&dotted, true));
     }
 
@@ -742,6 +737,7 @@ mod tests {
             format!("{FIELD}\n  CAN-WRITE \"admin\"\n  CAN-WRITE \"*\"\n\n"),
             "UPDATE FIELD \"Name\" OF Customer\n  NOT-CASE-SENSITIVE\n\n".to_string(),
             "UPDATE TABLE Customer\n  CAN-WRITE \"x\"\n\n".to_string(),
+            "UPDATE FIELD \"Name\" AS \"x\" OF \"Customer\"\n  NOT-CASE-SENSITIVE\n\n".to_string(),
             "CHANGE TABLE \"Customer\"\n  CAN-WRITE \"x\"\n\n".to_string(),
             "RENAME FIELD \"Name\" OF \"Customer\" TO \"Other\"\n\n".to_string(),
             "ADD TABLE\n\n".to_string(),
@@ -824,11 +820,13 @@ mod tests {
         assert!(agrees(&plain, true));
         let late = format!("{plain}UPDATE TABLE \"t15999\"\n  CAN-DUMP \"x\"\n");
         assert!(!agrees(&late, true));
-        let ended = format!(
-            "{}.\nADD TABLE \"t3\"\n  CAN-DUMP \"x\"\n{}",
-            tables(0, 10),
-            tables(10, 16_000)
-        );
+        let ghosts: String = (0..2_000)
+            .map(|number| format!("UPDATE TABLE \"ghost{number}\"\n  CAN-WRITE \"x\"\n\n"))
+            .collect();
+        assert!(agrees(&format!("{plain}{ghosts}"), true));
+        let after = "ADD TABLE \"t3\"\n  CAN-DUMP \"x\"\n".repeat(80_000);
+        let ended = format!("{}.\n{after}", tables(0, 10));
+        assert!(ended.len() > 2 * super::PIECE_BYTES_MIN);
         assert!(agrees(&ended, true));
         let fake = "\nADD TABLE \"\"t5\"\"\n  CAN-WRITE \"\"x\"\"".repeat(80_000);
         let across = format!(
