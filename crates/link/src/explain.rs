@@ -96,7 +96,8 @@ fn container(words: &[String]) -> Option<String> {
 
 fn option(words: &[String], name: &str) -> Option<String> {
     let at = words.iter().position(|word| word == name)?;
-    words.get(at + 1).cloned()
+    let value = words.get(at + 1)?.trim_end_matches(['.', ',']);
+    Some(value.to_string())
 }
 
 fn parts(argv: &[String]) -> Parts {

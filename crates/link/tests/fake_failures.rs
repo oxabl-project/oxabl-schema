@@ -128,13 +128,10 @@ fn a_missing_program_or_folder_is_named() {
         start_failure(&program),
         "The program oxs-no-such-program is not on this computer. Install it, or check the command."
     );
+    let shop = folder("nowhere").join("shop").display().to_string();
     let database = Connection {
         name: "missing".into(),
-        command: vec![
-            named("dlc/bin/_progres"),
-            "-db".into(),
-            "/oxs-nowhere/shop".into(),
-        ],
+        command: vec![named("dlc/bin/_progres"), "-db".into(), shop],
         ..Connection::default()
     };
     let text = start_failure(&database);
