@@ -192,3 +192,47 @@ fn a_project_whose_last_change_was_cut_says_so() {
     let said = opened.repaired.must();
     assert!(said.contains("cut-at-"), "{said}");
 }
+
+#[test]
+fn an_export_leaves_every_other_file_alone() {
+    let directory = folder("beside");
+    let df = directory.join("sports.df");
+    std::fs::write(&df, SPORTS).must();
+    let app = real_client();
+    app.call(Command::CreateProject {
+        path: text(&directory.join("shop.oxs")),
+        df: Some(text(&df)),
+    })
+    .must();
+    let notes = directory.join("notes");
+    let theirs = [
+        directory.join("notes.new"),
+        directory.join(".notes.new"),
+        directory.join("notes.tmp"),
+    ];
+    for path in &theirs {
+        std::fs::write(path, b"mine").must();
+    }
+    for count in 0..8 {
+        let left = format!(".notes.{}-{count}.oxs-tmp", std::process::id());
+        std::fs::write(directory.join(left), b"left by a crash").must();
+    }
+    let before = |directory: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(directory)
+            .must()
+            .map(|entry| entry.must().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let listed = before(&directory);
+    app.call(export(&notes)).must();
+    app.call(export(&notes)).must();
+    for path in &theirs {
+        assert_eq!(std::fs::read(path).must(), b"mine", "{}", path.display());
+    }
+    let mut after = before(&directory);
+    after.retain(|name| name != "notes");
+    assert_eq!(after, listed);
+    assert!(std::fs::read(&notes).must().starts_with(b"ADD"));
+}

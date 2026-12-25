@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use oxabl_schema_api::Connection;
@@ -89,20 +90,14 @@ fn open_regular(path: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
-/// Writes a file beside `path`, then moves it over `path`.
-fn write_whole(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| io_text(parent, &e))?;
-    }
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".new");
-    let temporary = PathBuf::from(temporary);
-    match std::fs::remove_file(&temporary) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(io_text(&temporary, &error));
-        }
-        _ => {}
-    }
+/// How many temporary names a write tries beside its file.
+const TEMPORARY_NAMES_MAX: u32 = 64;
+
+static TEMPORARY_COUNT: AtomicU32 = AtomicU32::new(0);
+
+/// Makes a new file beside `path` under a name of the app's own.
+fn temporary_beside(path: &Path, private: bool) -> Result<(PathBuf, std::fs::File), String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -112,14 +107,39 @@ fn write_whole(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
     }
     #[cfg(not(unix))]
     let _ = private;
-    let mut file = options
-        .open(&temporary)
-        .map_err(|e| io_text(&temporary, &e))?;
-    file.write_all(bytes)
+    for _ in 0..TEMPORARY_NAMES_MAX {
+        let count = TEMPORARY_COUNT.fetch_add(1, Ordering::Relaxed);
+        let temporary =
+            path.with_file_name(format!(".{name}.{}-{count}.oxs-tmp", std::process::id()));
+        match options.open(&temporary) {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(io_text(&temporary, &error)),
+        }
+    }
+    Err(format!(
+        "Could not find a free name beside {}. Remove the .oxs-tmp files there and try again.",
+        path.display()
+    ))
+}
+
+/// Writes a file beside `path`, then moves it over `path`.
+fn write_whole(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| io_text(parent, &e))?;
+    }
+    let (temporary, mut file) = temporary_beside(path, private)?;
+    let written = file
+        .write_all(bytes)
         .and_then(|()| file.sync_all())
-        .map_err(|e| io_text(&temporary, &e))?;
+        .map_err(|e| io_text(&temporary, &e));
     drop(file);
-    std::fs::rename(&temporary, path).map_err(|e| io_text(path, &e))
+    let moved =
+        written.and_then(|()| std::fs::rename(&temporary, path).map_err(|e| io_text(path, &e)));
+    if moved.is_err() {
+        std::fs::remove_file(&temporary).ok();
+    }
+    moved
 }
 
 impl World for RealWorld {
