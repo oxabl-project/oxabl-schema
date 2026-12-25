@@ -51,12 +51,17 @@ fn read(root: &Path, file: &str) -> String {
 fn a_version_moves_everywhere_with_its_changelog() {
     let directory = workspace();
     let root = directory.path();
+    let fuzz = "[[package]]\nname = \"other\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"fixture_one\"\nversion = \"0.1.0\"\n";
+    write(root, "fuzz/Cargo.lock", fuzz);
     let output = xtask(root, &["version", "0.2.0"]);
     assert!(output.status.success(), "{output:?}");
     assert!(read(root, "Cargo.toml").contains("version = \"0.2.0\""));
     let lock = read(root, "Cargo.lock");
     assert_eq!(lock.matches("version = \"0.2.0\"").count(), 2, "{lock}");
     assert!(!lock.contains("0.1.0"));
+    let moved = "name = \"fixture_one\"\nversion = \"0.1.0\"";
+    let wanted = fuzz.replace(moved, &moved.replace("0.1.0", "0.2.0"));
+    assert_eq!(read(root, "fuzz/Cargo.lock"), wanted);
     let notes = xtask(root, &["changelog", "0.2.0"]);
     assert!(notes.status.success(), "{notes:?}");
     assert_eq!(

@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_advise"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "oxabl_common",
  "oxabl_schema",
@@ -369,18 +369,18 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "oxabl_schema_docs"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "oxabl_schema_engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "encoding_rs",
  "oxabl_common",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_image"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "oxabl_ast",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_link"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "encoding_rs",
  "oxabl_schema_api",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "getrandom 0.3.4",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_migrate"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "oxabl_schema",
  "oxabl_schema_api",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "oxabl_schema_api",
