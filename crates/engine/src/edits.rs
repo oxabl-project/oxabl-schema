@@ -1,4 +1,4 @@
-use oxabl_schema::{DfEdit, ObjectRef, Verb, parse_df_tree};
+use oxabl_schema::{DfEdit, ObjectRef};
 use oxabl_schema_api::{Edit, Event, Failure, FailureKind, ObjectKind, ObjectName, Origin, Reply};
 use oxabl_schema_image::{Image, not_kept_sentence};
 
@@ -126,35 +126,6 @@ pub fn apply(image: &Image, edit: &Edit) -> Result<Image, Failure> {
     }
 }
 
-/// Whether the text changes objects that it does not add.
-#[must_use]
-pub fn is_delta(text: &str) -> bool {
-    let tree = parse_df_tree(text, oxabl_common::FileId::new(1));
-    let mut tables = std::collections::HashSet::new();
-    for directive in tree.directives() {
-        match (directive.verb, directive.object) {
-            (Verb::Update | Verb::Drop | Verb::Rename, _) => return true,
-            (Verb::Add, oxabl_schema::ObjectKind::Table) => {
-                if let Some(name) = directive.names.first() {
-                    tables.insert(unquote(tree.token_text(*name)));
-                }
-            }
-            (Verb::Add, oxabl_schema::ObjectKind::Field | oxabl_schema::ObjectKind::Index) => {
-                let owner = directive.names.get(1).map(|n| unquote(tree.token_text(*n)));
-                if owner.is_none_or(|owner| !tables.contains(&owner)) {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-fn unquote(text: &str) -> String {
-    text.trim_matches('"').to_ascii_lowercase()
-}
-
 impl SchemaSide {
     pub fn edit(&mut self, edits: &[Edit], events: &mut Vec<Event>) -> Answer {
         if edits.is_empty() || edits.len() > EDITS_MAX {
@@ -209,15 +180,13 @@ impl SchemaSide {
     pub fn import_df(&mut self, path: &str, events: &mut Vec<Event>) -> Answer {
         let draft = self.work()?.draft.clone();
         let text = self.read_text(path)?;
-        let base = if is_delta(&text) {
-            draft
-        } else {
-            Image::default()
+        let read = |base: &Image| {
+            base.apply_df(&text)
+                .map_err(|error| invalid(error.to_string()))
         };
-        let delta = is_delta(&text);
-        let loaded = base
-            .apply_df(&text)
-            .map_err(|error| invalid(error.to_string()))?;
+        let alone = read(&Image::default())?;
+        let delta = alone.is_delta;
+        let loaded = if delta { read(&draft)? } else { alone };
         if let Some(problem) = loaded.problems.into_iter().next() {
             return Err(invalid(format!("The file has an error: {problem}")).into());
         }

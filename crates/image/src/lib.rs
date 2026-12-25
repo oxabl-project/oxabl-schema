@@ -6,9 +6,11 @@
 mod attribute;
 mod canonical;
 mod compare;
+mod delta;
 mod edit;
 mod kept;
 mod object;
+mod part;
 mod retype;
 mod scan;
 
@@ -47,6 +49,8 @@ pub struct Image {
 pub struct Loaded {
     pub image: Image,
     pub problems: Vec<String>,
+    /// Whether the text changes objects that it does not add, so it is a delta.
+    pub is_delta: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +89,11 @@ impl Image {
         if text.len() > DF_BYTES_MAX {
             return Err(ImageError::TooLarge);
         }
+        self.apply_to_part(text)
+            .map_or_else(|| self.apply_to_all(text), Ok)
+    }
+
+    fn apply_to_all(&self, text: &str) -> Result<Loaded, ImageError> {
         let read = SchemaLoader::load_file_after(text, DELTA_FILE, self.schema());
         let mut problems: Vec<String> = read
             .diagnostics
@@ -95,7 +104,13 @@ impl Image {
         let careful = !read.diagnostics.is_empty();
         let (image, left_out) = Image::settled(&read.folded, codepage, careful)?;
         problems.extend(left_out);
-        Ok(Loaded { image, problems })
+        // A directive that the loader skips needs an earlier schema for it, but makes no delta.
+        let is_delta = read.needs_earlier && (read.skipped.is_empty() || delta::is_delta(text));
+        Ok(Loaded {
+            image,
+            problems,
+            is_delta,
+        })
     }
 
     /// The attributes of `text` that this image, loaded from it, does not hold: an export leaves
