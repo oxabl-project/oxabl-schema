@@ -376,6 +376,11 @@ fn a_script_is_generated_only_with_the_text_that_the_app_wrote() {
     edited.abl.push_str("/* changed */\n");
     let mut same = copy.clone();
     same.generated = false;
+    let mut late = copy.clone();
+    late.phase = ScriptPhase::After;
+    let mut early = copy.clone();
+    early.phase = ScriptPhase::Before;
+    assert_eq!(copy.phase, ScriptPhase::During);
     let stranger = MigrationScript {
         name: "check-orders".to_string(),
         phase: ScriptPhase::Before,
@@ -391,6 +396,14 @@ fn a_script_is_generated_only_with_the_text_that_the_app_wrote() {
             ("copy-item-price".to_string(), false),
             ("check-orders".to_string(), false)
         ]
+    );
+    assert_eq!(
+        flags(planned(&[late])),
+        vec![("copy-item-price".to_string(), false)]
+    );
+    assert_eq!(
+        flags(planned(&[early])),
+        vec![("copy-item-price".to_string(), true)]
     );
     assert_eq!(
         flags(planned(&[same, stranger])),

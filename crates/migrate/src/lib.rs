@@ -202,7 +202,7 @@ fn merge(generated: Vec<MigrationScript>, given: &[MigrationScript]) -> Vec<Migr
                     if mine.phase == ScriptPhase::Before && script.phase == ScriptPhase::During {
                         mine.phase = ScriptPhase::During;
                     }
-                    mine.generated = mine.abl == script.abl;
+                    mine.generated = mine.abl == script.abl && mine.phase == script.phase;
                     mine
                 }
                 None => script,

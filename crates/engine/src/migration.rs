@@ -4,7 +4,7 @@ use std::sync::Arc;
 use oxabl_schema::{SchemaType, Table};
 use oxabl_schema_api::{
     ASK_RUN_SCRIPTS, Access, AppliedMigration, Event, Failure, FailureKind, Migration,
-    MigrationScript, RenameHint, Reply, SimulationStep, VersionId, VersionRef,
+    MigrationScript, RenameHint, Reply, ScriptPhase, SimulationStep, VersionId, VersionRef,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_migrate::{Side, bundle, plan};
@@ -484,11 +484,16 @@ impl SchemaSide {
     }
 }
 
-/// The digest of the names and texts of scripts, in their order.
+/// The digest of the names, phases and texts of scripts, in their order.
 fn scripts_digest(scripts: &[MigrationScript]) -> String {
     let mut bytes = Vec::new();
     for script in scripts {
-        for part in [&script.name, &script.abl] {
+        let phase = match script.phase {
+            ScriptPhase::Before => "before",
+            ScriptPhase::During => "during",
+            ScriptPhase::After => "after",
+        };
+        for part in [script.name.as_str(), phase, script.abl.as_str()] {
             bytes.extend_from_slice(&u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
             bytes.extend_from_slice(part.as_bytes());
         }

@@ -831,12 +831,33 @@ fn simulate_runs_only_the_scripts_that_the_person_was_shown() {
     let shown = Command::SimulateMigration {
         version: scripted,
         run_scripts: true,
-        scripts: again.consent,
+        scripts: again.consent.clone(),
     };
     let Reply::Simulation(simulation) = call(&client, shown) else {
         panic!("a simulation")
     };
     assert!(simulation.passed, "{simulation:?}");
+
+    let moved = vec![MigrationScript {
+        name: "fill-Size".into(),
+        phase: ScriptPhase::Before,
+        abl: "CREATE Item ItemNum=94 Name=Gnu".into(),
+        generated: false,
+    }];
+    call(
+        &client,
+        Command::SaveMigration {
+            version: scripted,
+            scripts: moved,
+            renames: Vec::new(),
+        },
+    );
+    let earlier = Command::SimulateMigration {
+        version: scripted,
+        run_scripts: true,
+        scripts: again.consent,
+    };
+    assert_eq!(refused(&client, earlier).kind, FailureKind::Refused);
 }
 
 /// A database that keeps its schema as text and fills in the area of each
