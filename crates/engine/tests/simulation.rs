@@ -864,6 +864,7 @@ impl Sim {
         let answer = self.run(Command::ApplyMigration {
             version,
             confirm: "dev".into(),
+            script_ran: None,
         });
         let record = self.record();
         match answer {
@@ -946,7 +947,10 @@ impl Sim {
         if self.rng.below(2) == 0 || count < 2 {
             let version = VersionId(u32::try_from(self.pick(count) + 1).must());
             let draft = self.model.draft.clone();
-            let answer = self.run(Command::SimulateMigration { version });
+            let answer = self.run(Command::SimulateMigration {
+                version,
+                run_scripts: false,
+            });
             if let Err(failure) = answer {
                 assert_ne!(failure.kind, FailureKind::Invalid, "{failure}");
             }
@@ -966,6 +970,7 @@ impl Sim {
         let answer = self.run(Command::ApplyMigration {
             version,
             confirm: "dev".into(),
+            script_ran: None,
         });
         assert!(
             answer.is_err(),
@@ -1026,6 +1031,7 @@ impl Sim {
         let answer = self.run(Command::ApplyMigration {
             version,
             confirm: "dev".into(),
+            script_ran: Some(false),
         });
         let Ok(Reply::Simulation(simulation)) = answer else {
             panic!(
@@ -1122,38 +1128,38 @@ fn a_migration_runs_in_a_test_database_then_in_the_database() {
     })
     .unwrap();
     let version = VersionId(2);
-    let not_connected = sim.run(Command::SimulateMigration { version }).unwrap_err();
+    let simulate = Command::SimulateMigration {
+        version,
+        run_scripts: false,
+    };
+    let not_connected = sim.run(simulate.clone()).unwrap_err();
     assert_eq!(not_connected.kind, FailureKind::NotConnected);
     sim.run(Command::Connect { name: "dev".into() }).unwrap();
-    let Ok(Reply::Simulation(simulation)) = sim.run(Command::SimulateMigration { version }) else {
+    let Ok(Reply::Simulation(simulation)) = sim.run(simulate) else {
         panic!("a simulation")
     };
     assert!(simulation.passed, "{simulation:?}");
-    let wrong = Command::ApplyMigration {
+    let apply = |confirm: &str| Command::ApplyMigration {
         version,
-        confirm: "prod".into(),
+        confirm: confirm.into(),
+        script_ran: None,
     };
-    assert_eq!(sim.run(wrong).unwrap_err().kind, FailureKind::Refused);
-    let apply = Command::ApplyMigration {
-        version,
-        confirm: "dev".into(),
-    };
-    let Ok(Reply::Simulation(applied)) = sim.run(apply.clone()) else {
+    assert_eq!(
+        sim.run(apply("prod")).unwrap_err().kind,
+        FailureKind::Refused
+    );
+    let Ok(Reply::Simulation(applied)) = sim.run(apply("dev")) else {
         panic!("applied")
     };
     assert!(applied.passed, "{applied:?}");
-    let database = sim
-        .database
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let database = sim.database_image();
     let committed = sim.draft();
     let wanted = codepage::encode(&database.to_df(), database.codepage()).unwrap();
     assert!(
         wanted == committed,
         "the database is not at the new version"
     );
-    let drift = sim.run(apply).unwrap_err();
+    let drift = sim.run(apply("dev")).unwrap_err();
     assert_eq!(drift.kind, FailureKind::Refused);
 }
 
@@ -1179,6 +1185,7 @@ fn the_versions_in_between_run_one_after_the_other() {
     let to_two = Command::ApplyMigration {
         version: VersionId(2),
         confirm: "dev".into(),
+        script_ran: None,
     };
     sim.run(to_two).must();
     let fax = ObjectName {
@@ -1192,6 +1199,7 @@ fn the_versions_in_between_run_one_after_the_other() {
     let apply = |confirm: &str| Command::ApplyMigration {
         version: VersionId(4),
         confirm: confirm.into(),
+        script_ran: None,
     };
     let unsaved = sim.run(apply("dev")).unwrap_err();
     assert!(

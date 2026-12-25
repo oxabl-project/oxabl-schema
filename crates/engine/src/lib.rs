@@ -186,6 +186,9 @@ pub(crate) struct Record {
     pub connection: String,
     /// The record of the connection before this apply.
     pub previous: Option<AppliedMigration>,
+    /// What a person says of a script that started before the app stopped:
+    /// whether it ran.
+    pub script_ran: Option<bool>,
 }
 
 pub(crate) enum DatabaseJob {

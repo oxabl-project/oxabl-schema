@@ -113,13 +113,23 @@ pub enum Command {
         directory: String,
     },
     /// Runs a migration in a database that the app makes and removes.
+    /// Scripts are programs that run on this computer: unless
+    /// `run_scripts` is set, a migration with scripts that the app did not
+    /// write is refused, and the refusal names them. Only a person sets it.
     SimulateMigration {
         version: VersionId,
+        #[serde(default)]
+        run_scripts: bool,
     },
     /// Loads a migration into the connected database. `confirm` is its name.
+    /// When a script started and the app stopped before it ended, the apply
+    /// is refused until `script_ran` says whether it ran: `true` goes on
+    /// after it, `false` runs it again.
     ApplyMigration {
         version: VersionId,
         confirm: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script_ran: Option<bool>,
     },
     /// What migrations did to the databases of the saved connections.
     Applied,

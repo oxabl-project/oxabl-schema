@@ -30,6 +30,31 @@ fn refused(message: String) -> Miss {
     Miss::Failure(Failure::new(FailureKind::Refused, message))
 }
 
+/// The text of a file in the code page that its trailer names, with the
+/// count of the trailer for those bytes.
+fn encoded(text: &str) -> Result<Vec<u8>, Failure> {
+    let Some(name) = crate::codepage::named(text.as_bytes()) else {
+        return Ok(text.as_bytes().to_vec());
+    };
+    let Some(at) = text.rfind("\n.\nPSC\n").map(|at| at + 1) else {
+        return crate::codepage::encode(text, Some(&name));
+    };
+    let mut bytes = crate::codepage::encode(&text[..at], Some(&name))?;
+    let count = bytes.len().saturating_add(2);
+    bytes.extend_from_slice(format!(".\nPSC\ncpstream={name}\n.\n{count:010}\n").as_bytes());
+    Ok(bytes)
+}
+
+/// "a, b, c and 2 more".
+fn names_text(names: &[String]) -> String {
+    const SHOWN_MAX: usize = 5;
+    let shown = names[..names.len().min(SHOWN_MAX)].join(", ");
+    match names.len().saturating_sub(SHOWN_MAX) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
 /// The most scripts of one migration.
 pub const SCRIPTS_MAX: usize = 256;
 
@@ -184,7 +209,7 @@ impl SchemaSide {
             let path = Path::new(directory).join(relative);
             self.shared
                 .world()
-                .write(&path, file.text.as_bytes())
+                .write(&path, &encoded(&file.text)?)
                 .map_err(|message| Failure::new(FailureKind::Storage, message))?;
             written.push(path.to_string_lossy().into_owned());
         }
@@ -213,7 +238,7 @@ impl SchemaSide {
         })
     }
 
-    pub fn simulate(&mut self, version: VersionId) -> Answer {
+    pub fn simulate(&mut self, version: VersionId, run_scripts: bool) -> Answer {
         let previous = self.recorded()?.and_then(|(_, _, previous)| previous);
         let from = match previous {
             Some(record) if record.done && record.to != version => Some(record.to),
@@ -223,6 +248,13 @@ impl SchemaSide {
         let (legs, problem) = self.legs(from, version)?;
         if legs.is_empty() {
             return Err(Failure::new(FailureKind::Invalid, "There is nothing to simulate.").into());
+        }
+        let foreign = self.foreign_scripts(&legs)?;
+        if !foreign.is_empty() && !run_scripts {
+            return Err(refused(format!(
+                "Simulate runs scripts that the app did not write, as programs on this computer with your rights: {}. Read them, then choose to run them.",
+                names_text(&foreign)
+            )));
         }
         let rows = self.rows_script(&legs[0].from, &legs[legs.len() - 1].to);
         let run = Box::new(Run {
@@ -236,7 +268,7 @@ impl SchemaSide {
         Err(Miss::Step(Box::new(DatabaseJob::Simulate(run))))
     }
 
-    pub fn apply(&mut self, version: VersionId, confirm: &str) -> Answer {
+    pub fn apply(&mut self, version: VersionId, confirm: &str, script_ran: Option<bool>) -> Answer {
         let (connection, store, previous) = self.recorded()?.ok_or_else(|| {
             Failure::new(FailureKind::NotConnected, "Connect to a database first.")
         })?;
@@ -287,9 +319,48 @@ impl SchemaSide {
                 store,
                 connection,
                 previous,
+                script_ran,
             }),
         });
         Err(Miss::Step(Box::new(DatabaseJob::Apply(run))))
+    }
+
+    /// The scripts of `legs` that the app did not write: a saved script
+    /// whose text is not the text that the app writes for it.
+    fn foreign_scripts(&mut self, legs: &[Leg]) -> Result<Vec<String>, Failure> {
+        let mut foreign = Vec::new();
+        for leg in legs {
+            let stored = self.stored(leg.version)?;
+            if stored.scripts.is_empty() {
+                continue;
+            }
+            let own = plan(
+                Side {
+                    name: &leg.migration.from,
+                    image: &leg.from,
+                },
+                Side {
+                    name: &leg.migration.to,
+                    image: &leg.to,
+                },
+                &stored.renames,
+                &[],
+            );
+            let written = |script: &MigrationScript| {
+                own.scripts
+                    .iter()
+                    .any(|mine| mine.name == script.name && mine.abl == script.abl)
+            };
+            let runs = |script: &&MigrationScript| {
+                leg.migration.scripts.iter().any(|s| s.name == script.name)
+            };
+            for script in stored.scripts.iter().filter(runs) {
+                if !written(script) && !foreign.contains(&script.name) {
+                    foreign.push(script.name.clone());
+                }
+            }
+        }
+        Ok(foreign)
     }
 
     /// An ABL program that makes a few rows in each table that changes.

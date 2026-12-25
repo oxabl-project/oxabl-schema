@@ -18,6 +18,9 @@ use crate::{DatabaseJob, SchemaJob, Shared, Step, StoreHandle, lock};
 /// The most stored images that the engine keeps besides the head.
 const VERSIONS_CACHED_MAX: usize = 16;
 
+/// The most problems of a file that a refusal names.
+const PROBLEMS_SHOWN_MAX: usize = 8;
+
 /// The most measurements that findings and forecasts read.
 pub const HISTORY_READ_MAX: u32 = 1_000;
 
@@ -83,6 +86,7 @@ pub struct SchemaSide {
     pub caches: Caches,
     /// The schema of the database, while a command that needs it runs.
     pub database: Option<Image>,
+    pub saving: crate::project::Saving,
 }
 
 pub fn storage(error: StoreError) -> Failure {
@@ -128,6 +132,7 @@ impl SchemaSide {
             measures: 0,
             caches: Caches::default(),
             database: None,
+            saving: crate::project::Saving::default(),
         }
     }
 
@@ -211,8 +216,15 @@ impl SchemaSide {
                 renames,
                 directory,
             } => self.export_plan(from, to, renames, directory),
-            Command::SimulateMigration { version } => self.simulate(*version),
-            Command::ApplyMigration { version, confirm } => self.apply(*version, confirm),
+            Command::SimulateMigration {
+                version,
+                run_scripts,
+            } => self.simulate(*version, *run_scripts),
+            Command::ApplyMigration {
+                version,
+                confirm,
+                script_ran,
+            } => self.apply(*version, confirm, *script_ran),
             Command::Findings => Ok(Reply::Findings(self.findings()?.to_vec())),
             Command::Fix { code, object } => self.fix(code, object, events),
             Command::Forecasts => self.forecasts(),
@@ -261,7 +273,7 @@ impl SchemaSide {
                 Ok(self.version_image(id)?)
             }
             VersionRef::Database => self.database.clone().ok_or(Miss::Database),
-            VersionRef::File(path) => Ok(self.read_df(path)?.0),
+            VersionRef::File(path) => Ok(self.read_df(path)?),
         }
     }
 
@@ -291,12 +303,27 @@ impl SchemaSide {
         Ok(image)
     }
 
-    /// Reads a `.df` file and its problems.
-    pub fn read_df(&self, path: &str) -> Result<(Image, Vec<String>), Failure> {
+    /// Reads a whole `.df` file. A file that the app cannot read whole is
+    /// refused, so that no object is left out without a word.
+    pub fn read_df(&self, path: &str) -> Result<Image, Failure> {
         let text = self.read_text(path)?;
         let loaded = Image::from_df(&text)
             .map_err(|error| Failure::new(FailureKind::Invalid, error.to_string()))?;
-        Ok((loaded.image, loaded.problems))
+        if loaded.problems.is_empty() {
+            return Ok(loaded.image);
+        }
+        let shown: Vec<&str> = loaded
+            .problems
+            .iter()
+            .take(PROBLEMS_SHOWN_MAX)
+            .map(String::as_str)
+            .collect();
+        let more = loaded.problems.len() - shown.len();
+        let mut message = format!("The file has an error: {}", shown.join(" "));
+        if more > 0 {
+            message.push_str(&format!(" And {more} more."));
+        }
+        Err(Failure::new(FailureKind::Invalid, message))
     }
 
     pub fn read_text(&self, path: &str) -> Result<String, Failure> {

@@ -103,6 +103,8 @@ pub fn plan(
     for section in &mut sections {
         section.df = with_trailer(&section.df, codepage);
     }
+    let mut blockers = names::bad_names(&compared);
+    blockers.extend(outcome.blockers);
     let scripts = merge(generated, scripts);
     let activated = outcome.staged.then_some(step_plans.as_slice());
     let steps = steps::steps(&sections, &scripts, activated, &moves);
@@ -115,7 +117,7 @@ pub fn plan(
         sections,
         scripts,
         risks,
-        blockers: outcome.blockers,
+        blockers,
         steps,
     }
 }

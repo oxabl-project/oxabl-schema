@@ -463,14 +463,21 @@ impl MigrationScreen {
     /// Runs the migration in a database that the app makes and removes.
     pub fn simulate(&mut self, cx: &mut Context<Self>) {
         if let Some(version) = self.version() {
-            let command = Command::SimulateMigration { version };
+            let command = Command::SimulateMigration {
+                version,
+                run_scripts: false,
+            };
             self.start_run(RunKind::Simulate, command, cx);
         }
     }
 
     fn apply(&mut self, confirm: String, cx: &mut Context<Self>) {
         if let Some(version) = self.version() {
-            let command = Command::ApplyMigration { version, confirm };
+            let command = Command::ApplyMigration {
+                version,
+                confirm,
+                script_ran: None,
+            };
             self.start_run(RunKind::Apply, command, cx);
         }
     }
@@ -1044,24 +1051,32 @@ fn risk_row(at: usize, risk: &Risk, cx: &App) -> impl IntoElement {
         .role(Role::ListItem)
         .aria_label(SharedString::from(label))
         .tooltip(tip(format!("{}: {}", risk.object.name, risk.title)))
+        .py(look.grid(1))
         .flex()
-        .items_center()
-        .gap(look.grid(2))
+        .flex_col()
+        .gap(look.grid(1))
         .text_sm()
-        .child(risk_mark(risk.level, cx))
-        .child(div().flex_1().min_w_0().child(SharedString::from(format!(
-            "{}: {}",
-            risk.object.name, risk.title
-        ))))
-        .child(tag(if risk.online { "Online" } else { "Offline" }, cx))
-        .when(risk.recompile, |this| this.child(tag("Recompile", cx)))
         .child(
             div()
-                .flex_none()
-                .text_xs()
-                .text_color(look.c(|p| p.text_faint))
-                .child(SharedString::from(risk.code.clone())),
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(look.grid(2))
+                .child(risk_mark(risk.level, cx))
+                .child(tag(if risk.online { "Online" } else { "Offline" }, cx))
+                .when(risk.recompile, |this| this.child(tag("Recompile", cx)))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(look.c(|p| p.text_faint))
+                        .child(SharedString::from(risk.code.clone())),
+                ),
         )
+        .child(SharedString::from(format!(
+            "{}: {}",
+            risk.object.name, risk.title
+        )))
 }
 
 impl MigrationScreen {

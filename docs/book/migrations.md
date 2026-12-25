@@ -21,7 +21,7 @@ The plan shows the blockers first, then the risks, then the steps.
 
 ### Blockers
 
-Some changes cannot be written as a `.df` file. The plan lists each one under **A .df file cannot make these changes**, in plain words, with what to do instead. Plan another way before you go on: a migration with a blocker cannot run.
+Some changes cannot be written as a `.df` file. The plan lists each one under **A .df file cannot make these changes**, in plain words, with what to do instead. A name that OpenEdge does not allow is a blocker too: a table, field, index or sequence name starts with a letter and holds only letters, digits and `# $ % & - _`, at most 32 characters. Plan another way before you go on: a migration with a blocker cannot run.
 
 ### Risks
 
@@ -95,6 +95,8 @@ Choose **Export** and pick a folder. The app writes:
 - A file for each section that has changes: `1-pre-deploy.df`, `2-trigger.df`, `3-post-deploy.df` and `4-offline.df`.
 - `before/`, `during/` and `after/`, with the scripts as ABL programs, numbered in the order to run them, such as `01-fill-status.p`.
 
+Each `.df` file is written in the code page that its trailer names, the code page of the project.
+
 `oxabl-schema migrate A B --out DIR` writes the same files from a terminal. See [Command line](command-line.md).
 
 ## Ask your assistant
@@ -113,6 +115,8 @@ Choose **Simulate**. You need a [connection](database.md), and the migration mus
 6. Read the new schema.
 7. Compare it with the new version.
 
+A script is a program: it runs on this computer with your rights, and can do anything you can. When the migration has scripts that the app did not write, such as scripts from a project that someone sent you, Simulate names them and asks before it runs them. Read them first. An assistant cannot answer for you.
+
 The panel shows each step as it runs, with the time it takes. **Stop** ends the run. At the end it says **Every step passed.** or **A step failed.**, with the message of each step and what to do next. The scratch database is removed when the run ends.
 
 A simulation shows that the steps work together. It does not use your data: a script can still be slow, or fail, on real rows.
@@ -127,10 +131,14 @@ You can apply a migration to a connection with **Develop** access. A read-only c
 
 Before it loads anything, the app reads the schema of the database and compares it with the schema that the migration starts from. If they differ, it stops and lists the first differences. Fix the difference, or plan from the database as it is.
 
-The app runs the steps in order and keeps a record of each one in the project file as it ends. **Databases** under the run says where each database stands, such as "dev is at version 3" or "dev stopped in version 2 at Run fill-Color. Apply again to go on."
+A database goes forward only. Apply and Simulate refuse a version that does not follow the version of the database. To go back, make a new version with the schema you want, read its migration and apply it.
+
+The app runs the steps in order and keeps a record of each one in the project file as it ends. At the end it reads the schema of the database: the run is done only when it is the schema of the version. **Databases** under the run says where each database stands, such as "dev is at version 3" or "dev stopped in version 2 at Run fill-Color. Apply again to go on."
 
 - **A step failed or you stopped it.** Fix what the message names, such as a script, save, and choose **Apply** again. The run goes on from the step that stopped. The steps that passed do not run again.
-- **An index build or an area move** runs with `proutil` next to the database, online when the database is served. When the app cannot run `proutil` there, for example from a client on another computer, the step is **For you**: it shows the command with **Copy**. Run it where the database is, then choose **I did it**, or **Apply** again. The app reads the database, sees that the step is done, and goes on.
+- **A script started and the app stopped before it ended**, for example because the app or the computer stopped. The app cannot tell whether the script ran. The next apply asks: answer **It ran** to go on after it, or **Run it again**. Check the data before you answer.
+- **An index build or an area move** runs with `proutil` next to the database, online when the database is served. When the app cannot run `proutil` there, for example from a client on another computer, the step is **For you**: it shows the command with **Copy**. Run it where the database is, then choose **I did it**, or **Apply** again. The app reads the database, and goes on only when the schema shows that the step is done.
+- **Index builds, loads, area moves and scripts** have no time limit: they run as long as OpenEdge works on them. **Stop** ends OpenEdge in the middle of the step. A load may then be in part in the database, and a database that `proutil` was working on is repaired by OpenEdge when it opens next. Apply again: the app reads the database and goes on where it can.
 - **A database several versions behind** gets the migration of each version in turn. The confirmation says how many versions, and a version in between with no saved migration runs only when its plan has no blocker and loses no data.
 
 Apply is for development and test databases. For production, export the migration and run it with your own process. See [Safe migrations](safe-migrations.md#run-it-on-production).

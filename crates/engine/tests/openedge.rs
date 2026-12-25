@@ -134,14 +134,16 @@ fn commit(client: &Client, df: String, message: &str) -> VersionId {
     version
 }
 
+fn apply_command(version: VersionId) -> Command {
+    Command::ApplyMigration {
+        version,
+        confirm: "openedge".into(),
+        script_ran: None,
+    }
+}
+
 fn apply(client: &Client, version: VersionId) -> Simulation {
-    simulation(call(
-        client,
-        Command::ApplyMigration {
-            version,
-            confirm: "openedge".into(),
-        },
-    ))
+    simulation(call(client, apply_command(version)))
 }
 
 fn measured(client: &Client) {
@@ -228,14 +230,14 @@ fn a_migration_goes_through_a_test_database_into_openedge() {
     let second = second_version(&client);
     let simulated = simulation(call(
         &client,
-        Command::SimulateMigration { version: second },
+        Command::SimulateMigration {
+            version: second,
+            run_scripts: true,
+        },
     ));
     assert!(simulated.passed);
     assert!(apply(&client, second).passed);
-    let again = client.call(Command::ApplyMigration {
-        version: second,
-        confirm: "openedge".into(),
-    });
+    let again = client.call(apply_command(second));
     println!("{again:?}");
     assert!(again.is_err());
     let sizes = RowQuery {

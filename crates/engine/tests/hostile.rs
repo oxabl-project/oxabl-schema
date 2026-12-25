@@ -1,0 +1,757 @@
+//! Migrations that must not hurt a database: hostile names, a version that
+//! goes back, a script that may have run, a step for a person, scripts of a
+//! stranger, and the folder of the program. The fake runtime plays the
+//! database through the real link; the tests marked `ignore` need the
+//! OpenEdge runtime of `tests/openedge.rs` and run with
+//! `cargo test -p oxabl_schema_engine --test hostile -- --ignored`.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command as Process;
+
+use common::Must;
+use oxabl_schema_api::{
+    Access, Command, Connection, ConnectionState, DatabaseFacts, Edit, Failure, FailureKind,
+    MigrationScript, PageDirection, Reply, RowPage, RowQuery, ScriptPhase, ScriptRun, SearchQuery,
+    SearchResult, Simulation, Telemetry, VersionId,
+};
+use oxabl_schema_engine::synthetic::MemoryWorld;
+use oxabl_schema_engine::{Client, MemoryShelf, Parts};
+use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, LinkError, Storage};
+
+const FAKE: &str = "OXSFAKE=";
+const SEPARATOR: char = '\u{1f}';
+
+#[test]
+fn fake_avm() {
+    let Some(args) = std::env::args().find_map(|arg| arg.strip_prefix(FAKE).map(str::to_string))
+    else {
+        return;
+    };
+    let args: Vec<String> = args.split(SEPARATOR).map(str::to_string).collect();
+    let code =
+        oxabl_schema_fake_avm::serve(&args, std::io::stdin().lock(), std::io::stdout().lock());
+    std::process::exit(code);
+}
+
+fn fake(args: &[String]) -> Vec<String> {
+    let exe = std::env::current_exe().must().display().to_string();
+    let joined = args.join(&SEPARATOR.to_string());
+    vec![
+        exe,
+        "fake_avm".into(),
+        "--exact".into(),
+        "--nocapture".into(),
+        format!("{FAKE}{joined}"),
+    ]
+}
+
+fn fixture(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../link/tests/fixtures")
+        .join(name);
+    path.display().to_string()
+}
+
+fn case(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../migrate/tests/cases")
+        .join(name);
+    path.display().to_string()
+}
+
+/// An empty folder for one test.
+fn folder(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if path.exists() {
+        std::fs::remove_dir_all(&path).must();
+    }
+    std::fs::create_dir_all(&path).must();
+    path.display().to_string()
+}
+
+fn call(client: &Client, command: Command) -> Reply {
+    match client.call(command.clone()) {
+        Ok(reply) => reply,
+        Err(failure) => panic!("{command:?} failed: {failure}"),
+    }
+}
+
+fn refused(client: &Client, command: Command) -> Failure {
+    match client.call(command.clone()) {
+        Ok(reply) => panic!("{command:?} ran: {reply:?}"),
+        Err(failure) => failure,
+    }
+}
+
+/// Saves the connection `dev` to the fake over `df`, which keeps its
+/// database in `directory`, and connects.
+fn connect(client: &Client, directory: &str, df: &str, fault: Option<&str>) {
+    let mut words: Vec<String> = vec![
+        "--df".into(),
+        df.into(),
+        "--rows".into(),
+        fixture("shop.rows"),
+        "--state".into(),
+        "{directory}/state".into(),
+    ];
+    if df != fixture("shop.df") {
+        words.drain(2..4);
+    }
+    if let Some(fault) = fault {
+        words.extend(["--fault".into(), fault.into()]);
+    }
+    words.extend(["-p".into(), "{program}".into()]);
+    let connection = Connection {
+        name: "dev".into(),
+        command: fake(&words),
+        directory: Some(directory.into()),
+        runtime_directory: None,
+        access: Access::Develop,
+        scratch_command: fake(&["-p".into(), "{program}".into()]),
+    };
+    call(client, Command::SaveConnection { connection });
+    let Reply::ConnectionState(ConnectionState::Connected { .. }) =
+        call(client, Command::Connect { name: "dev".into() })
+    else {
+        panic!("not connected")
+    };
+}
+
+/// A project of `df`, whose first version the database of the fake has.
+fn start(df: &str) -> Client {
+    start_with(df, None)
+}
+
+/// A project of `df`, and `next` as the file `next.df` to import.
+fn start_with(df: &str, next: Option<&str>) -> Client {
+    let world = MemoryWorld::new();
+    world.put("first.df", &std::fs::read(df).must());
+    if let Some(next) = next {
+        world.put("next.df", &std::fs::read(next).must());
+    }
+    let client = Client::start(Parts {
+        world: Box::new(world),
+        shelf: Box::new(MemoryShelf::new()),
+        dialer: Box::new(AblDialer::new()),
+    });
+    let create = Command::CreateProject {
+        path: "project.oxs".into(),
+        df: Some("first.df".into()),
+    };
+    call(&client, create);
+    client
+}
+
+fn commit(client: &Client, message: &str) -> VersionId {
+    let commit = Command::Commit {
+        message: message.into(),
+        tag: None,
+    };
+    let Reply::Committed(version) = call(client, commit) else {
+        panic!("a version")
+    };
+    version
+}
+
+/// Adds a field to Item and commits it, with an after script of a person.
+fn version_with(client: &Client, field: &str, script: Option<&str>) -> VersionId {
+    let df = format!(
+        "ADD FIELD \"{field}\" OF \"Item\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"M\"\n  POSITION 9\n  ORDER 90\n\n"
+    );
+    call(
+        client,
+        Command::Edit {
+            edits: vec![Edit::Add { df }],
+        },
+    );
+    let version = commit(client, &format!("Add {field}"));
+    if let Some(abl) = script {
+        let scripts = vec![MigrationScript {
+            name: format!("fill-{field}"),
+            phase: ScriptPhase::After,
+            abl: abl.into(),
+            generated: false,
+        }];
+        let save = Command::SaveMigration {
+            version,
+            scripts,
+            renames: Vec::new(),
+        };
+        call(client, save);
+    }
+    version
+}
+
+fn apply(version: VersionId, script_ran: Option<bool>) -> Command {
+    Command::ApplyMigration {
+        version,
+        confirm: "dev".into(),
+        script_ran,
+    }
+}
+
+fn applied(client: &Client, version: VersionId, script_ran: Option<bool>) -> Simulation {
+    let Reply::Simulation(simulation) = call(client, apply(version, script_ran)) else {
+        panic!("a simulation")
+    };
+    simulation
+}
+
+fn simulate(version: VersionId, run_scripts: bool) -> Command {
+    Command::SimulateMigration {
+        version,
+        run_scripts,
+    }
+}
+
+fn names(client: &Client) -> Vec<String> {
+    let query = RowQuery {
+        table: "Item".into(),
+        fields: vec!["Name".into()],
+        direction: PageDirection::Next,
+        limit: 100,
+        ..RowQuery::default()
+    };
+    let Reply::Rows(page) = call(client, Command::Rows { query }) else {
+        panic!("rows")
+    };
+    page.rows
+        .iter()
+        .map(|row| row.values[0].clone().unwrap_or_default())
+        .collect()
+}
+
+fn last_message(simulation: &Simulation) -> String {
+    let step = simulation.steps.last().must();
+    step.message.clone().unwrap_or_default()
+}
+
+#[test]
+fn a_version_before_the_one_of_the_database_is_refused() {
+    let directory = folder("hostile-back");
+    let client = start(&fixture("shop.df"));
+    connect(&client, &directory, &fixture("shop.df"), None);
+    let second = version_with(&client, "Color", None);
+    let third = version_with(&client, "Size", None);
+    assert!(applied(&client, second, None).passed);
+    assert!(applied(&client, third, None).passed);
+
+    let back = refused(&client, apply(second, None));
+    assert_eq!(back.kind, FailureKind::Refused);
+    assert!(back.message.contains("does not follow version 3"), "{back}");
+    let simulated = refused(&client, simulate(second, false));
+    assert!(simulated.message.contains("does not follow"), "{simulated}");
+    let state = std::fs::read_to_string(Path::new(&directory).join("state/fake.df")).must();
+    assert!(state.contains("\"Size\""), "the field stays");
+}
+
+#[test]
+fn a_script_that_started_runs_again_only_when_a_person_says_so() {
+    let directory = folder("hostile-started");
+    let client = start(&fixture("shop.df"));
+    let ran = version_with(&client, "Color", Some("CREATE Item ItemNum=99 Name=Zed"));
+    connect(&client, &directory, &fixture("shop.df"), Some("crash@RUN"));
+    let stopped = applied(&client, ran, None);
+    assert!(!stopped.passed);
+    assert!(
+        last_message(&stopped).starts_with("It started"),
+        "{stopped:?}"
+    );
+
+    connect(&client, &directory, &fixture("shop.df"), None);
+    let asked = refused(&client, apply(ran, None));
+    assert!(asked.message.contains("say whether it ran"), "{asked}");
+    let finished = applied(&client, ran, Some(true));
+    assert!(finished.passed, "{finished:?}");
+    assert!(!names(&client).contains(&"Zed".to_string()));
+
+    let again = version_with(&client, "Size", Some("CREATE Item ItemNum=98 Name=Yak"));
+    connect(&client, &directory, &fixture("shop.df"), Some("crash@RUN"));
+    assert!(!applied(&client, again, None).passed);
+    connect(&client, &directory, &fixture("shop.df"), None);
+    let finished = applied(&client, again, Some(false));
+    assert!(finished.passed, "{finished:?}");
+    assert!(names(&client).contains(&"Yak".to_string()));
+}
+
+#[test]
+fn simulate_asks_before_it_runs_the_scripts_of_a_stranger() {
+    let directory = folder("hostile-scripts");
+    let client = start(&fixture("shop.df"));
+    connect(&client, &directory, &fixture("shop.df"), None);
+    let plain = version_with(&client, "Color", None);
+    let Reply::Simulation(simulation) = call(&client, simulate(plain, false)) else {
+        panic!("a simulation")
+    };
+    assert!(simulation.passed, "{simulation:?}");
+
+    let scripted = version_with(&client, "Size", Some("CREATE Item ItemNum=97 Name=Owl"));
+    let asked = refused(&client, simulate(scripted, false));
+    assert_eq!(asked.kind, FailureKind::Refused);
+    assert!(asked.message.contains("fill-Size"), "{asked}");
+    let Reply::Simulation(simulation) = call(&client, simulate(scripted, true)) else {
+        panic!("a simulation")
+    };
+    assert!(simulation.passed, "{simulation:?}");
+}
+
+#[test]
+fn a_step_for_a_person_counts_only_when_the_schema_shows_it() {
+    let directory = folder("hostile-person");
+    let from = case("lob-area.from.df");
+    let client = start_with(&from, Some(&case("lob-area.df")));
+    let import = Command::ImportDf {
+        path: "next.df".into(),
+    };
+    call(&client, import);
+    let moved = commit(&client, "Photo in Notes");
+    connect(&client, &directory, &from, None);
+
+    let first = applied(&client, moved, None);
+    assert!(!first.passed);
+    let todo = first.steps.last().must();
+    assert!(todo.todo.is_some(), "{first:?}");
+    let again = applied(&client, moved, None);
+    assert!(!again.passed, "{again:?}");
+    assert_eq!(again.steps.last().must().name, todo.name);
+
+    let state = Path::new(&directory).join("state");
+    let text = std::fs::read_to_string(state.join("fake.df"))
+        .unwrap_or_else(|_| std::fs::read_to_string(&from).must());
+    assert!(text.contains("LOB-AREA \"Data\""), "{text}");
+    std::fs::create_dir_all(&state).must();
+    let by_hand = text.replace("LOB-AREA \"Data\"", "LOB-AREA \"Notes\"");
+    std::fs::write(state.join("fake.df"), by_hand).must();
+    if !state.join("fake.rows").exists() {
+        std::fs::write(state.join("fake.rows"), "").must();
+    }
+    connect(&client, &directory, &from, None);
+    let done = applied(&client, moved, None);
+    assert!(done.passed, "{done:?}");
+}
+
+#[test]
+fn a_name_that_openedge_does_not_allow_reaches_no_step() {
+    let directory = folder("hostile-name");
+    let client = start(&fixture("shop.df"));
+    connect(&client, &directory, &fixture("shop.df"), None);
+    let df = "ADD TABLE \"t;touch oxspwn\"\n  DUMP-NAME \"t\"\n\nADD FIELD \"f\" OF \"t;touch oxspwn\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  POSITION 2\n  ORDER 10\n\n";
+    call(
+        &client,
+        Command::Edit {
+            edits: vec![Edit::Add { df: df.into() }],
+        },
+    );
+    let bad = commit(&client, "A bad name");
+    let Reply::Simulation(simulation) = call(&client, simulate(bad, false)) else {
+        panic!("a simulation")
+    };
+    assert!(!simulation.passed);
+    assert_eq!(simulation.steps.len(), 1, "{simulation:?}");
+    assert!(
+        last_message(&simulation).contains("does not allow"),
+        "{simulation:?}"
+    );
+    let refusal = refused(&client, apply(bad, None));
+    assert!(refusal.message.contains("Nothing ran"), "{refusal}");
+}
+
+/// A database that answers every load with OK and keeps its schema, as
+/// when the loader writes its errors where nobody reads them.
+struct Deaf {
+    schema: String,
+    facts: DatabaseFacts,
+}
+
+struct DeafDialer(String);
+
+impl Dialer for DeafDialer {
+    fn dial(&self, _: &Connection, _: &Cancel) -> Result<Box<dyn Link>, LinkError> {
+        Ok(Box::new(Deaf {
+            schema: self.0.clone(),
+            facts: DatabaseFacts::default(),
+        }))
+    }
+
+    fn dial_scratch(&self, c: &Connection, cancel: &Cancel) -> Result<Box<dyn Link>, LinkError> {
+        self.dial(c, cancel)
+    }
+}
+
+impl Link for Deaf {
+    fn facts(&self) -> &DatabaseFacts {
+        &self.facts
+    }
+    fn dump(&mut self, _: &Cancel) -> Result<String, LinkError> {
+        Ok(self.schema.clone())
+    }
+    fn rows(&mut self, _: &RowQuery, _: &Cancel) -> Result<RowPage, LinkError> {
+        Ok(RowPage::default())
+    }
+    fn search(&mut self, _: &SearchQuery, _: &Cancel) -> Result<SearchResult, LinkError> {
+        Ok(SearchResult::default())
+    }
+    fn measure(&mut self, _: &Cancel) -> Result<Telemetry, LinkError> {
+        Ok(Telemetry::default())
+    }
+    fn load(&mut self, _: &str, _: &Cancel) -> Result<(), LinkError> {
+        Ok(())
+    }
+    fn run(&mut self, _: &str, _: &Cancel) -> Result<ScriptRun, LinkError> {
+        Ok(ScriptRun {
+            passed: true,
+            output: String::new(),
+            elapsed_ms: 0,
+        })
+    }
+    fn activate_index(&mut self, _: &str, _: &str, _: &Cancel) -> Result<Storage, LinkError> {
+        Ok(Storage::Done)
+    }
+    fn move_to_area(
+        &mut self,
+        _: &str,
+        _: Option<&str>,
+        _: &str,
+        _: &Cancel,
+    ) -> Result<Storage, LinkError> {
+        Ok(Storage::Done)
+    }
+}
+
+#[test]
+fn a_run_is_done_only_when_the_database_has_the_version() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let world = MemoryWorld::new();
+    world.put("first.df", shop.as_bytes());
+    let client = Client::start(Parts {
+        world: Box::new(world),
+        shelf: Box::new(MemoryShelf::new()),
+        dialer: Box::new(DeafDialer(shop)),
+    });
+    let create = Command::CreateProject {
+        path: "project.oxs".into(),
+        df: Some("first.df".into()),
+    };
+    call(&client, create);
+    let connection = Connection {
+        name: "dev".into(),
+        command: vec!["deaf".into()],
+        directory: None,
+        runtime_directory: None,
+        access: Access::Develop,
+        scratch_command: Vec::new(),
+    };
+    call(&client, Command::SaveConnection { connection });
+    call(&client, Command::Connect { name: "dev".into() });
+    let second = version_with(&client, "Color", None);
+    let run = applied(&client, second, None);
+    assert!(!run.passed, "{run:?}");
+    assert!(last_message(&run).contains("not at version 2"), "{run:?}");
+    let Reply::Applied(records) = call(&client, Command::Applied) else {
+        panic!("the records")
+    };
+    assert!(!records[0].done, "{records:?}");
+}
+
+/// The program path in the words that the fake prints when it ends.
+fn program_of(failure: &Failure) -> PathBuf {
+    let words: Vec<&str> = failure.message.split_whitespace().collect();
+    let at = words.iter().position(|word| *word == "-p").must();
+    PathBuf::from(words[at + 1])
+}
+
+fn crashed_start(client: &Client) -> PathBuf {
+    let connection = Connection {
+        name: "own".into(),
+        command: fake(&[
+            "--fault".into(),
+            "crash@START".into(),
+            "-p".into(),
+            "{program}".into(),
+        ]),
+        directory: None,
+        runtime_directory: None,
+        access: Access::ReadOnly,
+        scratch_command: Vec::new(),
+    };
+    call(client, Command::SaveConnection { connection });
+    let failure = refused(client, Command::Connect { name: "own".into() });
+    program_of(&failure)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_program_is_written_in_a_folder_of_the_person_and_goes_after_the_start() {
+    use std::os::unix::fs::MetadataExt;
+
+    let client = start(&fixture("shop.df"));
+    let first = crashed_start(&client);
+    let second = crashed_start(&client);
+    assert_ne!(first, second);
+    let name = first.file_name().must().to_string_lossy().into_owned();
+    assert_ne!(name, oxabl_schema_link::program_file_name());
+    assert!(!first.exists(), "{} is left", first.display());
+    let parent = first.parent().must();
+    assert_eq!(parent.file_name().must(), "oxabl-schema");
+    assert!(
+        !parent.starts_with(std::env::temp_dir()),
+        "{}",
+        parent.display()
+    );
+    let found = std::fs::symlink_metadata(parent).must();
+    assert_eq!(found.mode() & 0o777, 0o700, "{}", parent.display());
+    let me = std::fs::metadata(std::env::current_exe().must())
+        .must()
+        .uid();
+    assert_eq!(found.uid(), me);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_other_users_can_write_in_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let shared = folder("hostile-shared");
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).must();
+    let client = start(&fixture("shop.df"));
+    let connection = Connection {
+        name: "shared".into(),
+        command: fake(&["-p".into(), "{program}".into()]),
+        directory: Some(shared.clone()),
+        runtime_directory: None,
+        access: Access::ReadOnly,
+        scratch_command: Vec::new(),
+    };
+    call(&client, Command::SaveConnection { connection });
+    let failure = refused(
+        &client,
+        Command::Connect {
+            name: "shared".into(),
+        },
+    );
+    assert!(failure.message.contains("other users"), "{failure}");
+    let left = std::fs::read_dir(&shared).must().count();
+    assert_eq!(left, 0);
+}
+
+/// Where OpenEdge is, from the variables of `tests/openedge.rs`.
+struct Place {
+    exec: Vec<String>,
+    folder: String,
+    dlc: String,
+}
+
+fn place(name: &str) -> Place {
+    let read = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let exec: Vec<String> = serde_json::from_str(&read("OXS_OPENEDGE_EXEC")).must();
+    Place {
+        exec,
+        folder: format!("{}/{name}", read("OXS_OPENEDGE_SCRATCH")),
+        dlc: read("OXS_OPENEDGE_DLC"),
+    }
+}
+
+impl Place {
+    fn shell(&self, script: &str) -> String {
+        let mut words = self.exec.clone();
+        words.extend(["sh".into(), "-c".into(), script.into()]);
+        let output = Process::new(&words[0]).args(&words[1..]).output().must();
+        assert!(
+            output.status.success(),
+            "{script}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn runtime(&self, database: &str) -> Vec<String> {
+        let mut words = self.exec.clone();
+        let script = format!(
+            "cd {dir} && F={{program}}; head -c {{program_bytes}} > \"$F\" && {dlc}/bin/_progres -b {database} -p \"$F\"; rm -f \"$F\"",
+            dir = self.folder,
+            dlc = self.dlc,
+        );
+        words.extend(["sh".into(), "-c".into(), script]);
+        words
+    }
+
+    fn connection(&self, database: &str) -> Connection {
+        Connection {
+            name: "dev".into(),
+            command: self.runtime(database),
+            directory: None,
+            runtime_directory: Some(self.folder.clone()),
+            access: Access::Develop,
+            scratch_command: self.runtime(""),
+        }
+    }
+
+    /// Files whose name holds `oxspwn` anywhere the runtime can write.
+    fn planted(&self) -> String {
+        self.shell("find / -xdev -name '*oxspwn*' 2>/dev/null; true")
+    }
+}
+
+fn openedge_client(place: &Place, first: &[u8], next: &[u8], database: &str) -> Client {
+    let world = MemoryWorld::new();
+    world.put("first.df", first);
+    world.put("next.df", next);
+    let client = Client::start(Parts {
+        world: Box::new(world),
+        shelf: Box::new(MemoryShelf::new()),
+        dialer: Box::new(AblDialer::new()),
+    });
+    let create = Command::CreateProject {
+        path: "project.oxs".into(),
+        df: Some("first.df".into()),
+    };
+    call(&client, create);
+    let connection = place.connection(database);
+    call(&client, Command::SaveConnection { connection });
+    let Reply::ConnectionState(ConnectionState::Connected { .. }) =
+        call(&client, Command::Connect { name: "dev".into() })
+    else {
+        panic!("not connected")
+    };
+    client
+}
+
+/// The next version, from the file `next.df` of the project.
+fn next_version(client: &Client) -> VersionId {
+    let import = Command::ImportDf {
+        path: "next.df".into(),
+    };
+    call(client, import);
+    commit(client, "The next version")
+}
+
+/// The storage areas of the served database, as a structure file.
+const STRUCTURE: &str =
+    "b .\\nd \"Schema Area\":6,32;1 .\\nd \"Data\":7,32;8 .\\nd \"Index\":8,32;8 .\\n";
+
+const TRAILER_UTF8: &str = ".\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
+
+/// A table and an index whose names hold `&` and `$IFS`, which OpenEdge
+/// allows and a shell runs.
+const HOSTILE: &str = "ADD TABLE \"t&touch$IFS#oxspwn1\"\n  AREA \"Data\"\n  DUMP-NAME \"hostile\"\n\nADD FIELD \"k\" OF \"t&touch$IFS#oxspwn1\" AS integer\n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  POSITION 2\n  ORDER 10\n\nADD INDEX \"k\" ON \"t&touch$IFS#oxspwn1\"\n  AREA \"Data\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"k\" ASCENDING\n\n";
+
+const HOSTILE_INDEX: &str = "ADD INDEX \"i&touch$IFS#oxspwn2\" ON \"t&touch$IFS#oxspwn1\"\n  AREA \"Data\"\n  INDEX-FIELD \"k\" DESCENDING\n\n";
+
+/// The hostile table, moved to another area, with a new index.
+fn hostile_next() -> String {
+    let moved = HOSTILE.replacen(
+        "AREA \"Data\"\n  DUMP-NAME",
+        "AREA \"Index\"\n  DUMP-NAME",
+        1,
+    );
+    format!("{moved}{HOSTILE_INDEX}{TRAILER_UTF8}")
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn hostile_names_reach_proutil_as_one_word_and_run_nothing() {
+    let place = place("hostile");
+    place.shell(&format!("rm -rf {f} && mkdir -p {f}", f = place.folder));
+    assert_eq!(place.planted(), "");
+    let first = format!("{HOSTILE}{TRAILER_UTF8}");
+    let client = openedge_client(&place, first.as_bytes(), hostile_next().as_bytes(), "");
+    let second = next_version(&client);
+    let Reply::Simulation(simulation) = call(&client, simulate(second, false)) else {
+        panic!("a simulation")
+    };
+    println!("{simulation:?}");
+    let ran = |start: &str| {
+        let step = simulation.steps.iter().find(|s| s.name.starts_with(start));
+        step.is_some_and(|step| step.passed)
+    };
+    assert!(ran("Build the index"), "{simulation:?}");
+    assert!(ran("Move "), "{simulation:?}");
+    assert!(simulation.passed, "{simulation:?}");
+    assert_eq!(place.planted(), "");
+    place.shell(&format!("rm -rf {}", place.folder));
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn the_line_for_a_person_quotes_hostile_names() {
+    let place = place("hostile-served");
+    place.shell(&format!(
+        "rm -rf {f} && mkdir -p {f} && cd {f} && printf '{STRUCTURE}' > shop.st && {d}/bin/prostrct create shop shop.st >/dev/null && {d}/bin/procopy {d}/empty shop >/dev/null && {d}/bin/proserve shop -H localhost -S 21231 >/dev/null",
+        f = place.folder,
+        d = place.dlc
+    ));
+    let first = format!("{HOSTILE}{TRAILER_UTF8}");
+    let next = format!("{HOSTILE}{HOSTILE_INDEX}{TRAILER_UTF8}");
+    let database = format!("-db {}/shop -H localhost -S 21231", place.folder);
+    let client = openedge_client(&place, first.as_bytes(), next.as_bytes(), &database);
+    let second = next_version(&client);
+    let line = {
+        let applied_first = applied(&client, VersionId(1), None);
+        assert!(applied_first.passed, "{applied_first:?}");
+        let run = applied(&client, second, None);
+        println!("{run:?}");
+        run.steps.last().and_then(|step| step.todo.clone()).must()
+    };
+    let words = place.shell(&format!(
+        "cd {} && proutil() {{ for w; do echo \"[$w]\"; done; }}; {line}",
+        place.folder
+    ));
+    let words: Vec<&str> = words.lines().collect();
+    let wanted = [
+        "-C",
+        "idxactivate",
+        "t&touch$IFS#oxspwn1.i&touch$IFS#oxspwn2",
+        "useindex",
+        "k",
+    ];
+    let wanted: Vec<String> = wanted.iter().map(|word| format!("[{word}]")).collect();
+    assert_eq!(words[1..], wanted, "{line}");
+    assert_eq!(place.planted(), "");
+    drop(client);
+    place.shell(&format!(
+        "cd {f} && timeout 60 {d}/bin/proshut shop -by >/dev/null; rm -rf {f}",
+        f = place.folder,
+        d = place.dlc
+    ));
+}
+
+/// `text` in ISO8859-1 or 1252: one byte for each character, which both
+/// write the same for the letters of these tests.
+fn single_byte(text: &str) -> Vec<u8> {
+    text.chars()
+        .map(|c| u8::try_from(u32::from(c)).must())
+        .collect()
+}
+
+fn accented(codepage: &str, label: &str) -> (String, String) {
+    let table = "ADD TABLE \"Item\"\n  AREA \"Schema Area\"\n  DUMP-NAME \"item\"\n\nADD FIELD \"ItemNum\" OF \"Item\" AS integer\n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  LABEL \"Numéro\"\n  POSITION 2\n  ORDER 10\n\n";
+    let field = format!(
+        "ADD FIELD \"Name\" OF \"Item\" AS character\n  DESCRIPTION \"Été, où ça\"\n  FORMAT \"x(30)\"\n  INITIAL \"Zoë\"\n  LABEL \"{label}\"\n  POSITION 3\n  ORDER 20\n\n"
+    );
+    let trailer = format!(".\nPSC\ncpstream={codepage}\n.\n0000000000\n");
+    (
+        format!("{table}{trailer}"),
+        format!("{table}{field}{trailer}"),
+    )
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn accented_labels_load_in_the_code_page_of_their_project() {
+    let place = place("hostile-codepage");
+    for (codepage, label) in [("ISO8859-1", "Prénom"), ("1252", "Qualité ü")] {
+        place.shell(&format!("rm -rf {f} && mkdir -p {f}", f = place.folder));
+        let (first, next) = accented(codepage, label);
+        let client = openedge_client(&place, &single_byte(&first), &single_byte(&next), "");
+        let second = next_version(&client);
+        let Reply::Simulation(simulation) = call(&client, simulate(second, false)) else {
+            panic!("a simulation")
+        };
+        println!("{codepage}: {simulation:?}");
+        assert!(simulation.passed, "{codepage}: {simulation:?}");
+    }
+    place.shell(&format!("rm -rf {}", place.folder));
+}

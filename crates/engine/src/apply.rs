@@ -26,12 +26,16 @@ pub(crate) fn digest_text(digest: &Digest) -> String {
         .collect()
 }
 
-/// The schema after the first `count` steps: their loads, index builds and
-/// area moves.
-fn after(from: &Image, steps: &[Planned<'_>], count: usize) -> Result<Image, Failure> {
+/// The schema after the first `count` steps of the leg: their loads, index
+/// builds and area moves, and the LOB areas that a person moves.
+fn after(leg: &Leg, steps: &[Planned<'_>], count: usize) -> Result<Image, Failure> {
     let invalid = |text: String| Failure::new(FailureKind::Invalid, text);
-    let mut image = from.clone();
+    let mut image = leg.from.clone();
     for planned in steps.iter().take(count) {
+        if let Action::Person(_) = planned.action {
+            image = lob_areas(image, &leg.to);
+            continue;
+        }
         let edit = match planned.action {
             Action::Load(df) => {
                 let loaded = image.apply_df(df).map_err(|e| invalid(e.to_string()))?;
@@ -57,6 +61,31 @@ fn after(from: &Image, steps: &[Planned<'_>], count: usize) -> Result<Image, Fai
         }
     }
     Ok(image)
+}
+
+/// `image` with the LOB areas of the fields of `to`: what a person does
+/// when OpenEdge cannot move a LOB field.
+fn lob_areas(image: Image, to: &Image) -> Image {
+    let changes = oxabl_schema_migrate::changes(&image, to, &[]);
+    let mut edits = Vec::new();
+    for table in &changes.objects {
+        for field in &table.members {
+            let area = field
+                .attributes
+                .iter()
+                .find(|a| a.keyword == "LOB-AREA" && a.new.is_some());
+            if let Some(area) = area {
+                edits.push(DfEdit::SetAttribute {
+                    object: ObjectRef::field(&table.object.name, &field.object.name),
+                    attribute: AttrText {
+                        keyword: "LOB-AREA".to_string(),
+                        value: area.new.clone(),
+                    },
+                });
+            }
+        }
+    }
+    image.edit(&edits).unwrap_or(image)
 }
 
 /// Makes the type changes of `UPDATE FIELD … AS`, which a database makes and
@@ -85,6 +114,9 @@ struct Start {
     steps: Vec<SimulationStep>,
     started_ms: Option<i64>,
 }
+
+/// The message of a script that started and has no outcome yet.
+const STARTED: &str = "It started, and the app stopped before it ended.";
 
 fn start_of(
     leg: &Leg,
@@ -119,14 +151,14 @@ fn start_of(
             started_ms: None,
         });
     }
-    continue_of(leg, previous, steps, live)
+    continue_of(leg, (previous, record.script_ran), steps, live)
 }
 
 /// Where a migration that stopped goes on: after the steps that passed, or
 /// after one more load when the database shows that it ran.
 fn continue_of(
     leg: &Leg,
-    previous: &AppliedMigration,
+    (previous, script_ran): (&AppliedMigration, Option<bool>),
     steps: &[Planned<'_>],
     live: &Image,
 ) -> Result<Start, Failure> {
@@ -142,21 +174,29 @@ fn continue_of(
         ));
     }
     let mut done = previous.steps[..passed].to_vec();
-    if differ(live, &after(&leg.from, steps, passed)?).is_ok() {
+    let next = steps.get(passed).map(|planned| planned.action);
+    let started = matches!(next, Some(Action::Script(_)))
+        && previous
+            .steps
+            .get(passed)
+            .and_then(|s| s.message.as_deref())
+            .is_some_and(|m| m.starts_with(STARTED));
+    let here = differ(live, &after(leg, steps, passed)?).is_ok();
+    if started && here {
+        return started_script(leg, previous, &steps[passed], script_ran, done);
+    }
+    if here {
         return Ok(Start {
             at: passed,
             steps: done,
             started_ms: Some(previous.started_ms),
         });
     }
-    let next = steps.get(passed).map(|planned| planned.action);
-    let by_hand = matches!(next, Some(Action::Person(_)));
-    let ran = next.is_some_and(Action::changes_schema)
-        && differ(live, &after(&leg.from, steps, passed + 1)?).is_ok();
-    if ran || by_hand {
+    let modelled = next.is_some_and(|a| a.changes_schema() || matches!(a, Action::Person(_)));
+    let ran = modelled && differ(live, &after(leg, steps, passed + 1)?).is_ok();
+    if ran {
         let message = match next {
             Some(Action::Load(_)) => "It had run before the migration stopped.",
-            Some(Action::Person(_)) => "Done by hand.",
             _ => "Done by hand, as the database shows.",
         };
         done.push(SimulationStep {
@@ -181,6 +221,56 @@ fn continue_of(
         "The database of {} is not where version {} stopped, at {name}. Compare it with the version before.",
         previous.connection, leg.version.0
     )))
+}
+
+/// Where a migration goes on after a script that started and has no
+/// outcome: after it when the person says it ran, at it when they say to
+/// run it again, and nowhere until they say.
+fn started_script(
+    leg: &Leg,
+    previous: &AppliedMigration,
+    planned: &Planned<'_>,
+    script_ran: Option<bool>,
+    mut done: Vec<SimulationStep>,
+) -> Result<Start, Failure> {
+    let at = done.len();
+    match script_ran {
+        None => Err(refused(format!(
+            "{} started in the database of {}, and the app stopped before it ended. Check the database, then apply again and say whether it ran.",
+            planned.name, previous.connection
+        ))),
+        Some(false) => Ok(Start {
+            at,
+            steps: done,
+            started_ms: Some(previous.started_ms),
+        }),
+        Some(true) => {
+            done.push(SimulationStep {
+                name: planned.name.clone(),
+                passed: true,
+                elapsed_ms: 0,
+                message: Some("It ran, as you said.".to_string()),
+                version: Some(leg.version),
+                todo: None,
+            });
+            Ok(Start {
+                at: at + 1,
+                steps: done,
+                started_ms: Some(previous.started_ms),
+            })
+        }
+    }
+}
+
+/// What a stop in the middle of a step leaves.
+fn stopped(action: Action<'_>) -> String {
+    match action {
+        Action::Load(_) => "Stopped during the load. The database may hold part of it. Apply again: the app reads the database and goes on where it can.",
+        Action::Script(_) => STARTED,
+        Action::Activate { .. } | Action::Move { .. } => "Stopped while proutil ran. OpenEdge repairs the database when it opens next. Apply again: the app reads the database and goes on where it can.",
+        Action::Person(_) => "Stopped.",
+    }
+    .to_string()
 }
 
 /// How a step on the database ended.
@@ -260,6 +350,18 @@ impl DatabaseSide {
         };
         self.keep(record, &mut applied)?;
         for planned in &steps[start.at.min(steps.len())..] {
+            if let Action::Script(_) = planned.action {
+                applied.steps.push(SimulationStep {
+                    name: planned.name.clone(),
+                    passed: false,
+                    elapsed_ms: 0,
+                    message: Some(STARTED.to_string()),
+                    version: Some(leg.version),
+                    todo: None,
+                });
+                self.keep(record, &mut applied)?;
+                applied.steps.pop();
+            }
             let step = self.step(planned, leg.version, cancel, events);
             let passed = step.passed;
             applied.steps.push(step);
@@ -268,13 +370,15 @@ impl DatabaseSide {
                 return Ok(applied);
             }
         }
-        self.finish(record, &mut applied, cancel, events)?;
+        self.finish((leg, record), &mut applied, cancel, events)?;
         Ok(applied)
     }
 
+    /// Reads the schema of the database: the run is done only when it is
+    /// the schema of the version.
     fn finish(
         &mut self,
-        record: &Record,
+        (leg, record): (&Leg, &Record),
         applied: &mut AppliedMigration,
         cancel: &Cancel,
         events: &mut Vec<Event>,
@@ -284,10 +388,19 @@ impl DatabaseSide {
         let started = Instant::now();
         let dumped = self.dump(cancel, events);
         let (passed, message) = match &dumped {
-            Ok(image) => {
-                applied.schema_digest = Some(digest_text(&image.digest()));
-                (true, None)
-            }
+            Ok(image) => match differ(image, &leg.to) {
+                Ok(()) => {
+                    applied.schema_digest = Some(digest_text(&image.digest()));
+                    (true, None)
+                }
+                Err(found) => (
+                    false,
+                    Some(format!(
+                        "The database is not at version {} after the steps. {found}",
+                        leg.version.0
+                    )),
+                ),
+            },
             Err(failure) => (false, Some(failure.message.clone())),
         };
         let step = SimulationStep {
@@ -346,6 +459,12 @@ impl DatabaseSide {
             Ok(Ran::Passed) => (None, None),
             Ok(Ran::Failed(output)) => (Some(output), None),
             Ok(Ran::Todo(what, todo)) => (Some(for_person(&what)), Some(todo)),
+            Err(failure) if failure.kind == FailureKind::Cancelled => {
+                (Some(stopped(planned.action)), None)
+            }
+            Err(failure) if matches!(planned.action, Action::Script(_)) => {
+                (Some(format!("{STARTED} {}", failure.message)), None)
+            }
             Err(failure) => (Some(failure.message), None),
         };
         let step = SimulationStep {

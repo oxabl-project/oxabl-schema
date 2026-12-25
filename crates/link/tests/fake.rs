@@ -324,7 +324,7 @@ fn a_scratch_database_starts_empty() {
     );
     drop(link);
     let left = std::fs::read_dir(directory_of("scratch")).unwrap().count();
-    assert_eq!(left, 1, "only the program file is left");
+    assert_eq!(left, 0, "nothing is left, not even the program file");
 }
 
 #[test]

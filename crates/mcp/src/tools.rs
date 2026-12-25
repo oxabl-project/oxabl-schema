@@ -872,6 +872,7 @@ const DATABASE_TOOLS: [Tool; 10] = [
             |args| {
                 Ok(Command::SimulateMigration {
                     version: args.version_id("version")?,
+                    run_scripts: false,
                 })
             },
         ),
@@ -893,6 +894,7 @@ const DATABASE_TOOLS: [Tool; 10] = [
                 Ok(Command::ApplyMigration {
                     version: args.version_id("version")?,
                     confirm: args.text("confirm")?,
+                    script_ran: None,
                 })
             },
         ),

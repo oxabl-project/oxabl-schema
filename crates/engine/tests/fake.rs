@@ -115,6 +115,7 @@ fn apply(client: &Client, version: u32) -> Simulation {
     let apply = Command::ApplyMigration {
         version: VersionId(version),
         confirm: "dev".into(),
+        script_ran: None,
     };
     let Reply::Simulation(simulation) = call(client, apply) else {
         panic!("a simulation")
@@ -245,7 +246,10 @@ fn a_migration_goes_from_a_test_database_to_the_database_through_faults() {
     reads(&client);
 
     let second = version_with(&client, "Color", Some("CREATE Item ItemNum=99 Name=Zed"));
-    let simulated = Command::SimulateMigration { version: second };
+    let simulated = Command::SimulateMigration {
+        version: second,
+        run_scripts: true,
+    };
     let Reply::Simulation(simulation) = call(&client, simulated) else {
         panic!("a simulation")
     };
@@ -277,7 +281,14 @@ fn a_migration_goes_from_a_test_database_to_the_database_through_faults() {
     assert_eq!(kept.steps.len(), 2);
 
     connect(&client, &directory, None);
-    let finished = apply(&client, second.0);
+    let again = Command::ApplyMigration {
+        version: second,
+        confirm: "dev".into(),
+        script_ran: Some(false),
+    };
+    let Reply::Simulation(finished) = call(&client, again) else {
+        panic!("a simulation")
+    };
     assert!(finished.passed, "{finished:?}");
     assert_eq!(finished.steps[0], stopped.steps[0]);
     assert_eq!(finished.steps[1].name, "Run fill-Color");
@@ -295,6 +306,7 @@ fn cancel_then_finish(client: &Client, directory: &str) {
     let pending = client.send(Command::ApplyMigration {
         version: third,
         confirm: "dev".into(),
+        script_ran: None,
     });
     for _ in 0..200 {
         let now = record(client);
@@ -310,7 +322,8 @@ fn cancel_then_finish(client: &Client, directory: &str) {
     };
     assert!(!cancelled.passed);
     assert_eq!(cancelled.steps[0].name, "Load the pre-deploy section");
-    assert_eq!(cancelled.steps[0].message.as_deref(), Some("Cancelled."));
+    let stopped = cancelled.steps[0].message.as_deref().unwrap_or_default();
+    assert!(stopped.starts_with("Stopped during the load."), "{stopped}");
     connect(client, directory, None);
     let finished = apply(client, third.0);
     assert!(finished.passed, "{finished:?}");
@@ -318,6 +331,7 @@ fn cancel_then_finish(client: &Client, directory: &str) {
     let again = client.call(Command::ApplyMigration {
         version: third,
         confirm: "dev".into(),
+        script_ran: None,
     });
     assert!(again.is_err());
 }
