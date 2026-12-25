@@ -4,16 +4,14 @@
 //! of `openedge.rs`. The test keeps its files in the folder `kept` of the scratch folder.
 
 mod common;
+#[path = "common/openedge.rs"]
+mod place;
 
-use std::process::Command as Process;
-
-use common::Must;
-use oxabl_schema_api::{
-    Access, Command, Connection, ConnectionState, Edit, Project, Reply, VersionId,
-};
+use oxabl_schema_api::{Command, ConnectionState, Edit, Project, Reply, VersionId};
 use oxabl_schema_engine::synthetic::MemoryWorld;
 use oxabl_schema_engine::{Client, MemoryShelf, Parts};
 use oxabl_schema_link::AblDialer;
+use place::Place;
 
 const GATE: &str = "ADD TABLE \"Gate\"\n  AREA \"Schema Area\"\n  CAN-WRITE \"admin\"\n  \
                     DUMP-NAME \"gate\"\n\n\
@@ -32,58 +30,7 @@ const ASK: &str = "FIND FIRST _File WHERE _File._File-Name = \"Gate\" NO-LOCK.\n
                    PUT UNFORMATTED \"FIELD \" _Field._Field-Name \" VIEW-AS=\" _Field._View-As SKIP.\n\
                    END.\n";
 
-struct Place {
-    exec: Vec<String>,
-    folder: String,
-    dlc: String,
-}
-
-fn place() -> Place {
-    let read = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
-    let exec: Vec<String> = serde_json::from_str(&read("OXS_OPENEDGE_EXEC")).must();
-    assert!(!exec.is_empty(), "OXS_OPENEDGE_EXEC names a command");
-    Place {
-        exec,
-        folder: format!("{}/kept", read("OXS_OPENEDGE_SCRATCH")),
-        dlc: read("OXS_OPENEDGE_DLC"),
-    }
-}
-
 impl Place {
-    fn shell(&self, script: &str) {
-        let mut words = self.exec.clone();
-        words.extend(["sh".into(), "-c".into(), script.into()]);
-        let output = Process::new(&words[0]).args(&words[1..]).output().must();
-        assert!(
-            output.status.success(),
-            "{script}: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    fn runtime(&self, database: &str) -> Vec<String> {
-        let mut words = self.exec.clone();
-        let script = format!(
-            "cd {dir} && F={{program}}; head -c {{program_bytes}} > \"$F\" && {dlc}/bin/_progres -b {database} -p \"$F\"; rm -f \"$F\"",
-            dir = self.folder,
-            dlc = self.dlc,
-        );
-        words.extend(["sh".into(), "-c".into(), script]);
-        words
-    }
-
-    fn connection(&self) -> Connection {
-        Connection {
-            name: "openedge".into(),
-            command: self.runtime(&format!("-db {}/shop", self.folder)),
-            directory: None,
-            runtime_directory: Some(self.folder.clone()),
-            access: Access::Develop,
-            scratch_command: self.runtime(""),
-        }
-    }
-
     /// A served database with the table of [`GATE`], as OpenEdge loads it with its own program.
     fn start(&self) {
         let (f, d) = (&self.folder, &self.dlc);
@@ -95,14 +42,10 @@ impl Place {
              test ! -s shop.e && {d}/bin/proserve shop >/dev/null"
         ));
     }
+}
 
-    fn stop(&self) {
-        self.shell(&format!(
-            "cd {f} && timeout 60 {d}/bin/proshut shop -by >/dev/null; rm -rf {f}",
-            f = self.folder,
-            d = self.dlc
-        ));
-    }
+fn place() -> Place {
+    Place::new("kept")
 }
 
 fn call(client: &Client, command: Command) -> Reply {

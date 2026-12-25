@@ -10,17 +10,17 @@
 //! The test keeps its files in the folder `engine` of the scratch folder.
 
 mod common;
+#[path = "common/openedge.rs"]
+mod place;
 
-use std::process::Command as Process;
-
-use common::Must;
 use oxabl_schema_api::{
-    Access, Command, Connection, ConnectionState, Edit, MigrationScript, ObjectKind, ObjectName,
-    Reply, RowQuery, ScriptPhase, Simulation, VersionId,
+    Command, ConnectionState, Edit, MigrationScript, ObjectKind, ObjectName, Reply, RowQuery,
+    ScriptPhase, Simulation, VersionId,
 };
 use oxabl_schema_engine::synthetic::MemoryWorld;
 use oxabl_schema_engine::{Client, MemoryShelf, Parts};
 use oxabl_schema_link::AblDialer;
+use place::Place;
 
 const SCHEMA: &str = include_str!("../../link/tests/fixtures/shop.df");
 
@@ -32,58 +32,7 @@ DO i = 1 TO 20 TRANSACTION:
 END.
 ";
 
-struct Place {
-    exec: Vec<String>,
-    folder: String,
-    dlc: String,
-}
-
-fn place() -> Place {
-    let read = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
-    let exec: Vec<String> = serde_json::from_str(&read("OXS_OPENEDGE_EXEC")).must();
-    assert!(!exec.is_empty(), "OXS_OPENEDGE_EXEC names a command");
-    Place {
-        exec,
-        folder: format!("{}/engine", read("OXS_OPENEDGE_SCRATCH")),
-        dlc: read("OXS_OPENEDGE_DLC"),
-    }
-}
-
 impl Place {
-    fn shell(&self, script: &str) {
-        let mut words = self.exec.clone();
-        words.extend(["sh".into(), "-c".into(), script.into()]);
-        let output = Process::new(&words[0]).args(&words[1..]).output().must();
-        assert!(
-            output.status.success(),
-            "{script}: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    fn runtime(&self, database: &str) -> Vec<String> {
-        let mut words = self.exec.clone();
-        let script = format!(
-            "cd {dir} && F={{program}}; head -c {{program_bytes}} > \"$F\" && {dlc}/bin/_progres -b {database} -p \"$F\"; rm -f \"$F\"",
-            dir = self.folder,
-            dlc = self.dlc,
-        );
-        words.extend(["sh".into(), "-c".into(), script]);
-        words
-    }
-
-    fn connection(&self) -> Connection {
-        Connection {
-            name: "openedge".into(),
-            command: self.runtime(&format!("-db {}/shop", self.folder)),
-            directory: None,
-            runtime_directory: Some(self.folder.clone()),
-            access: Access::Develop,
-            scratch_command: self.runtime(""),
-        }
-    }
-
     /// A served database with no tables.
     fn start(&self) {
         self.shell(&format!(
@@ -92,14 +41,10 @@ impl Place {
             d = self.dlc
         ));
     }
+}
 
-    fn stop(&self) {
-        self.shell(&format!(
-            "cd {f} && timeout 60 {d}/bin/proshut shop -by >/dev/null; rm -rf {f}",
-            f = self.folder,
-            d = self.dlc
-        ));
-    }
+fn place() -> Place {
+    Place::new("engine")
 }
 
 fn call(client: &Client, command: Command) -> Reply {
@@ -427,7 +372,11 @@ fn the_rows_of_a_dropped_table_stay_in_a_folder_of_the_person() {
         .rsplit_once('/')
         .map(|(f, _)| f.to_string())
         .unwrap_or_default();
-    let exports = folder
+    let run = folder
+        .rsplit_once('/')
+        .map(|(f, _)| f.to_string())
+        .unwrap_or_default();
+    let exports = run
         .rsplit_once('/')
         .map(|(f, _)| f.to_string())
         .unwrap_or_default();
@@ -435,6 +384,6 @@ fn the_rows_of_a_dropped_table_stay_in_a_folder_of_the_person() {
         "test $(wc -l < '{file}') = 5 && test $(stat -c %a '{exports}') = 700"
     ));
     drop(client);
-    place.shell(&format!("rm -r '{folder}'"));
+    place.shell(&format!("rm -r '{run}'"));
     place.stop();
 }

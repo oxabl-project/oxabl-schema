@@ -8,6 +8,7 @@ use oxabl_schema_api::{
 use oxabl_schema_image::{Image, not_kept_sentence};
 use oxabl_schema_link::{Cancel, Dialer, Link, LinkError, Storage};
 
+use crate::connections;
 use crate::exports::Exports;
 use crate::{Connected, DatabaseJob, Run, SchemaJob, Shared, Step};
 
@@ -23,6 +24,7 @@ pub fn owns(command: &Command) -> bool {
         command,
         Command::Connections
             | Command::SaveConnection { .. }
+            | Command::AddConnection { .. }
             | Command::RemoveConnection { .. }
             | Command::Connect { .. }
             | Command::TestConnection { .. }
@@ -50,6 +52,7 @@ pub struct DatabaseSide {
     pub(crate) shared: Arc<Shared>,
     dialer: Box<dyn Dialer>,
     pub(crate) link: Option<Box<dyn Link>>,
+    pub(crate) last_exports: Option<Exports>,
 }
 
 impl DatabaseSide {
@@ -58,6 +61,7 @@ impl DatabaseSide {
             shared,
             dialer,
             link: None,
+            last_exports: None,
         }
     }
 
@@ -89,6 +93,7 @@ impl DatabaseSide {
         match command {
             Command::Connections => Ok(Reply::Connections(self.connections()?)),
             Command::SaveConnection { connection } => self.save_connection(connection),
+            Command::AddConnection { connection } => connections::add(&self.shared, connection),
             Command::RemoveConnection { name } => self.remove_connection(&name),
             Command::Connect { name } => self.connect(&name, cancel, events),
             Command::TestConnection { connection } => self.test_connection(&connection, cancel),
@@ -370,7 +375,7 @@ fn run_migration(steps: &mut Steps, link: &mut dyn Link, run: &Run, cancel: &Can
         steps.version = Some(leg.version);
         for planned in planned(&leg.migration) {
             let done = steps.step(&planned.name, || {
-                match run_action(link, planned.action, cancel) {
+                match run_action(link, planned.action, leg.version, cancel) {
                     Ok(None) => Ok(()),
                     Ok(Some(message)) | Err(message) => Err(message),
                 }
@@ -388,6 +393,7 @@ fn run_migration(steps: &mut Steps, link: &mut dyn Link, run: &Run, cancel: &Can
 pub(crate) fn run_action(
     link: &mut dyn Link,
     action: Action<'_>,
+    version: VersionId,
     cancel: &Cancel,
 ) -> Result<Option<String>, String> {
     let storage = |done: Result<Storage, LinkError>| match done {
@@ -397,7 +403,7 @@ pub(crate) fn run_action(
     };
     match action {
         Action::Load(df) => load_df(link, df, cancel).map(|()| None),
-        Action::Script(abl) => match link.run(&Exports::Simulate.place(abl), cancel) {
+        Action::Script(abl) => match link.run(&Exports::Simulate.place(abl, version), cancel) {
             Ok(run) if run.passed => Ok(None),
             Ok(run) => Ok(Some(run.output)),
             Err(error) => Err(link_failure(&error).message),

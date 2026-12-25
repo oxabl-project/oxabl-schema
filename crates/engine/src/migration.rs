@@ -242,6 +242,11 @@ impl SchemaSide {
     /// scripts that the app did not write run: the digest of the ones they
     /// were shown.
     pub fn simulate(&mut self, version: VersionId, consent: Option<Option<&str>>) -> Answer {
+        if self.shared.connected().is_none() {
+            return Err(
+                Failure::new(FailureKind::NotConnected, "Connect to a database first.").into(),
+            );
+        }
         let from = self.simulated_from(version)?;
         let (legs, problem) = self.legs(from, version)?;
         if legs.is_empty() {

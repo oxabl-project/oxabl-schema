@@ -336,7 +336,12 @@ impl DatabaseSide {
         let live = self.dump(cancel, events)?;
         let first = planned(&run.legs[0].migration);
         let mut start = Some(start_of(&run.legs[0], record, &first, &live)?);
-        let exports = Exports::apply(&record.connection, self.shared.world().now_ms());
+        let exports = Exports::apply(
+            &record.connection,
+            self.shared.world().now_ms(),
+            self.last_exports.as_ref(),
+        );
+        self.last_exports = Some(exports.clone());
         let mut done = Vec::new();
         for leg in &run.legs {
             let applied =
@@ -474,7 +479,7 @@ impl DatabaseSide {
         let outcome = self.with_link(events, |link| match planned.action {
             Action::Load(df) => link.load(df, cancel).map(|()| Ran::Passed),
             Action::Script(abl) => {
-                let placed = exports.place(abl);
+                let placed = exports.place(abl, version);
                 let exported = placed != abl;
                 link.run(&placed, cancel).map(|run| ran(run, exported))
             }

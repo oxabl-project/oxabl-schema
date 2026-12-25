@@ -1,22 +1,30 @@
 //! Where the exports of a migration go: a lasting folder of the person for
-//! an apply, and the scratch folder for a simulation.
+//! an apply, and the scratch folder for a simulation. Each version has a
+//! folder of its own, because two versions may export the same file name.
+
+use oxabl_schema_api::VersionId;
 
 /// The longest connection name in a folder name.
 const NAME_MAX: usize = 64;
+
+/// The most applies to one connection in the same second that get a folder each.
+const SAME_SECOND_MAX: u32 = 99;
 
 /// The folder of the exports of one run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Exports {
     /// A folder of its own below the data folder of the person, on the side
-    /// of the runtime: `oxabl-schema/exports/<name>`.
-    Apply(String),
+    /// of the runtime: `oxabl-schema/exports/<name>`, the same name and the
+    /// number of the apply in its second.
+    Apply(String, u32),
     /// A folder in the scratch database's folder, which goes with it.
     Simulate,
 }
 
 impl Exports {
-    /// The folder of an apply to `connection` that starts at `now_ms`.
-    pub fn apply(connection: &str, now_ms: i64) -> Exports {
+    /// The folder of an apply to `connection` that starts at `now_ms`, after
+    /// the apply that made `last`.
+    pub fn apply(connection: &str, now_ms: i64, last: Option<&Exports>) -> Exports {
         let safe: String = connection
             .chars()
             .map(|ch| {
@@ -28,27 +36,42 @@ impl Exports {
             })
             .take(NAME_MAX)
             .collect();
-        Exports::Apply(format!("{safe}-{}", utc_text(now_ms)))
+        let name = format!("{safe}-{}", utc_text(now_ms));
+        let number = match last {
+            Some(Exports::Apply(before, number)) if *before == name => {
+                (number + 1).min(SAME_SECOND_MAX)
+            }
+            _ => 1,
+        };
+        Exports::Apply(name, number)
     }
 
-    /// The ABL that sets `cOxsFolder` to the folder, makes it, and stops the
-    /// program when it cannot.
-    fn setup(&self) -> String {
+    /// The ABL that sets `cOxsFolder` to the folder of `version`, makes it,
+    /// and stops the program when it cannot.
+    fn setup(&self, version: VersionId) -> String {
         let find = match self {
-            Exports::Apply(name) => format!(
+            Exports::Apply(name, number) => format!(
                 "IF OPSYS = \"WIN32\" THEN cOxsFolder = OS-GETENV(\"LOCALAPPDATA\").\n\
                  ELSE DO:\n\
                  \x20 cOxsFolder = OS-GETENV(\"XDG_DATA_HOME\").\n\
                  \x20 IF cOxsFolder = ? OR NOT cOxsFolder BEGINS \"/\" THEN\n\
                  \x20   cOxsFolder = OS-GETENV(\"HOME\") + \"/.local/share\".\n\
                  END.\n\
-                 cOxsPath = \"oxabl-schema/exports/{name}\".\n"
+                 cOxsPath = \"oxabl-schema/exports/{name}{suffix}/v{version}\".\n",
+                version = version.0,
+                suffix = if *number > 1 {
+                    format!("-{number}")
+                } else {
+                    String::new()
+                },
             ),
-            Exports::Simulate => "cOxsFolder = PDBNAME(\"scratch\").\n\
+            Exports::Simulate => format!(
+                "cOxsFolder = PDBNAME(\"scratch\").\n\
                  IF cOxsFolder <> ? THEN cOxsFolder = REPLACE(cOxsFolder, \"~\\\", \"/\").\n\
                  IF cOxsFolder <> ? THEN cOxsFolder = SUBSTRING(cOxsFolder, 1, R-INDEX(cOxsFolder, \"/\") - 1).\n\
-                 cOxsPath = \"exports\".\n"
-                .to_string(),
+                 cOxsPath = \"exports/v{}\".\n",
+                version.0
+            ),
         };
         let mut abl = String::from(
             "DEFINE VARIABLE cOxsFolder AS CHARACTER NO-UNDO.\n\
@@ -75,9 +98,9 @@ impl Exports {
         abl
     }
 
-    /// `abl` with its export written into the folder, never over a file.
+    /// `abl` with its export written into the folder of `version`, never over a file.
     /// A script that does not export the way the app writes it stays as it is.
-    pub fn place(&self, abl: &str) -> String {
+    pub fn place(&self, abl: &str, version: VersionId) -> String {
         const OPEN: &str = "OUTPUT STREAM sOut TO VALUE(";
         const THROWS: &str = "BLOCK-LEVEL ON ERROR UNDO, THROW.";
         if !abl.lines().any(|line| line == THROWS) {
@@ -108,7 +131,7 @@ impl Exports {
              IF FILE-INFO:FULL-PATHNAME <> ? THEN\n\
              \x20 UNDO, THROW NEW Progress.Lang.AppError({path} + \" is there already. Nothing was written.\", 550).\n"
         );
-        let opened = format!("{}{check}{OPEN}{path}).", self.setup());
+        let opened = format!("{}{check}{OPEN}{path}).", self.setup(version));
         abl.replace(line, &opened).replace(
             &format!("\"rows written to\" {file}."),
             &format!("\"rows written to\" {path}."),

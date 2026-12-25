@@ -13,12 +13,12 @@ use std::sync::{Arc, Mutex};
 
 use common::Must;
 use oxabl_schema_api::{
-    Access, Command, Connection, ConnectionState, DatabaseFacts, Edit, Failure, FailureKind,
-    MigrationScript, PageDirection, Reply, RowPage, RowQuery, ScriptPhase, ScriptRun, SearchQuery,
-    SearchResult, Simulation, Telemetry, VersionId,
+    Access, AttributeEdit, Command, Connection, ConnectionState, DatabaseFacts, Edit, Failure,
+    FailureKind, MigrationScript, ObjectKind, ObjectName, PageDirection, Reply, RowPage, RowQuery,
+    ScriptPhase, ScriptRun, SearchQuery, SearchResult, Simulation, Telemetry, VersionId,
 };
 use oxabl_schema_engine::synthetic::MemoryWorld;
-use oxabl_schema_engine::{Client, MemoryShelf, Parts};
+use oxabl_schema_engine::{Client, MemoryShelf, Parts, World};
 use oxabl_schema_image::Image;
 use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, LinkError, Storage};
 
@@ -281,6 +281,15 @@ fn a_script_that_started_runs_again_only_when_a_person_says_so() {
     let finished = applied(&client, again, Some(false));
     assert!(finished.passed, "{finished:?}");
     assert!(names(&client).contains(&"Yak".to_string()));
+}
+
+#[test]
+fn simulate_with_no_connection_asks_to_connect_before_it_asks_about_scripts() {
+    let client = start(&fixture("shop.df"));
+    let scripted = version_with(&client, "Size", Some("CREATE Item ItemNum=97 Name=Owl"));
+    let asked = refused(&client, simulate(scripted, false));
+    assert_eq!(asked.kind, FailureKind::NotConnected);
+    assert_eq!(asked.message, "Connect to a database first.");
 }
 
 #[test]
@@ -838,11 +847,20 @@ struct Areas {
     /// Loads that change nothing, as when the loader writes its errors
     /// where nobody reads them.
     deaf: bool,
+    spy: Arc<Spy>,
+}
+
+/// The scripts that an [`Areas`] database ran, and how many of the next ones fail.
+#[derive(Default)]
+struct Spy {
+    ran: Mutex<Vec<String>>,
+    fail: Mutex<u32>,
 }
 
 struct AreasDialer {
     schema: Arc<Mutex<String>>,
     deaf: bool,
+    spy: Arc<Spy>,
 }
 
 impl Dialer for AreasDialer {
@@ -851,6 +869,7 @@ impl Dialer for AreasDialer {
             schema: Arc::clone(&self.schema),
             facts: DatabaseFacts::default(),
             deaf: self.deaf,
+            spy: Arc::clone(&self.spy),
         }))
     }
 
@@ -904,9 +923,13 @@ impl Link for Areas {
         *schema = with_areas(&loaded.image.to_df());
         Ok(())
     }
-    fn run(&mut self, _: &str, _: &Cancel) -> Result<ScriptRun, LinkError> {
+    fn run(&mut self, abl: &str, _: &Cancel) -> Result<ScriptRun, LinkError> {
+        self.spy.ran.lock().must().push(abl.to_string());
+        let mut fail = self.spy.fail.lock().must();
+        let passed = *fail == 0;
+        *fail = fail.saturating_sub(1);
         Ok(ScriptRun {
-            passed: true,
+            passed,
             output: String::new(),
             elapsed_ms: 0,
         })
@@ -927,15 +950,25 @@ impl Link for Areas {
 
 /// A project of `shop.df` connected as `dev` to an [`Areas`] database.
 fn areas_client(schema: &str, deaf: bool) -> Client {
+    areas_spied(
+        schema,
+        deaf,
+        Arc::new(Spy::default()),
+        Box::new(MemoryWorld::new()),
+    )
+}
+
+/// The same, with the world as it is given.
+fn areas_spied(schema: &str, deaf: bool, spy: Arc<Spy>, world: Box<dyn World>) -> Client {
     let shop = std::fs::read_to_string(fixture("shop.df")).must();
-    let world = MemoryWorld::new();
-    world.put("first.df", shop.as_bytes());
+    world.write(Path::new("first.df"), shop.as_bytes()).must();
     let client = Client::start(Parts {
-        world: Box::new(world),
+        world,
         shelf: Box::new(MemoryShelf::new()),
         dialer: Box::new(AreasDialer {
             schema: Arc::new(Mutex::new(schema.to_string())),
             deaf,
+            spy,
         }),
     });
     let create = Command::CreateProject {
@@ -1016,4 +1049,163 @@ fn a_database_whose_schema_does_not_read_whole_is_refused() {
     let import = refused(&client, Command::ImportDatabase);
     assert!(import.message.contains("cannot read all"), "{import}");
     assert!(import.message.contains("odd was left out"), "{import}");
+}
+
+/// A world whose clock stands still.
+struct Frozen(MemoryWorld);
+
+impl World for Frozen {
+    fn now_ms(&self) -> i64 {
+        1_800_000_000_000
+    }
+    fn author(&self) -> String {
+        self.0.author()
+    }
+    fn read(&self, path: &Path) -> Result<Vec<u8>, String> {
+        self.0.read(path)
+    }
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        self.0.write(path, bytes)
+    }
+    fn connections(&self) -> Result<Vec<Connection>, String> {
+        self.0.connections()
+    }
+    fn save_connections(&self, connections: &[Connection]) -> Result<(), String> {
+        self.0.save_connections(connections)
+    }
+}
+
+fn spy_ran(spy: &Spy, mark: &str) -> Vec<String> {
+    let ran = spy.ran.lock().must();
+    ran.iter()
+        .filter(|abl| abl.contains(mark))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_script_that_the_app_wrote_to_be_safe_runs_again_with_no_question() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let spy = Arc::new(Spy::default());
+    let client = areas_spied(&shop, false, Arc::clone(&spy), Box::new(MemoryWorld::new()));
+    let edit = Command::Edit {
+        edits: vec![Edit::Set {
+            object: ObjectName {
+                kind: ObjectKind::Field,
+                table: Some("Item".into()),
+                name: "Note".into(),
+            },
+            attribute: AttributeEdit {
+                keyword: "MANDATORY".into(),
+                value: None,
+            },
+        }],
+    };
+    call(&client, edit);
+    let version = commit(&client, "Note is needed");
+
+    *spy.fail.lock().must() = 1;
+    let failed = applied(&client, version, None);
+    assert!(!failed.passed, "{failed:?}");
+    let again = applied(&client, version, None);
+    assert!(again.passed, "{again:?}");
+    assert_eq!(spy_ran(&spy, "Safe to run again.").len(), 2);
+}
+
+#[test]
+fn two_applies_in_one_second_write_their_exports_to_two_folders() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let spy = Arc::new(Spy::default());
+    let world = Box::new(Frozen(MemoryWorld::new()));
+    let client = areas_spied(&shop, false, Arc::clone(&spy), world);
+    let drop = |table: &str| Command::Edit {
+        edits: vec![Edit::Remove {
+            object: ObjectName {
+                kind: ObjectKind::Table,
+                table: None,
+                name: table.into(),
+            },
+        }],
+    };
+    let mut folders = Vec::new();
+    for table in ["Visit", "Item"] {
+        call(&client, drop(table));
+        let version = commit(&client, &format!("Drop {table}"));
+        let run = applied(&client, version, None);
+        assert!(run.passed, "{run:?}");
+        folders.push(exports_folder(&spy));
+    }
+    assert!(folders[0].ends_with("-080000/v2\"."), "{folders:?}");
+    assert!(folders[1].ends_with("-080000-2/v3\"."), "{folders:?}");
+}
+
+/// The folder of the newest export script that the database ran.
+fn exports_folder(spy: &Spy) -> String {
+    let ran = spy.ran.lock().must();
+    let script = ran
+        .iter()
+        .rev()
+        .find(|abl| abl.contains("oxabl-schema/exports/"));
+    let line = script.and_then(|abl| abl.lines().find(|l| l.contains("oxabl-schema/exports/")));
+    line.must().to_string()
+}
+
+#[test]
+fn two_versions_that_export_the_same_file_write_to_two_folders() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let spy = Arc::new(Spy::default());
+    let client = areas_spied(&shop, false, Arc::clone(&spy), Box::new(MemoryWorld::new()));
+    let note = ObjectName {
+        kind: ObjectKind::Field,
+        table: Some("Item".into()),
+        name: "Price".into(),
+    };
+    let readd = "ADD FIELD \"Price\" OF \"Item\" AS decimal\n  FORMAT \"->>,>>9.99\"\n  INITIAL \"0\"\n  POSITION 9\n  DECIMALS 2\n  ORDER 90\n\n";
+    let drop = Command::Edit {
+        edits: vec![Edit::Remove { object: note }],
+    };
+    let first = version_with(&client, "Color", None);
+    let run = applied(&client, first, None);
+    assert!(run.passed, "{run:?}");
+    call(&client, drop.clone());
+    let dropped = commit(&client, "Drop Price");
+    add(&client, readd, "Price again");
+    call(&client, drop);
+    let last = commit(&client, "Drop Price again");
+    for version in [dropped, last] {
+        let Reply::Migration(planned) = call(&client, Command::Migration { version }) else {
+            panic!("a migration")
+        };
+        let save = Command::SaveMigration {
+            version,
+            scripts: planned.scripts,
+            renames: Vec::new(),
+        };
+        call(&client, save);
+    }
+
+    spy.ran.lock().must().clear();
+    let run = applied(&client, last, None);
+    assert!(run.passed, "{run:?}");
+    let ran = spy.ran.lock().must();
+    let exports: Vec<&String> = ran
+        .iter()
+        .filter(|abl| abl.contains("oxabl-schema/exports/"))
+        .collect();
+    assert_eq!(exports.len(), 2, "{exports:?}");
+    let folder = |abl: &str| {
+        let line = abl.lines().find(|l| l.contains("cOxsPath = ")).must();
+        line.to_string()
+    };
+    assert_ne!(folder(exports[0]), folder(exports[1]));
+    assert!(
+        folder(exports[0]).ends_with("/v3\"."),
+        "{}",
+        folder(exports[0])
+    );
+    assert!(
+        folder(exports[1]).ends_with("/v5\"."),
+        "{}",
+        folder(exports[1])
+    );
 }
