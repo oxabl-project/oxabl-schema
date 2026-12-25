@@ -290,3 +290,54 @@ fn an_edit_of_one_table_of_many_reads_one_object() {
     assert_eq!(reading.updated(&next).objects_read(), 1);
     assert_eq!(reading.updated(&image).objects_read(), 0);
 }
+
+const MANY: usize = 70;
+const PARTS_MAX: usize = 64;
+
+fn plain(flipped: &[bool]) -> Image {
+    let mut text = String::new();
+    for (at, flip) in flipped.iter().enumerate() {
+        let table = Table {
+            name: format!("Plain{at}"),
+            area: "Data",
+            description: *flip,
+            fields: vec![Field {
+                name: "Id".into(),
+                kind: "integer",
+                label: true,
+            }],
+            indexes: Vec::new(),
+        };
+        text.push_str(&table_text(&table));
+    }
+    load(&text)
+}
+
+#[test]
+fn a_reading_that_was_updated_many_times_reads_everything_again_past_64_parts() {
+    let mut flipped = vec![false; MANY];
+    let mut reading = Reading::new(&plain(&flipped));
+    let mut work = Vec::new();
+    for at in 0..MANY - 1 {
+        flipped[at] = true;
+        reading = reading.updated(&plain(&flipped));
+        work.push(reading.objects_read());
+    }
+    let first_full = work.iter().position(|read| *read == MANY).unwrap_or(0);
+    assert_eq!(first_full, PARTS_MAX - 1, "{work:?}");
+    assert!(work[..first_full].iter().all(|read| *read == 1), "{work:?}");
+    assert_eq!(work[first_full + 1], 1, "{work:?}");
+}
+
+#[test]
+fn a_part_with_no_object_left_is_not_kept() {
+    let mut flipped = vec![false; MANY];
+    let mut reading = Reading::new(&plain(&flipped));
+    for round in 0..PARTS_MAX - 1 {
+        flipped.fill(round % 2 == 0);
+        reading = reading.updated(&plain(&flipped));
+        assert_eq!(reading.objects_read(), MANY, "round {round}");
+    }
+    flipped[5] = !flipped[5];
+    assert_eq!(reading.updated(&plain(&flipped)).objects_read(), 1);
+}

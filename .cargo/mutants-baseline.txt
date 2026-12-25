@@ -241,3 +241,47 @@ crates/mcp/src/answer.rs: replace > with >= in longest_string
 crates/mcp/src/answer.rs: replace > with >= in longest_string
 crates/mcp/src/answer.rs: replace match guard at.len() < DEPTH_MAX with true in longest_string
 crates/mcp/src/answer.rs: replace match guard at.len() < DEPTH_MAX with true in longest_string
+
+# advise: the bits of the name words share no bit, so `|` and `^` give the same set.
+crates/advise/src/field.rs: replace | with ^ in text_as_data
+
+# advise: a table with no new records gives a flat line, which has no forecast; the times of a series that spans days are never all equal.
+crates/advise/src/forecast.rs: replace > with >= in Line::fit
+crates/advise/src/forecast.rs: replace > with >= in creates
+
+# advise: how the objects split into parts and threads changes the time of a reading, not its answer.
+crates/advise/src/model.rs: replace + with * in split
+crates/advise/src/model.rs: replace + with - in split
+crates/advise/src/model.rs: replace += with *= in split
+crates/advise/src/model.rs: replace / with % in read_parts
+crates/advise/src/model.rs: replace / with * in read_parts
+crates/advise/src/model.rs: replace < with <= in split
+crates/advise/src/model.rs: replace <= with > in read_parts
+
+# advise: an early trim of the relations keeps the ones that the last trim keeps.
+crates/advise/src/relation.rs: replace * with + in relations
+crates/advise/src/relation.rs: replace * with / in relations
+crates/advise/src/relation.rs: replace > with < in relations
+crates/advise/src/relation.rs: replace > with == in relations
+crates/advise/src/relation.rs: replace > with >= in relations
+
+# advise: a name that 257 tables share has no confidence left, whatever limit stops the search.
+crates/advise/src/relation.rs: replace > with == in children_of
+crates/advise/src/relation.rs: replace > with >= in children_of
+
+# advise: the join of OpenEdge names the key of the relation, so its two checks always agree.
+crates/advise/src/relation.rs: replace && with || in agree_with_of
+
+# advise: the mutant loops forever, so its test can only time out.
+crates/advise/src/sequence.rs: delete ! in integer_key_runs_out
+crates/advise/src/sequence.rs: replace + with * in integer_key_runs_out
+crates/advise/src/text.rs: replace + with * in word_slices
+crates/advise/src/text.rs: replace + with * in word_slices
+crates/advise/src/text.rs: replace + with - in word_slices
+
+# advise: a share of an empty count is nothing, and the first character of a word is never a break, so `>` and `>=` agree.
+crates/advise/src/text.rs: replace > with >= in word_slices
+crates/advise/src/usage.rs: replace > with >= in full
+crates/advise/src/usage.rs: replace > with >= in lock_waits
+crates/advise/src/usage.rs: replace > with >= in scans
+crates/advise/src/usage.rs: replace > with >= in splits
