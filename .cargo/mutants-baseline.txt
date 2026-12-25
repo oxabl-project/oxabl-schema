@@ -206,15 +206,19 @@ crates/mcp/src/bridge.rs: replace * with +
 crates/mcp/src/bridge.rs: replace * with /
 crates/mcp/src/bridge.rs: replace * with /
 crates/mcp/src/bridge.rs: replace * with /
-crates/mcp/src/bridge.rs: replace + with * in read_response
-crates/mcp/src/bridge.rs: replace + with - in read_response
 crates/mcp/src/catalog.rs: replace * with +
+crates/mcp/src/bridge.rs: replace * with +
+crates/mcp/src/bridge.rs: replace + with * in read_all
+crates/mcp/src/bridge.rs: replace < with <= in read_all
 
 # mcp: the time limit of a command is an hour, so no test waits for it.
-crates/mcp/src/bridge.rs: replace + with - in post
 crates/mcp/src/protocol.rs: replace * with +
 crates/mcp/src/protocol.rs: replace * with /
 crates/mcp/src/protocol.rs: replace >= with < in run
+crates/mcp/src/bridge.rs: delete ! in read_all
+crates/mcp/src/bridge.rs: replace && with || in post
+crates/mcp/src/bridge.rs: replace + with - in read_all
+crates/mcp/src/bridge.rs: replace == with != in post
 
 # mcp: mutants that hang the server, the bridge or the engine; the tests end by their time limit, so the run counts them as survivors.
 crates/mcp/src/bridge.rs: replace <impl Drop for Permit>::drop with ()
@@ -225,6 +229,10 @@ crates/mcp/src/http.rs: replace Connection::fill -> Result<(), ReadError> with O
 crates/mcp/src/scope.rs: replace names_a_path -> bool with false
 crates/mcp/src/scope.rs: replace <impl Disk for RealDisk>::kind -> Option<Kind> with None
 crates/mcp/src/scope.rs: replace || with && in names_a_path
+crates/mcp/src/bridge.rs: replace parse_line -> Option<Value> with Some(Default::default())
+crates/mcp/src/http.rs: delete ! in parse_head
+crates/mcp/src/http.rs: replace && with || in parse_head
+crates/mcp/src/protocol.rs: replace receive -> Option<Result<Reply, Failure>> with None
 
 # mcp: every command through the check of paths costs one more Project command and changes no answer.
 crates/mcp/src/scope.rs: replace names_a_path -> bool with true
@@ -250,7 +258,10 @@ crates/mcp/src/http.rs: replace >= with < in linger
 crates/mcp/src/http.rs: replace find_head_end -> Option<usize> with None
 crates/mcp/src/http.rs: replace || with && in linger
 
-# mcp: a connection that the client resets; no test can send a reset with the standard library.
+# mcp: a read that a signal interrupts, which no test sends.
+crates/mcp/src/bridge.rs: replace match guard error.kind() == ErrorKind::Interrupted with false in read_all
+
+# mcp: a connection that the client resets. The next read finds its end, so it closes either way.
 crates/mcp/src/http.rs: replace match guard waits(error.kind()) with true in Connection::fill
 crates/mcp/src/http.rs: replace waits -> bool with true
 crates/mcp/src/http.rs: replace waits -> bool with true
@@ -304,6 +315,8 @@ crates/advise/src/model.rs: replace / with % in read_parts
 crates/advise/src/model.rs: replace / with * in read_parts
 crates/advise/src/model.rs: replace < with <= in split
 crates/advise/src/model.rs: replace <= with > in read_parts
+crates/advise/src/model.rs: replace * with +
+crates/advise/src/model.rs: replace * with /
 
 # advise: an early trim of the relations keeps the ones that the last trim keeps.
 crates/advise/src/relation.rs: replace * with + in relations
@@ -325,6 +338,9 @@ crates/advise/src/sequence.rs: replace + with * in integer_key_runs_out
 crates/advise/src/text.rs: replace + with * in word_slices
 crates/advise/src/text.rs: replace + with * in word_slices
 crates/advise/src/text.rs: replace + with - in word_slices
+
+# advise: every name tries each other name for its fix, so the tests run into their time limit.
+crates/advise/src/name.rs: replace is_refused -> bool with true
 
 # advise: a share of an empty count is nothing, and the first character of a word is never a break, so `>` and `>=` agree.
 crates/advise/src/text.rs: replace > with >= in word_slices

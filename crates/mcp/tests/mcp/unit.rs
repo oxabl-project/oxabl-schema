@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use oxabl_schema_api::{VersionId, VersionRef};
-use oxabl_schema_mcp::{Permissions, token, version_ref};
+use oxabl_schema_mcp::{DEVELOP_MAX, Develop, Permissions, token, version_ref};
 use serde_json::{Value, json};
 
 use crate::common::{ALL, Must, NONE, TOKEN, shop};
@@ -561,4 +561,32 @@ fn a_windows_path_is_inside_a_folder_by_its_drive_or_share_and_its_names() {
         text_path("//host/share/x.df", None, Flavor::Unix).map(|path| path.text()),
         Ok("/host/share/x.df".into())
     );
+}
+
+#[test]
+fn a_full_list_of_develop_connections_takes_no_more_names() {
+    let name = |number: usize| format!("develop{number}");
+    let develop = Develop::default();
+    for _ in 0..DEVELOP_MAX {
+        develop.allow(&name(0));
+    }
+    let names: Vec<String> = (1..DEVELOP_MAX).map(name).collect();
+    for name in &names {
+        develop.allow(name);
+    }
+    assert!(
+        names.iter().all(|name| develop.allows(name)),
+        "a name given again takes no place"
+    );
+    develop.allow(&name(DEVELOP_MAX));
+    assert!(!develop.allows(&name(DEVELOP_MAX)));
+    assert!(develop.allows(&name(0)));
+}
+
+#[test]
+fn a_server_writes_the_address_that_a_bridge_reads() {
+    let mut rig = shop(NONE);
+    let file = rig.folder.join("mcp-address");
+    rig.server.publish_address(file.clone()).must("the address");
+    assert_eq!(token::read_address(&file), Some(rig.server.url()));
 }

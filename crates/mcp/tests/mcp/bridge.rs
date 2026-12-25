@@ -817,6 +817,8 @@ fn the_token_goes_only_to_a_server_that_proves_it_holds_it() {
     let answer = session.receive();
     let message = answer["error"]["message"].as_str().must("a message");
     assert!(message.contains("did not send the token"), "{message}");
+    let place = format!("The program at {} is not ", upstream.host);
+    assert!(message.starts_with(&place), "{message}");
     session.send(&call(2, "tools/list", &json!({})));
     session.receive();
     assert!(upstream.requests().is_empty(), "no request with the token");
@@ -836,5 +838,46 @@ fn the_token_goes_only_to_a_server_that_proves_it_holds_it() {
         3,
         "a server that proved itself is not asked again"
     );
+    session.finish().1.must("the bridge ends");
+}
+
+/// Proves the token on the first connection, and cuts the second one off in the middle of the
+/// answer. The close resets the connection because most of the request is not read.
+fn cut_off_the_answer(listener: &TcpListener) {
+    let port = listener.local_addr().must("an address").port();
+    let (mut stream, _) = listener.accept().must("the challenge");
+    let request = read_request(&mut stream).must("a request");
+    answer_challenge(&mut stream, &request, port, true);
+    drop(stream);
+    let (mut stream, _) = listener.accept().must("the request");
+    let mut seen = [0_u8; 4096];
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let count = stream.peek(&mut seen).must("the request");
+        if seen[..count].ends_with(b"}") || seen[..count].ends_with(b"}\n") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the request is not whole");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    stream.read_exact(&mut [0_u8; 1]).must("one byte");
+    stream
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{")
+        .must("a part of the answer");
+}
+
+#[test]
+fn an_answer_that_is_cut_off_is_an_error_and_not_an_answer() {
+    let listener = TcpListener::bind("127.0.0.1:0").must("a listener");
+    let host = listener.local_addr().must("an address").to_string();
+    let server = std::thread::spawn(move || cut_off_the_answer(&listener));
+    let mut session = Session::start(&format!("http://{host}/mcp"));
+    session.send(&call(1, "tools/list", &json!({})));
+    let answer = session.receive();
+    let message = answer["error"]["message"].as_str().must("a message");
+    let start = format!("oxabl-schema does not answer at {host}: ");
+    assert!(message.starts_with(&start), "{message}");
+    assert!(!message.contains("not an HTTP answer"), "{message}");
+    server.join().must("the server ends");
     session.finish().1.must("the bridge ends");
 }
