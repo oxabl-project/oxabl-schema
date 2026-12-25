@@ -982,3 +982,19 @@ fn quit_with_scripts_not_saved_saves_them_when_asked(cx: &mut TestAppContext) {
             .any(|s| s.abl.contains("/* checked */"))
     );
 }
+
+#[gpui_kit::test]
+fn a_close_by_an_assistant_during_a_command_of_the_window_is_shown(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    let session = ui.session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.try_send(Command::Project, cx, |_, _, _| {});
+            ui.send(Command::CloseProject);
+            s.poll_events(cx);
+        });
+    });
+    ui.wait(cx, "the start page", |window, _| {
+        window.try_find("start").is_some()
+    });
+}

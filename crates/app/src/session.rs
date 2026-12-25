@@ -159,6 +159,8 @@ pub struct Session {
     /// Whether the person stopped the commands that run now.
     stopped: bool,
     events: Option<Receiver<Event>>,
+    /// The newest revision that the engine told of and that the window has not looked at yet.
+    heard: Option<u64>,
     _poll: Option<Task<()>>,
 }
 
@@ -204,6 +206,7 @@ impl Session {
             selected_since: 0,
             stopped: false,
             events,
+            heard: None,
             _poll: Some(poll),
         }
     }
@@ -653,18 +656,15 @@ impl Session {
         )));
     }
 
-    fn poll_events(&mut self, cx: &mut Context<Self>) {
+    /// Looks at what the engine told since the last look, as the window does four times a second.
+    pub fn poll_events(&mut self, cx: &mut Context<Self>) {
         let Some(events) = &self.events else {
             return;
         };
-        let mut project = false;
         let mut connection = false;
         for _ in 0..EVENTS_PER_POLL {
             match events.try_recv() {
-                Ok(Event::ProjectChanged { revision }) => {
-                    let known = self.project.as_ref().map(|p| p.revision);
-                    project |= known != Some(revision);
-                }
+                Ok(Event::ProjectChanged { revision }) => self.heard = Some(revision),
                 Ok(Event::ConnectionChanged) => connection = true,
                 Ok(Event::Measured) => {}
                 Ok(Event::StepStarted { name, version }) => {
@@ -685,7 +685,13 @@ impl Session {
                 }
             }
         }
-        if project && self.busy == 0 {
+        // A change that comes while a command of the window runs waits for its answer.
+        let heard = if self.busy == 0 {
+            self.heard.take()
+        } else {
+            None
+        };
+        if heard.is_some() && heard != self.project.as_ref().map(|p| p.revision) {
             if self.project.is_some() {
                 self.refresh(cx);
             } else {
