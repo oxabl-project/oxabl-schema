@@ -11,15 +11,38 @@ use crate::table::{FieldWay, TablePlan};
 
 /// The longest name of a script.
 const SCRIPT_NAME_MAX: usize = 64;
+/// The longest name of a file that an export writes, without its extension.
+const FILE_STEM_MAX: usize = 64;
 
 struct Scripts {
     list: Vec<MigrationScript>,
     names: BTreeSet<String>,
+    /// The files that the export scripts write, in lower case.
+    files: BTreeSet<String>,
     /// The phase of the scripts pushed from now on.
     phase: ScriptPhase,
 }
 
 impl Scripts {
+    /// A file name for an export, made of `stem` and not given twice.
+    fn file(&mut self, stem: &str) -> String {
+        let base = file_stem(stem);
+        let bound = self.files.len() + 1;
+        let stem = (1..=bound)
+            .map(|n| {
+                if n == 1 {
+                    base.clone()
+                } else {
+                    format!("{base}-{n}")
+                }
+            })
+            .find(|stem| !self.files.contains(&stem.to_ascii_lowercase()))
+            .unwrap_or_default();
+        assert!(!stem.is_empty(), "one of n + 1 names is free");
+        self.files.insert(stem.to_ascii_lowercase());
+        format!("{stem}.d")
+    }
+
     fn push(&mut self, parts: &[&str], abl: String) {
         let base = script_name(parts);
         let bound = self.names.len() + 1;
@@ -55,6 +78,7 @@ pub(crate) fn scripts(
     let mut out = Scripts {
         list: Vec::new(),
         names: BTreeSet::new(),
+        files: BTreeSet::new(),
         phase: ScriptPhase::Before,
     };
     for diff in &compared.diff.tables {
@@ -89,11 +113,37 @@ fn script_name(parts: &[&str]) -> String {
     name.trim_matches('-').to_string()
 }
 
+/// The letters, digits, `-` and `_` of `text`, so that it cannot name a folder.
+fn file_stem(text: &str) -> String {
+    let stem: String = (text.chars())
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .take(FILE_STEM_MAX)
+        .collect();
+    if stem.is_empty() {
+        "table".to_string()
+    } else {
+        stem
+    }
+}
+
+fn plain_file_name(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= FILE_STEM_MAX
+        && (text.chars()).all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
 fn export_table(out: &mut Scripts, table: &Table) {
-    let file = format!(
-        "{}.d",
-        table.dump_name.as_deref().unwrap_or(&table.display_name)
-    );
+    let stem = match table.dump_name.as_deref() {
+        Some(dump) if plain_file_name(dump) => dump,
+        _ => &table.display_name,
+    };
+    let file = out.file(stem);
     let purpose = format!(
         "Writes the rows of {} to {file} before the table is dropped.",
         table.display_name
@@ -110,7 +160,7 @@ fn exports(out: &mut Scripts, plan: &TablePlan<'_>) {
         let table = &plan.from.display_name;
         let keys = primary_keys(plan.from);
         let values = format!("{keys} {table}.{}", field.display_name);
-        let file = format!("{table}-{}.d", field.display_name);
+        let file = out.file(&format!("{table}-{}", field.display_name));
         let purpose = format!(
             "Writes {table}.{} with the key of each row to {file} before its data is lost.",
             field.display_name

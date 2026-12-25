@@ -555,3 +555,43 @@ fn every_bundle_is_what_a_person_read() {
         "these bundles differ from tests/golden: {differ:?}; read the change, then OXS_BLESS=1"
     );
 }
+
+fn table_text(name: &str, dump_name: &str) -> String {
+    format!(
+        "ADD TABLE \"{name}\"\n  AREA \"Data\"\n  DUMP-NAME \"{dump_name}\"\n\nADD FIELD \"Id\" OF \"{name}\" AS integer\n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  POSITION 2\n  ORDER 10\n\nADD INDEX \"Id\" ON \"{name}\"\n  AREA \"Index\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"Id\" ASCENDING\n\n"
+    )
+}
+
+#[test]
+fn exports_of_dropped_tables_never_share_or_leave_the_folder() {
+    let from = [
+        table_text("Alpha", "same"),
+        table_text("Beta", "SAME"),
+        table_text("Gamma", "../../escape"),
+        table_text("Delta", "C:\\data\\out"),
+    ]
+    .concat();
+    let migration = plan_of(&load(&from), &load(""), &[]);
+    let files: Vec<String> = (migration.scripts.iter())
+        .filter(|script| script.name.starts_with("export-"))
+        .filter_map(|script| {
+            let line = script.abl.lines().find(|l| l.contains("TO VALUE("))?;
+            let start = line.find("VALUE(\"")? + 7;
+            Some(line[start..line.rfind("\")")?].to_string())
+        })
+        .collect();
+    assert_eq!(files.len(), 4, "{files:?}");
+    let folded: std::collections::BTreeSet<String> =
+        files.iter().map(|f| f.to_lowercase()).collect();
+    assert_eq!(folded.len(), 4, "two exports write one file: {files:?}");
+    for file in &files {
+        let stem = file.strip_suffix(".d").unwrap_or(file);
+        assert!(
+            !stem.is_empty()
+                && stem
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            "{file} could name a folder"
+        );
+    }
+}
