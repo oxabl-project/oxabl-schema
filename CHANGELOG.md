@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `migrate` ends with exit code 1 when it cannot make a change, and names the change on standard error. **`migrate --json` now prints an object** with `files`, `blockers` and `risks`, not a list of files.
+- A command refuses an option that it does not take, with exit code 2. Before, it ignored the option.
+- The commands print control characters in names and messages as spaces, and stop quietly when the reader of their output goes away.
 - The advice from measurements starts again after a restart of the server that happened between two measurements. Before, an index could be called unused in days that the app did not see.
 
 ## 0.1.1

@@ -1,8 +1,8 @@
 //! The command line: the server with no window, the stdio bridge, and
 //! commands that do one thing and print the answer.
 //!
-//! Exit codes: 0 when it worked, 1 when `check` finds a problem, 2 when the
-//! command could not run.
+//! Exit codes: 0 when it worked, 1 when `check` finds a problem or `migrate`
+//! a change that it cannot make, 2 when the command could not run.
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use oxabl_schema_api::{
     ChangeKind, Command, Failure, FilterOp, Finding, FindingLevel, ObjectChange, ObjectKind,
-    ObjectName, Reply, RowFilter, RowPage, RowQuery, SchemaChanges, SchemaSummary, VersionInfo,
-    VersionRef,
+    ObjectName, Reply, Risk, RowFilter, RowPage, RowQuery, SchemaChanges, SchemaSummary,
+    VersionInfo, VersionRef,
 };
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, RealWorld};
 use oxabl_schema_link::AblDialer;
@@ -51,6 +51,7 @@ Usage:
   oxabl-schema summary FILE           Count the tables, fields and indexes.
   oxabl-schema diff A B               Show the changes from A to B.
   oxabl-schema migrate A B --out DIR  Write the migration from A to B.
+                                      Exit 1 on a change that it cannot make.
   oxabl-schema check FILE             List the findings. Exit 1 on a problem.
   oxabl-schema import PROJECT DF [--force]
                                       Put a .df file in the working copy of a project.
@@ -64,7 +65,8 @@ Usage:
 
 A and B are .df files, or with --project P: draft, head, empty, a version number or a tag.
 OP is =, begins, contains, > or <, or unknown with no value. Give --where up to 8 times.
---force replaces a working copy that has changes. --json prints JSON. Exit codes: 0 done, 1 check found a problem, 2 error.
+--force replaces a working copy that has changes. --json prints JSON.
+Exit codes: 0 done, 1 check found a problem or migrate cannot make a change, 2 error.
 On Windows, oxabl-schema opens the window and oxabl-schema-cli runs the commands.";
 
 struct Arguments {
@@ -83,25 +85,23 @@ pub fn run(arguments: &[OsString]) -> Outcome {
     let command = first.to_string_lossy();
     let rest = &arguments[1..];
     let result = match command.as_ref() {
-        "-h" | "--help" | "help" => {
-            println!("{USAGE}");
-            Ok(EXIT_OK)
-        }
+        "-h" | "--help" | "help" => print_text(&format!("{USAGE}\n")).map(|()| EXIT_OK),
         "-V" | "--version" => {
-            println!("oxabl-schema {}", env!("CARGO_PKG_VERSION"));
-            Ok(EXIT_OK)
+            let version = env!("CARGO_PKG_VERSION");
+            print_text(&format!("oxabl-schema {version}\n")).map(|()| EXIT_OK)
         }
-        "serve" => parse(rest).and_then(|args| serve(&args)),
-        "mcp-stdio" => parse(rest).and_then(|args| stdio(&args)),
+        "serve" => parse("serve", rest).and_then(|args| serve(&args)),
+        "mcp-stdio" => parse("mcp-stdio", rest).and_then(|args| stdio(&args)),
         "summary" | "diff" | "migrate" | "check" | "import" | "export" | "report" | "log"
-        | "commit" | "rows" => parse(rest).and_then(|args| one_shot(&command, &args)),
+        | "commit" | "rows" => parse(&command, rest).and_then(|args| one_shot(&command, &args)),
         other if other.starts_with('-') => Err(format!("{other} is not an option.")),
-        _ => return Outcome::Window(Some(PathBuf::from(first))),
+        _ if rest.is_empty() => return Outcome::Window(Some(PathBuf::from(first))),
+        _ => Err("Give one file to open. See oxabl-schema --help.".into()),
     };
     match result {
         Ok(code) => Outcome::Exit(code),
         Err(message) => {
-            eprintln!("oxabl-schema: {message}");
+            say(&format!("oxabl-schema: {message}"));
             Outcome::Exit(EXIT_ERROR)
         }
     }
@@ -122,27 +122,52 @@ fn one_shot(command: &str, args: &Arguments) -> Result<u8, String> {
     }
 }
 
-fn parse(raw: &[OsString]) -> Result<Arguments, String> {
-    const VALUED: [&str; 15] = [
-        "--allow-folder",
-        "--connection",
-        "--where",
-        "--fields",
-        "--index",
-        "--limit",
-        "--port",
-        "--allow",
-        "--url",
-        "--project",
-        "--out",
-        "--version",
-        "-m",
-        "--message",
-        "--tag",
-    ];
+/// The options that a command takes: those with a value, and those without one.
+fn options_of(command: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    match command {
+        "serve" => (
+            &["--port", "--allow", "--allow-folder", "--connection"],
+            &["--force"],
+        ),
+        "mcp-stdio" => (&["--url"], &[]),
+        "diff" => (&["--project"], &["--json"]),
+        "migrate" => (&["--project", "--out"], &["--json"]),
+        "import" => (&[], &["--json", "--force"]),
+        "export" => (&["--version"], &["--json"]),
+        "report" => (&["--version"], &["--json", "--findings"]),
+        "commit" => (&["-m", "--tag"], &["--json"]),
+        "rows" => (&["--where", "--fields", "--index", "--limit"], &["--json"]),
+        _ => (&[], &["--json"]),
+    }
+}
+
+/// Every option of every command, to tell a wrong place from a wrong word.
+const OPTIONS: [&str; 18] = [
+    "--allow",
+    "--allow-folder",
+    "--connection",
+    "--fields",
+    "--findings",
+    "--force",
+    "--index",
+    "--json",
+    "--limit",
+    "--message",
+    "--out",
+    "--port",
+    "--project",
+    "--tag",
+    "--url",
+    "--version",
+    "--where",
+    "-m",
+];
+
+fn parse(command: &str, raw: &[OsString]) -> Result<Arguments, String> {
     if raw.len() > ARGUMENTS_MAX {
         return Err("There are too many arguments.".into());
     }
+    let (valued, plain) = options_of(command);
     let mut args = Arguments {
         positional: Vec::new(),
         options: Vec::new(),
@@ -151,22 +176,22 @@ fn parse(raw: &[OsString]) -> Result<Arguments, String> {
     };
     let mut words = raw.iter().map(|word| word.to_string_lossy().into_owned());
     while let Some(word) = words.next() {
-        if word == "--json" {
-            args.json = true;
-        } else if word == "--findings" {
-            args.options.push((word, String::new()));
-        } else if word == "--force" {
-            args.force = true;
-        } else if VALUED.contains(&word.as_str()) {
+        let name = if word == "--message" { "-m" } else { &word };
+        if valued.contains(&name) {
             let value = words
                 .next()
                 .ok_or_else(|| format!("{word} needs a value."))?;
-            let name = if word == "--message" {
-                "-m".into()
-            } else {
-                word
-            };
-            args.options.push((name, value));
+            args.options.push((name.to_string(), value));
+        } else if plain.contains(&name) {
+            match name {
+                "--json" => args.json = true,
+                "--force" => args.force = true,
+                _ => args.options.push((word, String::new())),
+            }
+        } else if OPTIONS.contains(&name) {
+            return Err(format!(
+                "{command} does not take {word}. See oxabl-schema --help."
+            ));
         } else if word.starts_with('-') && word.len() > 1 {
             return Err(format!("{word} is not an option. See oxabl-schema --help."));
         } else {
@@ -231,7 +256,7 @@ fn say_not_kept(reply: &Reply) {
         _ => None,
     };
     if let Some(note) = note {
-        eprintln!("{note}");
+        say(note);
     }
 }
 
@@ -261,8 +286,25 @@ fn open(file: &str) -> Result<Client, String> {
 
 fn print_json(value: &impl Serialize) -> Result<(), String> {
     let text = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?;
-    println!("{text}");
-    Ok(())
+    print_text(&format!("{text}\n"))
+}
+
+/// Writes the answer of a command. A reader that went away wants no more of it.
+fn print_text(text: &str) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
+            Err(format!("The output cannot be written: {error}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Adds one line to `text`. Names and messages come from files, so a control
+/// character in them, which a terminal would obey, becomes a space.
+fn add_line(text: &mut String, line: &str) {
+    text.extend(line.chars().map(|c| if c.is_control() { ' ' } else { c }));
+    text.push('\n');
 }
 
 fn serve(args: &Arguments) -> Result<u8, String> {
@@ -322,9 +364,13 @@ fn serve(args: &Arguments) -> Result<u8, String> {
     Ok(EXIT_OK)
 }
 
-/// Writes a line for the person, also when nobody reads it.
-fn say(line: &str) {
-    writeln!(std::io::stderr(), "{line}").ok();
+/// Writes to the error stream, also when nobody reads it.
+fn say(message: &str) {
+    let mut text = String::new();
+    for line in message.lines() {
+        add_line(&mut text, line);
+    }
+    std::io::stderr().write_all(text.as_bytes()).ok();
 }
 
 /// How often serve looks for Ctrl+C.
@@ -460,7 +506,7 @@ fn summary(args: &Arguments) -> Result<u8, String> {
     if args.json {
         print_json(&summary)?;
     } else {
-        print!("{}", summary_text(&summary));
+        print_text(&summary_text(&summary))?;
     }
     Ok(EXIT_OK)
 }
@@ -481,10 +527,11 @@ fn summary_text(summary: &SchemaSummary) -> String {
         .unwrap_or(0);
     for table in &summary.tables {
         let area = table.area.as_deref().unwrap_or("");
-        text.push_str(&format!(
-            "  {:width$}  {:>4} fields  {:>3} indexes  {area}\n",
+        let line = format!(
+            "  {:width$}  {:>4} fields  {:>3} indexes  {area}",
             table.name, table.field_count, table.index_count
-        ));
+        );
+        add_line(&mut text, &line);
     }
     text
 }
@@ -527,7 +574,7 @@ fn diff(args: &Arguments) -> Result<u8, String> {
     if args.json {
         print_json(&changes)?;
     } else {
-        print!("{}", changes_text(&changes));
+        print_text(&changes_text(&changes))?;
     }
     Ok(EXIT_OK)
 }
@@ -541,7 +588,7 @@ fn changes_text(changes: &SchemaChanges) -> String {
         change_lines(&mut text, object, 0);
     }
     for problem in &changes.problems {
-        text.push_str(&format!("! {problem}\n"));
+        add_line(&mut text, &format!("! {problem}"));
     }
     text
 }
@@ -559,18 +606,17 @@ fn change_lines(text: &mut String, change: &ObjectChange, depth: usize) {
         .as_ref()
         .map(|old| format!(" (was {old})"))
         .unwrap_or_default();
-    text.push_str(&format!(
-        "{indent}{mark} {} {}{renamed}\n",
+    let line = format!(
+        "{indent}{mark} {} {}{renamed}",
         kind_word(change.object.kind),
         change.object.name
-    ));
+    );
+    add_line(text, &line);
     for attribute in &change.attributes {
         let old = attribute.old.as_deref().unwrap_or("-");
         let new = attribute.new.as_deref().unwrap_or("-");
-        text.push_str(&format!(
-            "{indent}    {}: {old} -> {new}\n",
-            attribute.keyword
-        ));
+        let line = format!("{indent}    {}: {old} -> {new}", attribute.keyword);
+        add_line(text, &line);
     }
     if depth == 0 {
         for member in &change.members {
@@ -586,6 +632,14 @@ fn kind_word(kind: ObjectKind) -> &'static str {
         ObjectKind::Field => "field",
         ObjectKind::Index => "index",
     }
+}
+
+/// What `migrate --json` prints.
+#[derive(Serialize)]
+struct Migrated<'m> {
+    files: &'m [String],
+    blockers: &'m [String],
+    risks: &'m [Risk],
 }
 
 fn migrate(args: &Arguments) -> Result<u8, String> {
@@ -612,16 +666,22 @@ fn migrate(args: &Arguments) -> Result<u8, String> {
         return Err("The app wrote no files.".into());
     };
     if args.json {
-        print_json(&written)?;
+        print_json(&Migrated {
+            files: &written,
+            blockers: &migration.blockers,
+            risks: &migration.risks,
+        })?;
     } else {
-        for path in &written {
-            println!("{path}");
-        }
-        for blocker in &migration.blockers {
-            println!("! {blocker}");
-        }
+        print_text(&format!("{}\n", written.join("\n")))?;
     }
-    Ok(EXIT_OK)
+    for blocker in &migration.blockers {
+        say(&format!("! {blocker}"));
+    }
+    Ok(if migration.blockers.is_empty() {
+        EXIT_OK
+    } else {
+        EXIT_PROBLEM
+    })
 }
 
 fn check(args: &Arguments) -> Result<u8, String> {
@@ -633,7 +693,7 @@ fn check(args: &Arguments) -> Result<u8, String> {
     if args.json {
         print_json(&findings)?;
     } else {
-        print!("{}", findings_text(&findings));
+        print_text(&findings_text(&findings))?;
     }
     let problem = findings
         .iter()
@@ -653,10 +713,8 @@ fn findings_text(findings: &[Finding]) -> String {
             FindingLevel::Problem => "problem",
         };
         let object = finding.object.as_ref().map(object_text).unwrap_or_default();
-        text.push_str(&format!(
-            "{level:<8} {} {object}: {}\n",
-            finding.code, finding.title
-        ));
+        let line = format!("{level:<8} {} {object}: {}", finding.code, finding.title);
+        add_line(&mut text, &line);
     }
     text
 }
@@ -704,10 +762,13 @@ fn report_project(client: &Client, json: bool) -> Result<u8, String> {
     if json {
         print_json(&project)?;
     } else {
-        println!(
+        let mut text = String::new();
+        let line = format!(
             "{}: {} tables, {} changed objects in the working copy",
             project.name, project.table_count, project.changed_objects
         );
+        add_line(&mut text, &line);
+        print_text(&text)?;
     }
     Ok(EXIT_OK)
 }
@@ -728,7 +789,7 @@ fn export(args: &Arguments) -> Result<u8, String> {
     if args.json {
         print_json(&[&files[1]])?;
     } else {
-        println!("{}", files[1]);
+        print_text(&format!("{}\n", files[1]))?;
     }
     Ok(EXIT_OK)
 }
@@ -750,7 +811,7 @@ fn report(args: &Arguments) -> Result<u8, String> {
     if args.json {
         print_json(&[&files[1]])?;
     } else {
-        println!("{}", files[1]);
+        print_text(&format!("{}\n", files[1]))?;
     }
     Ok(EXIT_OK)
 }
@@ -764,7 +825,7 @@ fn log(args: &Arguments) -> Result<u8, String> {
     if args.json {
         print_json(&versions)?;
     } else {
-        print!("{}", versions_text(&versions));
+        print_text(&versions_text(&versions))?;
     }
     Ok(EXIT_OK)
 }
@@ -780,8 +841,8 @@ fn versions_text(versions: &[VersionInfo]) -> String {
         } else {
             format!(" [{}]", version.tags.join(", "))
         };
-        text.push_str(&format!(
-            "{:>4}  {}  {}  +{} ~{} -{}  {}{tags}\n",
+        let line = format!(
+            "{:>4}  {}  {}  +{} ~{} -{}  {}{tags}",
             version.id.0,
             date_text(version.created_ms),
             version.author,
@@ -789,7 +850,8 @@ fn versions_text(versions: &[VersionInfo]) -> String {
             version.changed,
             version.removed,
             version.message
-        ));
+        );
+        add_line(&mut text, &line);
     }
     text
 }
@@ -837,7 +899,7 @@ fn commit(args: &Arguments) -> Result<u8, String> {
     if args.json {
         print_json(&version)?;
     } else {
-        println!("Committed version {}.", version.0);
+        print_text(&format!("Committed version {}.\n", version.0))?;
     }
     Ok(EXIT_OK)
 }
@@ -888,7 +950,7 @@ fn rows(args: &Arguments) -> Result<u8, String> {
     if args.json {
         print_json(&page)?;
     } else {
-        print!("{}", rows_text(&page));
+        print_text(&rows_text(&page))?;
     }
     Ok(EXIT_OK)
 }
@@ -937,7 +999,7 @@ fn rows_text(page: &RowPage) -> String {
             row.values
                 .iter()
                 .map(|value| match value {
-                    Some(text) => text.replace(|c: char| c.is_control(), " "),
+                    Some(text) => text.replace(char::is_control, " "),
                     None => "?".to_string(),
                 })
                 .collect()
@@ -961,11 +1023,12 @@ fn rows_text(page: &RowPage) -> String {
             .zip(&widths)
             .map(|(word, width)| format!("{word:width$}"))
             .collect();
-        format!("{}\n", padded.join("  ").trim_end())
+        padded.join("  ").trim_end().to_string()
     };
-    let mut text = line(&page.fields);
+    let mut text = String::new();
+    add_line(&mut text, &line(&page.fields));
     for row in &cells {
-        text.push_str(&line(row));
+        add_line(&mut text, &line(row));
     }
     text.push_str(&format!("{} rows\n", page.rows.len()));
     if page.next.is_some() {

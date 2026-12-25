@@ -132,7 +132,7 @@ fn summary_check_and_diff_of_df_files() {
         String::from_utf8_lossy(&migrate.stderr)
     );
     assert!(!text(&migrate).is_empty());
-    for line in text(&migrate).lines().filter(|line| !line.starts_with('!')) {
+    for line in text(&migrate).lines() {
         assert!(
             Path::new(line).exists() || folder.join(line).exists(),
             "{line}"
