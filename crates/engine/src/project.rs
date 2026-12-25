@@ -15,6 +15,8 @@ pub struct Saving {
     pub failed: Option<String>,
     /// The working copy that the person may close without saving.
     pub agreed: Option<oxabl_schema_image::Digest>,
+    /// What the store repaired when it opened the file.
+    pub repaired: Option<String>,
 }
 
 /// The most bytes of a commit message or a tag.
@@ -85,6 +87,7 @@ impl SchemaSide {
         (head, head_image, draft): Opened,
         events: &mut Vec<Event>,
     ) -> Reply {
+        self.saving.repaired = store.repaired();
         self.work = Some(Work {
             path: PathBuf::from(path),
             store: Arc::new(Mutex::new(store)),
@@ -134,6 +137,7 @@ impl SchemaSide {
             finding_count: count(finding_count),
             revision,
             save_failed: self.saving.failed.clone(),
+            repaired: self.saving.repaired.clone(),
         })
     }
 

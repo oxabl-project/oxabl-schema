@@ -75,6 +75,9 @@ pub struct Project {
     /// keeps trying.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save_failed: Option<String>,
+    /// What the app repaired in the project file when it opened it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repaired: Option<String>,
 }
 
 /// One version where an object changed.

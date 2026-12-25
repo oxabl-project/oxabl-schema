@@ -163,3 +163,32 @@ fn an_export_in_another_code_page_counts_its_own_bytes() {
     };
     assert_eq!(project.changed_objects, 0, "the export does not load back");
 }
+
+#[test]
+fn a_project_whose_last_change_was_cut_says_so() {
+    let directory = folder("cut");
+    let df = directory.join("sports.df");
+    std::fs::write(&df, SPORTS).must();
+    let project = directory.join("shop.oxs");
+    let app = real_client();
+    app.call(Command::CreateProject {
+        path: text(&project),
+        df: Some(text(&df)),
+    })
+    .must();
+    app.call(Command::CloseProject).must();
+    let mut bytes = std::fs::read(&project).must();
+    let len = bytes.len();
+    bytes[len - 40..].fill(0);
+    std::fs::write(&project, &bytes).must();
+    let Reply::Project(Some(opened)) = app
+        .call(Command::OpenProject {
+            path: text(&project),
+        })
+        .must()
+    else {
+        panic!("no project")
+    };
+    let said = opened.repaired.must();
+    assert!(said.contains("cut-at-"), "{said}");
+}

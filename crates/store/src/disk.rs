@@ -28,6 +28,12 @@ pub trait Disk: Send {
     fn truncate(&mut self, len: u64) -> Result<(), StoreError>;
     /// Puts `bytes` in place of the whole file at once, durably.
     fn replace(&mut self, bytes: &[u8]) -> Result<(), StoreError>;
+    /// Copies the bytes from `at` to the end into a file beside this one, and
+    /// names it. A disk that has no place beside it keeps nothing.
+    fn set_aside(&mut self, at: u64) -> Result<Option<String>, StoreError> {
+        let _ = at;
+        Ok(None)
+    }
     /// Keeps other processes from writing, or fails with [`StoreError::Locked`].
     /// They may still read. A lock that this disk holds already stays.
     fn lock(&mut self) -> Result<(), StoreError>;
@@ -166,6 +172,19 @@ impl Disk for FileDisk {
         sync_directory(&self.path)
     }
 
+    fn set_aside(&mut self, at: u64) -> Result<Option<String>, StoreError> {
+        let failed = |error: std::io::Error| io_error("Could not keep a cut change", &error);
+        let mut bytes = vec![0; usize::try_from(self.len.saturating_sub(at)).unwrap_or(0)];
+        self.read_at(at, &mut bytes)?;
+        let path = self.aside_path(at);
+        let mut file = File::create(&path).map_err(failed)?;
+        file.write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(failed)?;
+        sync_directory(&path)?;
+        Ok(Some(path.display().to_string()))
+    }
+
     fn lock(&mut self) -> Result<(), StoreError> {
         if self.locked {
             return Ok(());
@@ -189,6 +208,12 @@ impl Disk for FileDisk {
 }
 
 impl FileDisk {
+    fn aside_path(&self, at: u64) -> PathBuf {
+        let mut name = self.path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".cut-at-{at}"));
+        self.path.with_file_name(name)
+    }
+
     /// Whether the path still names the file that this disk holds: another
     /// program may have put a new file in its place before the lock.
     #[cfg(unix)]

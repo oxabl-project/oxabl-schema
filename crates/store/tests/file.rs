@@ -270,3 +270,29 @@ fn a_file_that_a_compaction_put_in_place_stays_locked() {
     let store = open(&path).must("the project opens");
     assert_eq!(store.versions()[0].tags, vec!["kept".to_string()]);
 }
+
+#[test]
+fn a_last_change_whose_end_did_not_reach_the_disk_is_set_aside() {
+    let (directory, path) = project();
+    let (first, _) = two_versions(&path);
+    let bytes = std::fs::read(&path).must("the file");
+    let mut torn = bytes.clone();
+    let len = torn.len();
+    torn[len - 40..].fill(0);
+    std::fs::write(&path, &torn).must("a torn file");
+    let mut store = open(&path).must("the project opens");
+    assert_eq!(store.head(), Some(VersionId(1)));
+    assert_eq!(store.image(VersionId(1)).must("version 1"), first);
+    let said = store.repaired().must("the open says what it cut");
+    let kept: Vec<_> = std::fs::read_dir(directory.path())
+        .must("the folder")
+        .map(|entry| entry.must("an entry").path())
+        .filter(|kept| kept != &path)
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(said.contains(&kept[0].display().to_string()), "{said}");
+    let aside = std::fs::read(&kept[0]).must("the bytes that were cut");
+    assert!(torn.ends_with(&aside) && aside.len() > 40);
+    drop(store);
+    assert_eq!(open(&path).must("the project opens").repaired(), None);
+}

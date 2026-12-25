@@ -115,13 +115,16 @@ impl SimDisk {
             let keep = platter.rng.below(extra.len() + 1);
             bytes.extend_from_slice(&extra[..keep]);
             let torn = torn_payload(&extra, keep);
-            if let Some(torn) = torn.filter(|_| platter.rng.chance(30)) {
+            if let Some(torn) = torn.clone().filter(|_| platter.rng.chance(30)) {
                 let start = platter.durable.len() + torn.start;
                 let garbled = platter.rng.below((torn.end - torn.start).min(16)) + 1;
                 let len = bytes.len();
                 for byte in &mut bytes[(len - garbled).max(start)..] {
                     *byte = u8::try_from(platter.rng.below(256)).must("a byte");
                 }
+            }
+            if let Some(end) = unwritten_end(&extra, torn).filter(|_| platter.rng.chance(30)) {
+                bytes.resize(platter.durable.len() + end, 0);
             }
         }
         bytes
@@ -171,6 +174,17 @@ fn torn_payload(records: &[u8], keep: usize) -> Option<std::ops::Range<usize>> {
         at = end;
     }
     None
+}
+
+/// The end of the record whose payload a cut tore, when the size of the file
+/// may have reached the disk before its last bytes: the rest reads as zeros, at
+/// least 16 of them or the whole payload.
+fn unwritten_end(records: &[u8], torn: Option<std::ops::Range<usize>>) -> Option<usize> {
+    let torn = torn?;
+    let at = torn.start - 25;
+    let len = u32::from_le_bytes(records[at..at + 4].try_into().must("four bytes")) as usize;
+    let end = torn.start + len;
+    (end - torn.end >= 16.min(len)).then_some(end)
 }
 
 fn full() -> StoreError {

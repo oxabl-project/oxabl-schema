@@ -256,6 +256,10 @@ impl Store for FileStore {
         self.history_of(key, at, limit)
     }
 
+    fn repaired(&self) -> Option<String> {
+        self.state.set_aside.clone()
+    }
+
     fn applied(&mut self) -> Result<Vec<AppliedMigration>, StoreError> {
         let spans: Vec<_> = self.state.applied.values().copied().collect();
         spans
