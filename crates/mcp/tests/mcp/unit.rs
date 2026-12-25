@@ -478,7 +478,7 @@ fn objects_edits_and_scripts_are_described_in_full() {
 
 #[test]
 fn windows_paths_are_placed_on_their_text_alone() {
-    use oxabl_schema_mcp::{Flavor, Problem, Root, text_path};
+    use oxabl_schema_mcp::{Flavor, Problem, text_path};
     let windows = |text: &str| text_path(text, None, Flavor::Windows);
     let place = |text: &str| windows(text).map(|path| path.text());
     assert_eq!(place(r"C:\Users\me\a.df"), Ok(r"C:\Users\me\a.df".into()));
@@ -495,6 +495,11 @@ fn windows_paths_are_placed_on_their_text_alone() {
     assert_eq!(place(r"\\?\C:\x.df"), Ok(r"\\?\C:\x.df".into()));
     assert_eq!(place(r"\\.\pipe\x"), Ok(r"\\.\pipe\x".into()));
     assert_eq!(place(r"C:x.df"), Err(Problem::NoDrive));
+    assert_eq!(
+        place(r"1:\x.df"),
+        Err(Problem::NoBase),
+        "a drive is a letter"
+    );
     assert_eq!(place("C:"), Err(Problem::NoDrive));
     assert_eq!(place(r"\x.df"), Err(Problem::NoDrive));
     assert_eq!(place(r"\\host"), Err(Problem::NoShare));
@@ -506,7 +511,12 @@ fn windows_paths_are_placed_on_their_text_alone() {
     assert_eq!(place(r"C:\a\x.df "), Err(Problem::Trailing));
     assert_eq!(place(r"C:\a\... \x.df"), Err(Problem::Trailing));
     assert_eq!(place("a.df"), Err(Problem::NoBase));
+}
 
+#[test]
+fn a_windows_path_is_inside_a_folder_by_its_drive_or_share_and_its_names() {
+    use oxabl_schema_mcp::{Flavor, Problem, Root, text_path};
+    let windows = |text: &str| text_path(text, None, Flavor::Windows);
     let folder = windows(r"C:\Work\Schemas").must("a folder");
     let below = |text: &str| {
         let path = text_path(text, Some(&folder), Flavor::Windows).must("a path");
@@ -524,6 +534,14 @@ fn windows_paths_are_placed_on_their_text_alone() {
     let share = windows(r"\\Host\Share\team").must("a share");
     let on_share = windows(r"\\?\UNC\host\share\TEAM\a.df").must("a path");
     assert_eq!(on_share.below(&share), Some(&["a.df".to_string()][..]));
+    let other_share = windows(r"\\host\other\team\a.df").must("a path");
+    assert_eq!(
+        other_share.below(&share),
+        None,
+        "the share is part of the root"
+    );
+    let other_server = windows(r"\\elsewhere\share\team\a.df").must("a path");
+    assert_eq!(other_server.below(&share), None);
     assert_eq!(
         share.root,
         Root::Share {

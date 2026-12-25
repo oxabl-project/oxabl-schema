@@ -265,6 +265,8 @@ pub fn rig_on(start: &Start<'_>, disk: Box<dyn Disk>) -> Rig {
                 broken_connection(),
                 shop_connection(&folder, "slow", &["--fault", "slow@ROWS"]),
                 shop_connection(&folder, "lagging", &["--line-delay", "150"]),
+                shop_connection(&folder, "sluggish", &["--line-delay", "20"]),
+                shop_connection(&folder, "stuck", &["--fault", "slow@RUN"]),
             ])
             .must("connections");
     }
@@ -288,7 +290,7 @@ pub fn rig_on(start: &Start<'_>, disk: Box<dyn Disk>) -> Rig {
         permissions: start.permissions,
     };
     let server = Server::start_with_disk(client, options, disk).must("the server");
-    let develop = ["shop", "slow", "lagging"].map(str::to_string);
+    let develop = ["shop", "slow", "lagging", "sluggish", "stuck"].map(str::to_string);
     server.set_develop(Develop::new(&develop));
     let host = format!("127.0.0.1:{}", server.port());
     Rig {

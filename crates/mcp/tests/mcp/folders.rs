@@ -357,6 +357,8 @@ fn a_connection_is_known_by_its_name_and_its_access_only() {
             { "name": "broken", "access": "read_only" },
             { "name": "slow", "access": "develop" },
             { "name": "lagging", "access": "develop" },
+            { "name": "sluggish", "access": "develop" },
+            { "name": "stuck", "access": "develop" },
         ])
     );
     let failed = rig.fails("connect", &json!({ "name": "broken" }));

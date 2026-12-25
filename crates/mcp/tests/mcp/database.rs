@@ -23,7 +23,7 @@ fn connected() -> Rig {
 fn connects_reports_its_state_and_disconnects() {
     let rig = shop_database(ALL);
     let connections = rig.ok("connections", &json!({}))["result"].clone();
-    assert_eq!(connections.as_array().must("connections").len(), 4);
+    assert_eq!(connections.as_array().must("connections").len(), 6);
     assert_eq!(connections[0]["name"], "shop");
     assert_eq!(connections[0]["access"], "develop");
     assert_eq!(
@@ -710,4 +710,108 @@ fn a_migration_with_a_script_that_the_app_did_not_write_needs_the_programs_switc
     let filters = json!([{ "field": "ItemNum", "op": "equals", "value": "903" }]);
     let page = rig.ok("rows", &json!({ "table": "Item", "filters": filters }));
     assert_eq!(rows_of(&page), vec!["foreign".to_string()], "{page}");
+}
+
+/// Commits a new field, saves its migration with `scripts` and gives its version.
+fn field_version(rig: &Rig, field: &str, scripts: &Value) -> u64 {
+    let df = format!(
+        "ADD FIELD \"{field}\" OF \"Item\" AS character\n  FORMAT \"x(10)\"\n  INITIAL \"\"\n  ORDER 90\n"
+    );
+    rig.ok(
+        "edit_schema",
+        &json!({ "edits": [{ "edit": "add", "df": df }] }),
+    );
+    let committed = rig.ok("commit_version", &json!({ "message": field }));
+    let version = committed["result"].as_u64().must("a version");
+    rig.ok(
+        "save_migration",
+        &json!({ "version": version, "scripts": scripts }),
+    );
+    version
+}
+
+fn record_of(rig: &Rig) -> Value {
+    let records = rig.ok("applied_migrations", &json!({}))["result"].clone();
+    records
+        .as_array()
+        .and_then(|records| {
+            records
+                .iter()
+                .find(|record| record["connection"] == "sluggish")
+        })
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+/// Sends a tool call, hangs up, and waits until the command that it started ends.
+fn call_and_leave(rig: &Rig, tool: &str, arguments: &Value) {
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": tool, "arguments": arguments } });
+    post_and_leave(rig, &call);
+    let started = std::time::Instant::now();
+    while rig.server.running().is_empty() {
+        assert!(started.elapsed().as_secs() < 5, "{tool} never ran");
+        std::thread::yield_now();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    while !rig.server.running().is_empty() {
+        assert!(started.elapsed().as_secs() < 60, "{tool} never ended");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn an_apply_and_its_end_run_to_their_end_when_the_client_hangs_up() {
+    let rig = connected();
+    rig.ok("import_database", &json!({}));
+    rig.ok("connect", &json!({ "name": "sluggish" }));
+    let first = field_version(&rig, "Colour", &json!([]));
+    let apply = json!({ "version": first, "confirm": "sluggish" });
+    call_and_leave(&rig, "apply_migration", &apply);
+    assert_eq!(record_of(&rig)["done"], true, "{}", record_of(&rig));
+
+    let failing =
+        json!([{ "name": "fail", "phase": "after", "abl": "RETURN ERROR.", "generated": false }]);
+    let second = field_version(&rig, "Size", &failing);
+    let apply = json!({ "version": second, "confirm": "sluggish" });
+    let stopped = rig.ok("apply_migration", &apply);
+    assert_eq!(stopped["result"]["passed"], false, "{stopped}");
+    assert_eq!(record_of(&rig)["done"], false, "{}", record_of(&rig));
+    call_and_leave(&rig, "end_apply", &apply);
+    let record = record_of(&rig);
+    assert_eq!(
+        (record["to"].as_u64(), &record["done"]),
+        (Some(second), &json!(true)),
+        "{record}"
+    );
+}
+
+#[test]
+fn the_server_stops_at_once_while_a_program_runs() {
+    let rig = shop_database(ALL);
+    rig.ok("connect", &json!({ "name": "stuck" }));
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "run_abl", "arguments": { "abl": "MESSAGE 1.", "confirm": "stuck" } } });
+    let auth = rig.bearer();
+    let headers = [
+        ("Host", rig.host.as_str()),
+        ("Content-Type", "application/json"),
+        ("Authorization", auth.as_str()),
+    ];
+    let bytes = crate::common::post_bytes("/mcp", &headers, &call.to_string());
+    let mut stream = std::net::TcpStream::connect(&rig.host).must("a connection");
+    std::io::Write::write_all(&mut stream, &bytes).must("the request");
+    let started = std::time::Instant::now();
+    while rig.server.running().is_empty() {
+        assert!(started.elapsed().as_secs() < 5, "the program never ran");
+        std::thread::yield_now();
+    }
+    let stopping = std::time::Instant::now();
+    drop(rig);
+    assert!(
+        stopping.elapsed().as_secs() < 10,
+        "the server waited for the program: {:?}",
+        stopping.elapsed()
+    );
+    drop(stream);
 }

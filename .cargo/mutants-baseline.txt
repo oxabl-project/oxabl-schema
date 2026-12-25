@@ -169,6 +169,11 @@ crates/mcp/src/http.rs: replace < with <= in Connection::read_body
 crates/mcp/src/http.rs: replace < with == in Connection::read_body
 crates/mcp/src/http.rs: replace Connection::fill -> Result<(), ReadError> with Ok(())
 crates/mcp/src/scope.rs: replace names_a_path -> bool with false
+crates/mcp/src/scope.rs: replace <impl Disk for RealDisk>::kind -> Option<Kind> with None
+crates/mcp/src/scope.rs: replace || with && in names_a_path
+
+# mcp: every command through the check of paths costs one more Project command and changes no answer.
+crates/mcp/src/scope.rs: replace names_a_path -> bool with true
 
 # mcp: a size at exact equality, and the error of a file system that does not fail in a test.
 crates/mcp/src/catalog.rs: delete - in internal
