@@ -702,6 +702,9 @@ impl Shell {
         if screen.is_some_and(|m| m.applying()) {
             return true;
         }
+        if !self.session.read(cx).mcp.read(cx).busy.is_empty() {
+            return true;
+        }
         let simulating = screen.is_some_and(|m| m.simulating());
         !simulating && self.session.read(cx).running.current.is_some()
     }

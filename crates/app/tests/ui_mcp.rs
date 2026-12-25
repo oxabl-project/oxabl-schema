@@ -333,6 +333,18 @@ fn a_person_can_stop_what_an_assistant_runs(cx: &mut TestAppContext) {
         window.try_find("mcp-busy").is_some()
     });
     act(cx, handle, |window, cx| {
+        let entry = oxabl_schema_app::actions::PALETTE
+            .iter()
+            .find(|entry| entry.label == "Quit")
+            .sure();
+        window.dispatch_action((entry.action)(), cx);
+    });
+    act(cx, handle, |window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("apply-stop").is_some(), "a quit asks first");
+        window.press("escape", cx);
+    });
+    act(cx, handle, |window, cx| {
         window.click(SharedString::from("mcp-stop"), cx);
     });
     act(cx, handle, |window, cx| {
