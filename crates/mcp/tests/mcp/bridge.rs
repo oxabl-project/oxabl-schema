@@ -148,6 +148,8 @@ impl Session {
 struct Captured {
     head: String,
     body: String,
+    /// Whether the server proved the token on the same connection before.
+    proven: bool,
 }
 
 impl Captured {
@@ -205,7 +207,11 @@ fn read_request(stream: &mut TcpStream) -> Option<Captured> {
         }
     }
     let body = String::from_utf8_lossy(&bytes[end + 4..end + 4 + length]).into_owned();
-    Some(Captured { head, body })
+    Some(Captured {
+        head,
+        body,
+        proven: false,
+    })
 }
 
 fn port_of(host: &str) -> u16 {
@@ -218,7 +224,7 @@ fn answer_challenge(stream: &mut TcpStream, request: &Captured, port: u16, hones
     let proof = token::proof(TOKEN, port, request.body.trim())
         .filter(|_| honest)
         .unwrap_or_else(|| "0".repeat(64));
-    let text = format!("HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{proof}");
+    let text = format!("HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n{proof}");
     stream.write_all(text.as_bytes()).ok();
 }
 
@@ -268,19 +274,22 @@ impl Upstream {
                 let (captured, active, peak, hung_up, open, (honest, challenges)) = shared.clone();
                 let responder = Arc::clone(&responder);
                 std::thread::spawn(move || {
-                    let Some(request) = read_request(&mut stream) else {
-                        return;
-                    };
-                    if request.head.starts_with("POST /prove ") {
+                    let mut proven = false;
+                    let mut request = loop {
+                        let Some(request) = read_request(&mut stream) else {
+                            return;
+                        };
+                        if !request.head.starts_with("POST /prove ") {
+                            break request;
+                        }
                         challenges.fetch_add(1, Ordering::SeqCst);
-                        answer_challenge(
-                            &mut stream,
-                            &request,
-                            port,
-                            honest.load(Ordering::SeqCst),
-                        );
-                        return;
-                    }
+                        proven = honest.load(Ordering::SeqCst);
+                        answer_challenge(&mut stream, &request, port, proven);
+                        if request.header("Connection").as_deref() == Some("close") {
+                            return;
+                        }
+                    };
+                    request.proven = proven;
                     lock(&captured).push(request.clone());
                     let now = active.fetch_add(1, Ordering::SeqCst) + 1;
                     peak.fetch_max(now, Ordering::SeqCst);
@@ -831,25 +840,67 @@ fn the_token_goes_only_to_a_server_that_proves_it_holds_it() {
         sent[0].header("authorization"),
         Some(format!("Bearer {TOKEN}"))
     );
-    session.send(&call(4, "tools/list", &json!({})));
-    session.receive();
+    assert!(sent[0].proven, "the proof is of another connection");
+    session.finish().1.must("the bridge ends");
+}
+
+#[test]
+fn a_program_that_takes_the_port_after_a_proof_does_not_get_the_token() {
+    let upstream = Upstream::start(echo(), false);
+    let mut session = Session::start(&upstream.url());
+    session.send(&call(1, "tools/list", &json!({})));
+    assert_eq!(session.receive()["id"], 1);
+    upstream.wait_for(1);
+    upstream.honest.store(false, Ordering::SeqCst);
+    session.send(&call(2, "tools/list", &json!({})));
+    let answer = session.receive();
+    let message = answer["error"]["message"].as_str().must("a message");
+    assert!(message.contains("did not send the token"), "{message}");
     assert_eq!(
-        upstream.challenges.load(Ordering::SeqCst),
-        3,
-        "a server that proved itself is not asked again"
+        upstream.requests().len(),
+        1,
+        "the new program got a request"
     );
     session.finish().1.must("the bridge ends");
 }
 
-/// Proves the token on the first connection, and cuts the second one off in the middle of the
-/// answer. The close resets the connection because most of the request is not read.
+/// A server that proves the token on a connection and closes it.
+#[test]
+fn a_proof_does_not_count_for_another_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").must("a listener");
+    let host = listener.local_addr().must("an address").to_string();
+    let heard = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().must("the challenge");
+        let request = read_request(&mut stream).must("a request");
+        answer_challenge(
+            &mut stream,
+            &request,
+            port_of(&request.header("Host").must("a host")),
+            true,
+        );
+        drop(stream);
+        listener.set_nonblocking(true).must("no wait");
+        std::thread::sleep(Duration::from_millis(300));
+        let next = listener.accept().ok();
+        next.and_then(|(mut stream, _)| {
+            stream.set_nonblocking(false).must("a wait");
+            read_request(&mut stream)
+        })
+    });
+    let mut session = Session::start(&format!("http://{host}/mcp"));
+    session.send(&call(1, "tools/list", &json!({})));
+    assert!(session.receive()["error"].is_object());
+    let next = heard.join().must("the server");
+    assert!(next.is_none(), "a second connection got the token");
+    session.finish().1.must("the bridge ends");
+}
+
+/// Proves the token, then cuts the connection off in the middle of the answer. The close resets the connection because most of the request is not read.
 fn cut_off_the_answer(listener: &TcpListener) {
     let port = listener.local_addr().must("an address").port();
     let (mut stream, _) = listener.accept().must("the challenge");
     let request = read_request(&mut stream).must("a request");
     answer_challenge(&mut stream, &request, port, true);
-    drop(stream);
-    let (mut stream, _) = listener.accept().must("the request");
     let mut seen = [0_u8; 4096];
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {

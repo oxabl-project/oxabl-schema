@@ -13,17 +13,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::challenge::CONNECT_TIME;
 use crate::http::BODY_BYTES_MAX;
 use crate::protocol::{COMMAND_TIME_MAX, DURABLE_TOOLS};
-use crate::server::PROVE_PATH;
-use crate::{base64, token};
+use crate::{base64, challenge};
 
 /// The most requests that wait for the server at once.
 pub const IN_FLIGHT_MAX: usize = 8;
 /// The most bytes of one answer of the server.
 pub const ANSWER_BYTES_MAX: usize = 64 * 1024 * 1024;
 
-const CONNECT_TIME: Duration = Duration::from_secs(3);
 const HEAD_BYTES_MAX: usize = 16 * 1024;
 /// How soon a request that the client took back is hung up on.
 const CANCEL_TIME: Duration = Duration::from_millis(50);
@@ -51,8 +50,6 @@ struct Shared {
     legacy_version: Mutex<Option<String>>,
     /// The requests that have no answer yet, and whether the client took them back.
     in_flight: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    /// Whether the server at the address proved that it holds the token.
-    proven: AtomicBool,
 }
 
 /// A place among the requests that wait for the server, given back when dropped.
@@ -84,7 +81,6 @@ pub fn run(
         output: Arc::new(Mutex::new(output)),
         legacy_version: Mutex::new(None),
         in_flight: Mutex::new(HashMap::new()),
-        proven: AtomicBool::new(false),
     });
     let (free, permits) = sync_channel::<()>(IN_FLIGHT_MAX);
     for _ in 0..IN_FLIGHT_MAX {
@@ -226,15 +222,8 @@ fn post(
     body: &[u8],
     cancelled: &AtomicBool,
 ) -> std::io::Result<(u16, Vec<u8>)> {
-    let target = &shared.target;
-    if !shared.proven.load(Ordering::Acquire) {
-        prove(target)?;
-        shared.proven.store(true, Ordering::Release);
-    }
-    let mut stream = TcpStream::connect_timeout(&target.address, CONNECT_TIME)
-        .inspect_err(|_| shared.proven.store(false, Ordering::Release))?;
+    let mut stream = connect(&shared.target)?;
     stream.set_read_timeout(Some(CANCEL_TIME))?;
-    stream.set_write_timeout(Some(CONNECT_TIME))?;
     let head = request_head(shared, message, body.len());
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
@@ -247,42 +236,20 @@ fn post(
     read_response(&mut stream, cancelled, durable)
 }
 
-/// The most bytes of the answer to a challenge.
-const PROOF_BYTES_MAX: usize = 4096;
-
-/// Checks that the server at the address holds the token, without sending it: the server
-/// hashes a fresh nonce and its port with the token as the key.
-fn prove(target: &Target) -> std::io::Result<()> {
-    let nonce = token::nonce()?;
-    let mut stream = TcpStream::connect_timeout(&target.address, CONNECT_TIME)?;
-    stream.set_read_timeout(Some(CONNECT_TIME))?;
-    stream.set_write_timeout(Some(CONNECT_TIME))?;
-    let request = format!(
-        "POST {PROVE_PATH} HTTP/1.1\r\nHost: {}\r\nContent-Type: text/plain\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{nonce}",
-        target.host,
-        nonce.len()
-    );
-    stream.write_all(request.as_bytes())?;
-    let mut answer = Vec::new();
-    (&mut stream)
-        .take(u64::try_from(PROOF_BYTES_MAX).unwrap_or(u64::MAX))
-        .read_to_end(&mut answer)?;
-    let text = String::from_utf8_lossy(&answer);
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or_default();
-    let expected = token::proof(&target.token, target.address.port(), &nonce);
-    let proven = head.starts_with("HTTP/1.1 200 ") && expected.as_deref() == Some(body.trim());
-    if proven {
-        return Ok(());
-    }
-    Err(std::io::Error::new(
-        ErrorKind::PermissionDenied,
-        format!(
-            "The program at {} is not the oxabl-schema of this person, so the bridge did not \
-             send the token. Start the app, or give --url with the address in Settings.",
-            target.host
-        ),
-    ))
+fn connect(target: &Target) -> std::io::Result<TcpStream> {
+    challenge::connect(target.address, &target.host, &target.token).map_err(|error| {
+        if error.kind() != ErrorKind::PermissionDenied {
+            return error;
+        }
+        std::io::Error::new(
+            ErrorKind::PermissionDenied,
+            format!(
+                "The program at {} is not the oxabl-schema of this person, so the bridge did not \
+                 send the token. Start the app, or give --url with the address in Settings.",
+                target.host
+            ),
+        )
+    })
 }
 
 fn request_head(shared: &Shared, message: &Value, length: usize) -> String {

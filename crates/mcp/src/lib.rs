@@ -9,6 +9,7 @@ mod answer;
 mod base64;
 pub mod bridge;
 mod catalog;
+mod challenge;
 mod http;
 mod path_text;
 mod protocol;

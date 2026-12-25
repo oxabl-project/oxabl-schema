@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `mcp-stdio` checks that the server is yours on the same connection as each request, not once at the start. Before, a program that took the port after the app had closed could get the token.
 - `migrate` ends with exit code 1 when it cannot make a change, and names the change on standard error. **`migrate --json` now prints an object** with `files`, `blockers` and `risks`, not a list of files.
 - A command refuses an option that it does not take, with exit code 2. Before, it ignored the option.
 - The commands print control characters in names and messages as spaces, and stop quietly when the reader of their output goes away.
