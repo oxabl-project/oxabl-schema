@@ -6,6 +6,7 @@ use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::live_region::LiveRegion;
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
@@ -27,7 +28,7 @@ use crate::screens::migration::MigrationScreen;
 use crate::screens::schema::SchemaScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::versions::VersionsScreen;
-use crate::screens::{Screen, connect, start};
+use crate::screens::{Screen, connect, report, start};
 use crate::session::{SLOW, Session, SessionEvent, Show, failure_parts};
 use crate::settings::Prefs;
 use crate::theme::{self, Appearance, Look, SCALE_MAX, SCALE_MIN, SCALE_STEP};
@@ -104,6 +105,7 @@ impl Shell {
                 }
             }),
         ];
+        Self::ask_before_close(window, cx);
         let focus = cx.focus_handle();
         let screen_focus = cx.focus_handle();
         window.focus(&screen_focus, cx);
@@ -562,22 +564,57 @@ impl Shell {
 
     /// Quits, after a question when an apply changes a database now.
     fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let applying = (self.screens.migration.as_ref()).is_some_and(|m| m.read(cx).applying());
-        if !applying && self.save_failed(cx).is_some() {
-            ask_quit_unsaved(window, cx);
-            return;
-        }
-        if !applying {
+        if !self.ask_before_quit(window, cx) {
             cx.quit();
-            return;
         }
-        crate::screens::migration::ask_during_apply(
-            window,
-            cx,
-            "Quit during the apply?",
-            "Quit",
-            |cx: &mut App| cx.quit(),
-        );
+    }
+
+    /// Asks before a quit ends an apply or loses changes that could not be
+    /// saved, or closes the project first so that a save that fails now is
+    /// asked about too. `true` when the quit goes on later, after the question
+    /// or the close.
+    fn ask_before_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let applying = (self.screens.migration.as_ref()).is_some_and(|m| m.read(cx).applying());
+        if self.save_failed(cx).is_some() {
+            ask_quit_unsaved(applying, window, cx);
+            return true;
+        }
+        if applying {
+            crate::screens::migration::ask_during_apply(
+                window,
+                cx,
+                "Quit during the apply?",
+                "Quit",
+                |cx: &mut App| cx.quit(),
+            );
+            return true;
+        }
+        if self.session.read(cx).project.is_none() {
+            return false;
+        }
+        let handle = window.window_handle();
+        self.session.update(cx, |session, cx| {
+            session.try_send(Command::CloseProject, cx, move |_, closed, cx| {
+                if closed.is_ok() {
+                    cx.quit();
+                    return;
+                }
+                let asked = handle.update(cx, |_, window, cx| ask_quit_unsaved(false, window, cx));
+                if asked.is_err() {
+                    cx.quit();
+                }
+            });
+        });
+        true
+    }
+
+    /// Asks the same as a quit when the window manager closes the window.
+    fn ask_before_close(window: &mut Window, cx: &mut Context<Self>) {
+        let shell = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let asked = shell.update(cx, |shell, cx| shell.ask_before_quit(window, cx));
+            !asked.unwrap_or(false)
+        });
     }
 
     /// Why the working copy could not be saved, while that lasts.
@@ -858,6 +895,15 @@ impl Shell {
         .on_action(cx.listener(|this, _: &CopyForEach, w, cx| {
             this.with_schema(w, cx, SchemaScreen::copy_for_each)
         }))
+        .on_action(cx.listener(|this, _: &TogglePin, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::toggle_pin)
+        }))
+        .on_action(cx.listener(|this, _: &ExportReport, w, cx| {
+            report::export(&this.session, false, w, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ExportReportFindings, w, cx| {
+            report::export(&this.session, true, w, cx);
+        }))
     }
 
     fn register_view_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
@@ -978,6 +1024,7 @@ impl Shell {
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(Redo), cx)),
                 )
             })
+            .when(project.is_some(), |this| this.child(export_menu()))
             .child(
                 icon_button("help", Icons::CircleQuestionMark, "Help")
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(Help), cx)),
@@ -1197,6 +1244,13 @@ fn changed_badge(changed: u32, cx: &App) -> impl IntoElement {
         .child(text)
 }
 
+fn export_menu() -> impl IntoElement {
+    icon_button("export", Icons::Download, "Export").dropdown_menu(|menu, _, _| {
+        menu.menu("Report of the schema…", Box::new(ExportReport))
+            .menu("Report with the findings…", Box::new(ExportReportFindings))
+    })
+}
+
 fn find_button(stop: &FocusHandle, cx: &App) -> impl IntoElement {
     let look = *Look::global(cx);
     div()
@@ -1299,20 +1353,27 @@ impl Render for Shell {
     }
 }
 
-/// Asks before a quit loses the changes that could not be saved.
-fn ask_quit_unsaved(window: &mut Window, cx: &mut Context<Shell>) {
-    window.open_dialog(cx, |dialog, _, cx| {
+/// Asks before a quit loses the changes that could not be saved, and ends an
+/// apply when one runs.
+fn ask_quit_unsaved(applying: bool, window: &mut Window, cx: &mut App) {
+    let text = if applying {
+        "Your changes could not be saved, and an apply runs: quitting ends it in the middle of a step. Export the working copy as a .df file first, or quit and lose the changes."
+    } else {
+        "Your changes could not be saved. Export the working copy as a .df file first, or quit and lose them."
+    };
+    window.open_dialog(cx, move |dialog, _, cx| {
         let look = *Look::global(cx);
         dialog
             .title("Quit without your changes?")
             .w(look.grid(120))
-            .child(div().text_sm().child(
-                "Your changes could not be saved. Export the working copy as a .df file first, or quit and lose them.",
-            ))
+            .child(div().text_sm().child(text))
             .footer(
                 DialogFooter::new()
                     .child(DialogClose::new().trigger(|b| b.label("Keep open").ghost()))
-                    .child(DialogAction::new().child(Button::new("quit-unsaved").label("Quit").danger())),
+                    .child(
+                        DialogAction::new()
+                            .child(Button::new("quit-unsaved").label("Quit").danger()),
+                    ),
             )
             .on_ok(|_, _, cx| {
                 cx.quit();

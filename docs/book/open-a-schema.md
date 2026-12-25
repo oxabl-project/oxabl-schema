@@ -46,6 +46,14 @@ Open **Versions**, pick a version and choose **Export .df**. The app writes the 
 
 An export never replaces a project: the app refuses a name that ends in `.oxs` and any file that is a project, also through a link. The app reads only plain files, so a version from a file cannot name a pipe or a device.
 
+## Export a report
+
+A report is the whole schema as one web page that you can read, print or send to someone who does not use the app. Choose **Export** in the title bar, then **Report of the schema…**, or **Report with the findings…** to add the [findings](health.md). The same two choices are in the command palette. Pick where to save the file.
+
+The page holds a table of contents, then each table with its fields, its indexes and the tables that likely join it. It has no script and loads nothing from the network, so it opens offline and nothing in it can run. It follows the light or dark setting of the browser and prints cleanly. Every name, label and description from the schema is shown as plain text, also when it holds markup.
+
+A report holds up to 5,000 tables. For more, the app says so and writes nothing. Like an export of a `.df` file, a report never replaces a project: the app refuses a name that ends in `.oxs` and any file that is a project.
+
 ## Close a project
 
 Choose **Close project** in the command palette. The app saves the working copy first.
