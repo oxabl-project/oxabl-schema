@@ -321,3 +321,22 @@ fn an_index_is_dropped_online_only_while_another_one_stays() {
     let moved: (&str, &[&str]) = ("n", &["PRIMARY"]);
     assert_eq!(drop_sections(&[primary, plain], &[moved]), [Offline]);
 }
+
+#[test]
+fn the_way_back_from_int64_is_one_delta_when_it_can_be_written() {
+    let from = [table("T", ""), field("T", "d", INTEGER, 10, "")].concat();
+    let to = [
+        table("T", ""),
+        field("T", "d", "int64", 10, ""),
+        field("T", "e", INTEGER, 20, ""),
+    ]
+    .concat();
+    let migration = planned(&from, &to, &[]);
+    let down = migration.down.as_deref().unwrap_or_default();
+    assert!(down.contains("DROP FIELD \"d\""), "{down}");
+    assert!(
+        down.contains("ADD FIELD \"d\" OF \"T\" AS integer"),
+        "{down}"
+    );
+    assert!(!down.contains("UPDATE FIELD \"d\""), "{down}");
+}
