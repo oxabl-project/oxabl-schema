@@ -114,7 +114,7 @@ fn bar(label: String, value: String, fraction: Option<f32>, cx: &App) -> Div {
         .child(track)
         .child(
             div()
-                .w(look.grid(28))
+                .w(look.grid(40))
                 .flex_none()
                 .text_right()
                 .text_color(look.c(|p| p.text_muted))
@@ -187,10 +187,13 @@ impl HealthScreen {
         for area in &last.areas {
             let fraction =
                 (area.total_blocks > 0).then(|| area.used_blocks as f32 / area.total_blocks as f32);
-            let value = fraction.map_or_else(
-                || "not measured".to_string(),
-                |f| format!("{}% full", series::number(f64::from(f) * 100.0)),
-            );
+            let value = match (fraction, area.grows) {
+                (None, _) => "not measured".to_string(),
+                (Some(f), Some(true)) => {
+                    format!("{}% used, grows", series::number(f64::from(f) * 100.0))
+                }
+                (Some(f), _) => format!("{}% full", series::number(f64::from(f) * 100.0)),
+            };
             part = part.child(bar(area.name.clone(), value, fraction, cx));
         }
         part
@@ -285,7 +288,7 @@ impl HealthScreen {
     fn next_step(&self, connected: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = *Look::global(cx);
         let (text, connect) = if connected {
-            (self.unmeasured(cx), false)
+            (self.unmeasured(), false)
         } else if self.history.is_empty() {
             (
                 Some("Not connected. Connect to a database to measure it.".to_string()),
@@ -331,35 +334,38 @@ impl HealthScreen {
     }
 
     /// The server parameter to raise when tables or indexes are out of its measured range.
-    fn unmeasured(&self, cx: &App) -> Option<String> {
+    fn unmeasured(&self) -> Option<String> {
         let last = self.history.last()?;
         let tables = last.tables.iter().filter(|t| t.reads.is_none()).count();
         let indexes = last.indexes.iter().filter(|i| i.reads.is_none()).count();
-        let summary = self.session.read(cx).summary.clone();
-        let (table_count, index_count) =
-            summary.map_or((0, 0), |s| (s.tables.len(), s.index_count as usize));
-        match (tables, indexes) {
-            (0, 0) => None,
-            (0, n) => Some(format!(
-                "{} not measured. Start the database with -indexrangesize {} or more.",
-                if n == 1 {
-                    "1 index is".to_string()
-                } else {
-                    format!("{} indexes are", count(n as u64))
-                },
-                count(index_count as u64)
-            )),
-            (n, _) => Some(format!(
-                "{} not measured. Start the database with -tablerangesize {} and -indexrangesize {} or more.",
-                if n == 1 {
-                    "1 table is".to_string()
-                } else {
-                    format!("{} tables are", count(n as u64))
-                },
-                count(table_count as u64),
-                count(index_count as u64)
-            )),
-        }
+        let (code, what) = match (tables, indexes) {
+            (0, 0) => return None,
+            (0, 1) => (
+                "US016",
+                "1 index is not measured. Raise -indexrangesize".to_string(),
+            ),
+            (0, n) => (
+                "US016",
+                format!(
+                    "{} indexes are not measured. Raise -indexrangesize",
+                    count(n as u64)
+                ),
+            ),
+            (1, _) => (
+                "US015",
+                "1 table is not measured. Raise -tablerangesize".to_string(),
+            ),
+            (n, _) => (
+                "US015",
+                format!(
+                    "{} tables are not measured. Raise -tablerangesize",
+                    count(n as u64)
+                ),
+            ),
+        };
+        Some(format!(
+            "{what} when the database starts; {code} says how far."
+        ))
     }
 
     pub(super) fn measures_panel(&self, connected: bool, cx: &mut Context<Self>) -> AnyElement {

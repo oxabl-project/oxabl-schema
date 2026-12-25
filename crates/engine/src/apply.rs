@@ -1,13 +1,14 @@
 use std::time::Instant;
 
+use oxabl_schema::{AttrText, DfEdit, ObjectRef};
 use oxabl_schema_api::{
     AppliedMigration, Event, Failure, FailureKind, Reply, Simulation, SimulationStep, VersionId,
 };
 use oxabl_schema_image::{Digest, Image};
-use oxabl_schema_link::Cancel;
+use oxabl_schema_link::{Cancel, Storage};
 
 use crate::database::{
-    Action, DatabaseSide, Planned, announce_end, announce_start, differ, planned,
+    Action, DatabaseSide, Planned, announce_end, announce_start, differ, for_person, planned,
 };
 use crate::schema::storage;
 use crate::{Leg, Record, Run, lock};
@@ -25,15 +26,34 @@ pub(crate) fn digest_text(digest: &Digest) -> String {
         .collect()
 }
 
-/// The schema after the loads of the first `count` steps.
+/// The schema after the first `count` steps: their loads, index builds and
+/// area moves.
 fn after(from: &Image, steps: &[Planned<'_>], count: usize) -> Result<Image, Failure> {
+    let invalid = |text: String| Failure::new(FailureKind::Invalid, text);
     let mut image = from.clone();
     for planned in steps.iter().take(count) {
-        if let Action::Load(df) = planned.action {
-            let loaded = image
-                .apply_df(df)
-                .map_err(|error| Failure::new(FailureKind::Invalid, error.to_string()))?;
-            image = retyped(loaded.image, df)?;
+        let edit = match planned.action {
+            Action::Load(df) => {
+                let loaded = image.apply_df(df).map_err(|e| invalid(e.to_string()))?;
+                image = retyped(loaded.image, df)?;
+                continue;
+            }
+            Action::Activate { table, index } => DfEdit::RemoveAttribute {
+                object: ObjectRef::index(table, index),
+                keyword: "INACTIVE".to_string(),
+            },
+            Action::Move { table, index, area } => DfEdit::SetAttribute {
+                object: index
+                    .map_or_else(|| ObjectRef::table(table), |i| ObjectRef::index(table, i)),
+                attribute: AttrText {
+                    keyword: "AREA".to_string(),
+                    value: Some(format!("\"{area}\"")),
+                },
+            },
+            Action::Script(_) | Action::Person(_) => continue,
+        };
+        if let Ok(edited) = image.edit(&[edit]) {
+            image = edited;
         }
     }
     Ok(image)
@@ -129,16 +149,23 @@ fn continue_of(
             started_ms: Some(previous.started_ms),
         });
     }
-    let next_loads = steps
-        .get(passed)
-        .is_some_and(|planned| matches!(planned.action, Action::Load(_)));
-    if next_loads && differ(live, &after(&leg.from, steps, passed + 1)?).is_ok() {
+    let next = steps.get(passed).map(|planned| planned.action);
+    let by_hand = matches!(next, Some(Action::Person(_)));
+    let ran = next.is_some_and(Action::changes_schema)
+        && differ(live, &after(&leg.from, steps, passed + 1)?).is_ok();
+    if ran || by_hand {
+        let message = match next {
+            Some(Action::Load(_)) => "It had run before the migration stopped.",
+            Some(Action::Person(_)) => "Done by hand.",
+            _ => "Done by hand, as the database shows.",
+        };
         done.push(SimulationStep {
             name: steps[passed].name.clone(),
             passed: true,
             elapsed_ms: 0,
-            message: Some("It had run before the migration stopped.".to_string()),
+            message: Some(message.to_string()),
             version: Some(leg.version),
+            todo: None,
         });
         return Ok(Start {
             at: passed + 1,
@@ -154,6 +181,15 @@ fn continue_of(
         "The database of {} is not where version {} stopped, at {name}. Compare it with the version before.",
         previous.connection, leg.version.0
     )))
+}
+
+/// How a step on the database ended.
+enum Ran {
+    Passed,
+    Failed(String),
+    /// A person does it: what to say, and the exact text, such as a
+    /// `proutil` line.
+    Todo(String, String),
 }
 
 fn elapsed_ms(started: Instant) -> u64 {
@@ -260,6 +296,7 @@ impl DatabaseSide {
             elapsed_ms: elapsed_ms(started),
             message,
             version: Some(applied.to),
+            todo: None,
         };
         announce_end(&self.shared, &step, events);
         applied.steps.push(step);
@@ -282,16 +319,34 @@ impl DatabaseSide {
     ) -> SimulationStep {
         announce_start(&self.shared, &planned.name, Some(version), events);
         let started = Instant::now();
+        let storage = |done: Storage| match done {
+            Storage::Done => Ran::Passed,
+            Storage::ForPerson(line) => {
+                Ran::Todo(format!("run `{line}` where the database is"), line)
+            }
+        };
         let outcome = self.with_link(events, |link| match planned.action {
-            Action::Load(df) => link.load(df, cancel).map(|()| None),
-            Action::Script(abl) => link
-                .run(abl, cancel)
-                .map(|run| (!run.passed).then_some(run.output)),
+            Action::Load(df) => link.load(df, cancel).map(|()| Ran::Passed),
+            Action::Script(abl) => link.run(abl, cancel).map(|run| {
+                if run.passed {
+                    Ran::Passed
+                } else {
+                    Ran::Failed(run.output)
+                }
+            }),
+            Action::Activate { table, index } => {
+                link.activate_index(table, index, cancel).map(storage)
+            }
+            Action::Move { table, index, area } => {
+                link.move_to_area(table, index, area, cancel).map(storage)
+            }
+            Action::Person(text) => Ok(Ran::Todo(text.to_string(), text.to_string())),
         });
-        let message = match outcome {
-            Ok(None) => None,
-            Ok(Some(output)) => Some(output),
-            Err(failure) => Some(failure.message),
+        let (message, todo) = match outcome {
+            Ok(Ran::Passed) => (None, None),
+            Ok(Ran::Failed(output)) => (Some(output), None),
+            Ok(Ran::Todo(what, todo)) => (Some(for_person(&what)), Some(todo)),
+            Err(failure) => (Some(failure.message), None),
         };
         let step = SimulationStep {
             name: planned.name.clone(),
@@ -299,6 +354,7 @@ impl DatabaseSide {
             elapsed_ms: elapsed_ms(started),
             message,
             version: Some(version),
+            todo,
         };
         announce_end(&self.shared, &step, events);
         step

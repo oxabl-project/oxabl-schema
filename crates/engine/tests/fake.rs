@@ -52,7 +52,12 @@ fn fixture(name: &str) -> String {
 
 /// An empty folder for the database of the fake.
 fn directory() -> String {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("engine-fake");
+    folder("engine-fake")
+}
+
+/// An empty folder for one test.
+fn folder(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     if path.exists() {
         std::fs::remove_dir_all(&path).must();
     }
@@ -61,14 +66,18 @@ fn directory() -> String {
 }
 
 fn connection(directory: &str, fault: Option<&str>) -> Command {
+    let rows = ["--rows".to_string(), fixture("shop.rows")];
+    connection_of(directory, &fixture("shop.df"), &rows, fault)
+}
+
+fn connection_of(directory: &str, df: &str, extra: &[String], fault: Option<&str>) -> Command {
     let mut words: Vec<String> = vec![
         "--df".into(),
-        fixture("shop.df"),
-        "--rows".into(),
-        fixture("shop.rows"),
+        df.into(),
         "--state".into(),
         "{directory}/state".into(),
     ];
+    words.extend(extra.iter().cloned());
     if let Some(fault) = fault {
         words.extend(["--fault".into(), fault.into()]);
     }
@@ -132,6 +141,7 @@ fn names(
         cursor,
         direction,
         limit: 5,
+        ..RowQuery::default()
     };
     let Reply::Rows(page) = call(client, Command::Rows { query }) else {
         panic!("rows")
@@ -243,7 +253,7 @@ fn a_migration_goes_from_a_test_database_to_the_database_through_faults() {
         simulation
             .steps
             .iter()
-            .any(|s| s.name == "Load part 1" && s.passed),
+            .any(|s| s.name == "Load the pre-deploy section" && s.passed),
         "{simulation:?}"
     );
 
@@ -258,7 +268,7 @@ fn a_migration_goes_from_a_test_database_to_the_database_through_faults() {
             .collect()
     };
     let crashed = vec![
-        ("Load part 1".to_string(), true),
+        ("Load the pre-deploy section".to_string(), true),
         ("Run fill-Color".to_string(), false),
     ];
     assert_eq!(names_of(&stopped), crashed);
@@ -299,7 +309,7 @@ fn cancel_then_finish(client: &Client, directory: &str) {
         panic!("a simulation")
     };
     assert!(!cancelled.passed);
-    assert_eq!(cancelled.steps[0].name, "Load part 1");
+    assert_eq!(cancelled.steps[0].name, "Load the pre-deploy section");
     assert_eq!(cancelled.steps[0].message.as_deref(), Some("Cancelled."));
     connect(client, directory, None);
     let finished = apply(client, third.0);
@@ -315,4 +325,178 @@ fn cancel_then_finish(client: &Client, directory: &str) {
 fn record_done(client: &Client, version: VersionId) -> bool {
     let record = record(client);
     record.to == version && record.done && record.schema_digest.is_some()
+}
+
+fn case(name: &str) -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../migrate/tests/cases")
+        .join(name)
+        .display()
+        .to_string()
+}
+
+/// A project at the base schema of the cases of the migrations, a fake
+/// database at the same schema, and a version that is the case `name`.
+fn case_project(name: &str) -> (Client, String) {
+    let directory = folder(&format!("engine-order-{name}"));
+    let world = MemoryWorld::new();
+    let from = case(&format!("{name}.from.df"));
+    let from = if std::path::Path::new(&from).exists() {
+        from
+    } else {
+        case("base.df")
+    };
+    world.put("from.df", &std::fs::read(&from).must());
+    world.put("to.df", &std::fs::read(case(&format!("{name}.df"))).must());
+    let client = Client::start(Parts {
+        world: Box::new(world),
+        shelf: Box::new(MemoryShelf::new()),
+        dialer: Box::new(AblDialer::new()),
+    });
+    let create = Command::CreateProject {
+        path: "case.oxs".into(),
+        df: Some("from.df".into()),
+    };
+    call(&client, create);
+    call(
+        &client,
+        Command::ImportDf {
+            path: "to.df".into(),
+        },
+    );
+    let commit = Command::Commit {
+        message: name.into(),
+        tag: None,
+    };
+    call(&client, commit);
+    call(&client, connection_of(&directory, &from, &[], None));
+    call(&client, Command::Connect { name: "dev".into() });
+    (client, directory)
+}
+
+#[test]
+fn the_steps_run_in_the_order_that_the_fields_need() {
+    for name in [
+        "type-change",
+        "add-mandatory-field",
+        "add-unique-index",
+        "move-area",
+        "rename-field",
+    ] {
+        let (client, directory) = case_project(name);
+        if name == "type-change" {
+            old_order_fails(&directory, &migration_of(&client));
+        }
+        let migration = migration_of(&client);
+        let applied = apply(&client, 2);
+        assert!(applied.passed, "{name}: {applied:?}\n{:?}", migration.steps);
+        let compare = Command::Compare {
+            from: oxabl_schema_api::VersionRef::Database,
+            to: oxabl_schema_api::VersionRef::Version(VersionId(2)),
+            renames: Vec::new(),
+        };
+        let Reply::Changes(changes) = call(&client, compare) else {
+            panic!("changes")
+        };
+        let left: Vec<String> = changes
+            .objects
+            .iter()
+            .flat_map(|object| {
+                let own = object
+                    .attributes
+                    .iter()
+                    .map(move |a| format!("{} {}", object.object.name, a.keyword));
+                let members = object.members.iter().flat_map(|member| {
+                    member.attributes.iter().map(move |a| {
+                        format!(
+                            "{}.{} {}",
+                            object.object.name, member.object.name, a.keyword
+                        )
+                    })
+                });
+                own.chain(members).collect::<Vec<_>>()
+            })
+            .filter(|text| !text.ends_with(" POSITION") && !text.ends_with(" MAX-WIDTH"))
+            .collect();
+        assert!(
+            left.is_empty(),
+            "{name}: the database is not the version: {left:?}"
+        );
+    }
+}
+
+fn migration_of(client: &Client) -> oxabl_schema_api::Migration {
+    let Reply::Migration(migration) = call(
+        client,
+        Command::Migration {
+            version: VersionId(2),
+        },
+    ) else {
+        panic!("a migration")
+    };
+    *migration
+}
+
+/// The copy script, run on the old schema as the old order did, names a
+/// field that only the pre-deploy section adds, and the fake refuses it.
+fn old_order_fails(directory: &str, migration: &oxabl_schema_api::Migration) {
+    let copy = migration
+        .scripts
+        .iter()
+        .find(|script| script.phase == ScriptPhase::During)
+        .must();
+    let Command::SaveConnection { connection } =
+        connection_of(directory, &case("base.df"), &[], None)
+    else {
+        panic!("a connection")
+    };
+    let mut link = oxabl_schema_link::Dialer::dial(
+        &AblDialer::new(),
+        &connection,
+        &oxabl_schema_link::Cancel::default(),
+    )
+    .must();
+    let run = link
+        .run(&copy.abl, &oxabl_schema_link::Cancel::default())
+        .must();
+    assert!(
+        !run.passed && run.output.contains("There is no field"),
+        "{}",
+        run.output
+    );
+}
+
+/// With no proutil beside the database, an index build is a step for a
+/// person, the record says so, and the next apply checks it and goes on.
+#[test]
+fn a_build_without_proutil_waits_for_a_person() {
+    let (client, directory) = case_project("add-unique-index");
+    let client_only = ["--no-proutil".to_string()];
+    call(
+        &client,
+        connection_of(&directory, &case("base.df"), &client_only, None),
+    );
+    call(&client, Command::Connect { name: "dev".into() });
+    let waiting = apply(&client, 2);
+    let last = waiting.steps.last().must();
+    assert!(!waiting.passed);
+    let message = last.message.as_deref().unwrap_or_default();
+    assert!(
+        message.starts_with("For you to do: run `proutil "),
+        "{message}"
+    );
+    let todo = last.todo.as_deref().unwrap_or_default();
+    assert!(
+        todo.starts_with("proutil ") && todo.ends_with(" -C idxactivate Item.Code"),
+        "{todo}"
+    );
+    let kept = record(&client);
+    assert!(!kept.done && kept.steps.last() == Some(last));
+    call(
+        &client,
+        connection_of(&directory, &case("base.df"), &[], None),
+    );
+    call(&client, Command::Connect { name: "dev".into() });
+    let finished = apply(&client, 2);
+    assert!(finished.passed, "{finished:?}");
 }

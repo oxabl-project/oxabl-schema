@@ -216,7 +216,33 @@ impl ConnectForm {
     }
 
     /// Saves the connection, then connects to it.
-    pub fn test(&mut self, then_close: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Dials the connection as it stands in the form, and saves nothing.
+    pub fn test(&mut self, cx: &mut Context<Self>) {
+        let connection = match self.connection(cx) {
+            Ok(connection) => connection,
+            Err(message) => {
+                self.test = Test::Failed(message);
+                cx.notify();
+                return;
+            }
+        };
+        self.test = Test::Running;
+        let form = cx.entity().downgrade();
+        let cancel = self.session.update(cx, |session, cx| {
+            session.send_cancellable(
+                Command::TestConnection { connection },
+                cx,
+                move |_, result, cx| {
+                    form.update(cx, |form, cx| form.tested(result, cx)).ok();
+                },
+            )
+        });
+        self.cancel = Some(cancel);
+        cx.notify();
+    }
+
+    /// Saves the connection, connects, and closes the dialog when it worked.
+    pub fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let connection = match self.connection(cx) {
             Ok(connection) => connection,
             Err(message) => {
@@ -237,7 +263,7 @@ impl ConnectForm {
             session.send(Command::SaveConnection { connection }, cx, |_, _, _| {});
             session.send_cancellable(Command::Connect { name }, cx, move |session, result, cx| {
                 session.load_connections(cx);
-                let close = then_close && result.is_ok();
+                let close = result.is_ok();
                 form.update(cx, |form, cx| form.tested(result, cx)).ok();
                 if close {
                     handle
@@ -582,11 +608,11 @@ impl ConnectForm {
                     .label(if running { "Stop" } else { "Test" })
                     .small()
                     .outline()
-                    .on_click(cx.listener(move |this, _, w, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         if running {
                             this.stop(cx);
                         } else {
-                            this.test(false, w, cx);
+                            this.test(cx);
                         }
                     })),
             )
@@ -687,7 +713,7 @@ pub fn open(
                             .primary()
                             .disabled(running)
                             .on_click(move |_, window, cx| {
-                                connect.update(cx, |f, cx| f.test(true, window, cx));
+                                connect.update(cx, |f, cx| f.connect(window, cx));
                             }),
                     ),
             )

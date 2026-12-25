@@ -85,7 +85,7 @@ fn sizes<W: Write>(database: &Database, tables: &[&Table], out: &mut Out<W>) -> 
     let block = BLOCK_BYTES.to_string();
     out.send(
         "AREA",
-        &["Schema Area", "6", &total, &used, &block, "64", "1"],
+        &["Schema Area", "6", &total, &used, &block, "64", "1", "no"],
     )?;
     for table in tables {
         let rows = database

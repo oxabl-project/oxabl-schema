@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use oxabl_schema_api::{
     Access, Command, Connection, ConnectionState, Edit, MigrationScript, Reply, ScriptPhase,
-    VersionId,
+    StepAction, VersionId,
 };
 use oxabl_schema_app::session::Show;
 use oxabl_schema_app::{AppAssets, Options, Shell, theme};
@@ -34,6 +34,19 @@ struct Run {
     shell: Entity<Shell>,
     client: Client,
     state: String,
+    /// The words that start the fake database.
+    start: Vec<String>,
+}
+
+/// What a window opens: a project made from `df`, with `files` beside it,
+/// over a fake database that `start` makes.
+struct Scene {
+    name: &'static str,
+    df: String,
+    files: Vec<(String, String)>,
+    start: Vec<String>,
+    width: f32,
+    height: f32,
 }
 
 fn fake(args: &[String]) -> Vec<String> {
@@ -116,17 +129,14 @@ impl Run {
     }
 
     fn connect(&mut self, fault: Option<&str>) {
-        let mut words: Vec<String> = vec![
-            "--df".into(),
-            fixture("shop.df"),
-            "--rows".into(),
-            fixture("shop.rows"),
-            "--state".into(),
-            "{directory}/state".into(),
-        ];
-        if let Some(fault) = fault {
-            words.extend(["--fault".into(), fault.into()]);
-        }
+        let fault = fault.map(|f| vec!["--fault".to_string(), f.to_string()]);
+        self.connect_with(&fault.unwrap_or_default());
+    }
+
+    fn connect_with(&mut self, more: &[String]) {
+        let mut words = self.start.clone();
+        words.extend(["--state".into(), "{directory}/state".into()]);
+        words.extend(more.iter().cloned());
         words.extend(["-p".into(), "{program}".into()]);
         let connection = Connection {
             name: "dev".into(),
@@ -180,6 +190,33 @@ impl Run {
         version
     }
 
+    /// Scrolls the steps until the row shows, then clicks it.
+    fn click_step(&mut self, at: usize) {
+        let row = gpui_kit::ElementId::NamedInteger("step".into(), at as u64);
+        for _ in 0..20 {
+            let shown = self
+                .cx
+                .update_window(self.handle, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.try_find(row.clone()).is_some_and(|e| e.visible())
+                })
+                .unwrap_or(false);
+            if shown {
+                break;
+            }
+            let down = gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -3.));
+            self.cx
+                .update_window(self.handle, |_, window, cx| {
+                    window.scroll("migration-steps-panel", down, cx);
+                })
+                .ok();
+            self.settle();
+        }
+        self.cx
+            .update_window(self.handle, |_, window, cx| window.click(row, cx))
+            .ok();
+    }
+
     fn show(&mut self, version: VersionId) {
         self.cx.update(|cx| {
             let session = self.shell.read(cx).session().clone();
@@ -209,46 +246,74 @@ impl Run {
     }
 }
 
-fn open(cx: HeadlessAppContext, directory: PathBuf) -> Run {
-    let mut cx = cx;
-    cx.update(|cx| {
-        oxabl_schema_app::init(cx);
-        cx.set_reduce_motion(true);
-    });
+/// Opens the window of a scene, with a new client and a new fake database.
+fn window(
+    cx: &mut HeadlessAppContext,
+    directory: &std::path::Path,
+    scene: &Scene,
+) -> (AnyWindowHandle, Entity<Shell>, Client, String) {
     let world = MemoryWorld::new();
-    let shop = std::fs::read(fixture("shop.df")).unwrap_or_else(|e| panic!("shop.df: {e}"));
-    world.put("/work/shop.df", &shop);
+    let text = std::fs::read(&scene.df).unwrap_or_else(|e| panic!("{}: {e}", scene.df));
+    world.put("/work/project.df", &text);
+    for (path, text) in &scene.files {
+        world.put(path, text.as_bytes());
+    }
     let client = Client::start(Parts {
         world: Box::new(world),
         shelf: Box::new(MemoryShelf::new()),
         dialer: Box::new(AblDialer::new()),
     });
     let mut options = Options::ephemeral();
-    options.file = Some("/work/shop.df".into());
+    options.file = Some("/work/project.df".into());
     let mut shell = None;
     let window_client = client.clone();
     let handle = cx
-        .open_window(size(px(1280.), px(820.)), |window, cx| {
+        .open_window(size(px(scene.width), px(scene.height)), |window, cx| {
             let view = cx.new(|cx| Shell::new(window_client, options, window, cx));
             shell = Some(view.clone());
             cx.new(|cx| Root::new(view, window, cx))
         })
         .unwrap_or_else(|error| panic!("the window opens: {error}"));
-    let state = directory.join("fake");
+    let state = directory.join(scene.name);
     if state.exists() {
         std::fs::remove_dir_all(&state).unwrap_or_else(|error| panic!("an old folder: {error}"));
     }
     std::fs::create_dir_all(&state).unwrap_or_else(|error| panic!("a folder: {error}"));
+    let shell = shell.unwrap_or_else(|| panic!("the window ran its builder"));
+    (handle.into(), shell, client, state.display().to_string())
+}
+
+fn open(cx: HeadlessAppContext, directory: PathBuf, scene: &Scene) -> Run {
+    let mut cx = cx;
+    cx.update(|cx| {
+        oxabl_schema_app::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let (handle, shell, client, state) = window(&mut cx, &directory, scene);
     let mut run = Run {
         cx,
         directory,
-        handle: handle.into(),
-        shell: shell.unwrap_or_else(|| panic!("the window ran its builder")),
+        handle,
+        shell,
         client,
-        state: state.display().to_string(),
+        state,
+        start: scene.start.clone(),
     };
     run.settle();
     run
+}
+
+impl Run {
+    /// Opens the window of another scene in place of this one.
+    fn scene(&mut self, scene: &Scene) {
+        let (handle, shell, client, state) = window(&mut self.cx, &self.directory, scene);
+        self.handle = handle;
+        self.shell = shell;
+        self.client = client;
+        self.state = state;
+        self.start = scene.start.clone();
+        self.settle();
+    }
 }
 
 fn main() {
@@ -270,8 +335,89 @@ fn main() {
         Arc::new(AppAssets),
         gpui_kit::platform::current_headless_renderer,
     );
-    let mut run = open(cx, directory);
+    let shop = Scene {
+        name: "shop",
+        df: fixture("shop.df"),
+        files: Vec::new(),
+        start: vec![
+            "--df".into(),
+            fixture("shop.df"),
+            "--rows".into(),
+            fixture("shop.rows"),
+        ],
+        width: 1280.,
+        height: 820.,
+    };
+    let mut run = open(cx, directory, &shop);
     states(&mut run);
+    for (name, width, height) in [("kinds", 1280., 820.), ("kinds-narrow", 640., 600.)] {
+        run.scene(&kinds_scene(name, width, height));
+        kinds(&mut run, name.strip_prefix("kinds").unwrap_or_default());
+    }
+}
+
+fn case(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../migrate/tests/cases");
+    path.join(name).display().to_string()
+}
+
+/// A project of the LOB case, and a version that builds a unique index, moves
+/// a table and moves the LOB field: every new kind of step.
+fn kinds_scene(name: &'static str, width: f32, height: f32) -> Scene {
+    let from = case("lob-area.from.df");
+    let text = std::fs::read_to_string(&from).unwrap_or_else(|e| panic!("{from}: {e}"));
+    let to = text.replace("LOB-AREA \"Data\"", "LOB-AREA \"Notes\"").replace(
+        "ADD TABLE \"Note\"\n  AREA \"Data\"",
+        "ADD INDEX \"Code\" ON \"Item\"\n  AREA \"Index\"\n  UNIQUE\n  INDEX-FIELD \"Code\" ASCENDING\n\n\
+         ADD TABLE \"Note\"\n  AREA \"Notes\"",
+    );
+    Scene {
+        name,
+        df: from.clone(),
+        files: vec![("/work/to.df".into(), to)],
+        start: vec!["--df".into(), from],
+        width,
+        height,
+    }
+}
+
+/// The step list with each new kind, the detail of a build and of a step for
+/// the person, and an apply that waits for the person.
+fn kinds(run: &mut Run, suffix: &str) {
+    run.call(Command::ImportDf {
+        path: "/work/to.df".into(),
+    });
+    let Reply::Committed(version) = run.call(Command::Commit {
+        message: "Index, move and LOB".into(),
+        tag: None,
+    }) else {
+        panic!("a version")
+    };
+    let Reply::Migration(migration) = run.call(Command::Migration { version }) else {
+        panic!("a migration")
+    };
+    let at = |kind: fn(&StepAction) -> bool| {
+        (migration.steps.iter())
+            .position(|s| kind(&s.action))
+            .unwrap_or_else(|| panic!("a step of each kind: {:?}", migration.steps))
+    };
+    let person = at(|a| matches!(a, StepAction::ForPerson { .. }));
+    let build = at(|a| matches!(a, StepAction::ActivateIndex { .. }));
+    run.connect_with(&["--no-proutil".into()]);
+    run.show(version);
+    run.click_step(build);
+    run.wait("the build", |w| {
+        Run::label(w, "step-explain").starts_with("Builds index")
+    });
+    run.shot(&format!("step-build{suffix}"));
+    run.click_step(person);
+    run.wait("the text", |w| !Run::label(w, "step-todo").is_empty());
+    run.shot(&format!("step-person{suffix}"));
+    run.apply();
+    run.wait("the person", |w| {
+        Run::label(w, "run-summary") == "Waiting for you."
+    });
+    run.shot(&format!("run-waiting{suffix}"));
 }
 
 fn states(run: &mut Run) {
@@ -300,7 +446,7 @@ fn states(run: &mut Run) {
     run.show(third);
     run.apply();
     run.wait("the running step", |w| {
-        Run::label(w, "run-current").starts_with("Running Load part")
+        Run::label(w, "run-current").starts_with("Running Load the")
     });
     std::thread::sleep(Duration::from_millis(1_200));
     run.settle();

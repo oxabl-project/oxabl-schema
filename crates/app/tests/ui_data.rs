@@ -101,16 +101,14 @@ fn open(
 
 /// Connects the engine of the window to the fake, as a person would through
 /// the Connect screen.
-fn connect(cx: &mut TestAppContext, shell: &Entity<Shell>, rows: &Path, table_range: Option<u32>) {
+fn connect(cx: &mut TestAppContext, shell: &Entity<Shell>, rows: &Path, extra: &[&str]) {
     let mut words: Vec<String> = vec![
         "--df".into(),
         fixture("shop.df").display().to_string(),
         "--rows".into(),
         rows.display().to_string(),
     ];
-    if let Some(range) = table_range {
-        words.extend(["--table-range".into(), range.to_string()]);
-    }
+    words.extend(extra.iter().map(|w| (*w).to_string()));
     words.extend(["-p".into(), "{program}".into()]);
     let directory = rows.parent().sure().display().to_string();
     let client = cx.update(|cx| shell.read(cx).session().read(cx).client().clone());
@@ -246,7 +244,7 @@ fn data_pages_through_a_table_copies_and_searches(cx: &mut TestAppContext) {
         window.try_find_by_label("Not connected").is_some()
             || label(window, "data").contains("Data")
     });
-    connect(cx, &shell, &rows, None);
+    connect(cx, &shell, &rows, &[]);
     wait_until(cx, handle, "the toolbar", |window, _| {
         window.try_find("data-table").is_some()
     });
@@ -350,7 +348,7 @@ fn health_shows_findings_measures_and_fixes(cx: &mut TestAppContext) {
     wait_until(cx, handle, "the project", |window, _| {
         window.try_find_by_label("Item").is_some()
     });
-    connect(cx, &shell, &rows, Some(1));
+    connect(cx, &shell, &rows, &["--table-range", "1"]);
     act(cx, handle, |window, cx| window.click("go-health", cx));
     wait_until(cx, handle, "the findings", |window, _| {
         window.try_find("health-filter").is_some() && !label(window, "health-filter").is_empty()
@@ -371,6 +369,12 @@ fn health_shows_findings_measures_and_fixes(cx: &mut TestAppContext) {
         client.call(Command::Measure).sure();
         std::thread::sleep(Duration::from_millis(1_100));
     }
+    wait_until(cx, handle, "a measured finding", |window, _| {
+        window
+            .elements()
+            .into_iter()
+            .any(|e| e.label().is_some_and(|l| l.starts_with("US015:")))
+    });
     wait_until(cx, handle, "the charts", |window, _| {
         let reads = label(window, "health-Reads");
         reads.starts_with("Record reads per second: ") && !reads.contains(": not measured")
@@ -383,7 +387,7 @@ fn health_shows_findings_measures_and_fixes(cx: &mut TestAppContext) {
         );
         let next = label(window, "health-next");
         assert!(
-            next.contains("-tablerangesize 2"),
+            next.contains("Raise -tablerangesize"),
             "the page says what to raise: {next}"
         );
     });
@@ -585,6 +589,160 @@ impl FindPrefix for Window {
             .and_then(|e| e.path().last().cloned())
             .unwrap_or_else(|| panic!("an element is named {prefix}…"))
     }
+}
+
+/// Opens the Data screen over the fake, connected with `extra`, and picks Item.
+fn data_at_item(
+    cx: &mut TestAppContext,
+    folder: &str,
+    extra: &[&str],
+) -> (AnyWindowHandle, Entity<Shell>) {
+    let world = MemoryWorld::new();
+    world.put("/work/shop.df", &std::fs::read(fixture("shop.df")).sure());
+    let rows = rows_file(folder);
+    let (handle, shell) = open(cx, "/work/shop.df", &world);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    act(cx, handle, |window, cx| window.click("go-data", cx));
+    connect(cx, &shell, &rows, extra);
+    wait_until(cx, handle, "the toolbar", |window, _| {
+        window.try_find("data-table").is_some()
+    });
+    act(cx, handle, |window, cx| window.click("data-table", cx));
+    pick(cx, handle, "Item");
+    (handle, shell)
+}
+
+/// Chooses an option of the open list.
+fn pick(cx: &mut TestAppContext, handle: AnyWindowHandle, option: &str) {
+    let find = |window: &Window| {
+        window
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.role() == Some(Role::ListItem)
+                    && e.label() == Some(option)
+                    && e.path().iter().any(|id| matches!(id, ElementId::NamedInteger(n, _) if n.as_ref() == "select-popup"))
+            })
+            .and_then(|e| e.path().last().cloned())
+    };
+    wait_until(cx, handle, option, |window, _| find(window).is_some());
+    act(cx, handle, |window, cx| {
+        let id = find(window).sure();
+        window.click(id, cx);
+    });
+}
+
+fn column_heads(window: &Window) -> Vec<String> {
+    window
+        .elements()
+        .into_iter()
+        .filter(|e| e.role() == Some(Role::ColumnHeader))
+        .filter_map(|e| e.label().map(str::to_string))
+        .collect()
+}
+
+#[gpui_kit::test]
+fn data_filters_orders_and_hides_columns(cx: &mut TestAppContext) {
+    let (handle, _shell) = data_at_item(cx, "ui-filter", &[]);
+    wait_until(cx, handle, "the rows", |window, _| {
+        !column(window, 1).is_empty()
+    });
+    act(cx, handle, |window, cx| {
+        window.click("data-filter-toggle", cx)
+    });
+    act(cx, handle, |window, cx| {
+        window.click(("data-filter-field", 0_u64), cx)
+    });
+    pick(cx, handle, "Name");
+    act(cx, handle, |window, cx| {
+        window.click(("data-filter-op", 0_u64), cx)
+    });
+    pick(cx, handle, "begins");
+    act(cx, handle, |window, cx| {
+        window.click(("data-filter-value", 0_u64), cx);
+        window.input("Part 10", cx);
+        window.click("data-filter-apply", cx);
+    });
+    wait_until(cx, handle, "the filtered rows", |window, _| {
+        column(window, 1).first().map(String::as_str) == Some("Name Part 100")
+    });
+    act(cx, handle, |window, _| {
+        let names = column(window, 1);
+        assert_eq!(
+            names.get(1).map(String::as_str),
+            Some("Name Part 101"),
+            "by ItemNum"
+        );
+        assert!(label(window, "data-status").contains("Where Name begins Part 10"));
+    });
+    act(cx, handle, |window, cx| window.click("data-order", cx));
+    pick(cx, handle, "Name");
+    wait_until(cx, handle, "the rows by name", |window, _| {
+        column(window, 1).get(1).map(String::as_str) == Some("Name Part 1000")
+    });
+    act(cx, handle, |window, cx| {
+        window.click("data-columns", cx);
+        window.click(("data-column", 2_u64), cx);
+    });
+    wait_until(cx, handle, "the columns", |window, _| {
+        let heads = column_heads(window);
+        !heads.is_empty() && !heads.iter().any(|h| h == "Note")
+    });
+    filter_by_a_cell(cx, handle);
+}
+
+/// Ctrl Shift F on a cell keeps the rows with its value; a field with no index scans.
+fn filter_by_a_cell(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    act(cx, handle, |window, cx| {
+        window.click("data-columns", cx);
+        window.click("data-filter-clear", cx);
+    });
+    wait_until(cx, handle, "the rows again", |window, _| {
+        !label(window, "data-status").contains("Where")
+            && column(window, 1).first().map(String::as_str) == Some("Name Anvil")
+    });
+    act(cx, handle, |window, cx| {
+        window.click(ElementId::NamedInteger("data-cell-2".into(), 0), cx);
+        window.press("ctrl-shift-f", cx);
+    });
+    wait_until(cx, handle, "the rows of one price", |window, _| {
+        let status = label(window, "data-status");
+        status.contains("Where Price = 1.50") && status.contains("No index answers")
+    });
+    act(cx, handle, |window, _| {
+        assert_eq!(column(window, 1), ["Name Anvil"])
+    });
+}
+
+#[gpui_kit::test]
+fn stop_ends_a_slow_page_and_a_slow_search(cx: &mut TestAppContext) {
+    let slow = ["--fault", "slow@ROWS", "--fault", "slow@SEARCH"];
+    let (handle, _shell) = data_at_item(cx, "ui-stop", &slow);
+    wait_until(cx, handle, "a page that takes long", |window, _| {
+        window.try_find("data-stop").is_some()
+    });
+    act(cx, handle, |window, cx| window.click("data-stop", cx));
+    wait_until(cx, handle, "the stop", |window, _| {
+        let status = label(window, "data-status");
+        status.contains("Stopped") && !status.starts_with("Reading")
+    });
+    act(cx, handle, |window, cx| {
+        window.click("data-search", cx);
+        window.input("red", cx);
+        window.press("enter", cx);
+    });
+    wait_until(cx, handle, "a search that takes long", |window, _| {
+        window.try_find("data-search-stop").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        window.click("data-search-stop", cx)
+    });
+    wait_until(cx, handle, "the stopped search", |window, _| {
+        window.try_find("data-search-stop").is_none()
+            && label(window, "data-search-head").ends_with("Stopped.")
+    });
 }
 
 /// Every control and every cell in view has a name for a screen reader.

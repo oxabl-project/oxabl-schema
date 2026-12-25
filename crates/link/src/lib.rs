@@ -22,7 +22,10 @@ use oxabl_schema_api::{
 
 pub use command::without_database;
 pub use decode::{Decoded, decode_output, line_round_trip};
-pub use link::{AblDialer, AblLink, HITS_MAX, ROWS_MAX, SEARCH_RECORDS_MAX, SEARCH_TIME};
+pub use link::{
+    AblDialer, AblLink, FILTER_CHARS_MAX, FILTERS_MAX, HITS_MAX, ROWS_MAX, SEARCH_RECORDS_MAX,
+    SEARCH_TIME,
+};
 pub use program::{file_name as program_file_name, text as program_text};
 pub use suggest::{Suggestion, suggest};
 
@@ -79,6 +82,31 @@ pub trait Link: Send {
     fn load(&mut self, df: &str, cancel: &Cancel) -> Result<(), LinkError>;
     /// Runs an ABL program. Refused on a read-only connection.
     fn run(&mut self, abl: &str, cancel: &Cancel) -> Result<ScriptRun, LinkError>;
+    /// Builds an inactive index. Refused on a read-only connection.
+    fn activate_index(
+        &mut self,
+        table: &str,
+        index: &str,
+        cancel: &Cancel,
+    ) -> Result<Storage, LinkError>;
+    /// Moves a table, or an index when `index` is set, to the area `area`.
+    /// Refused on a read-only connection.
+    fn move_to_area(
+        &mut self,
+        table: &str,
+        index: Option<&str>,
+        area: &str,
+        cancel: &Cancel,
+    ) -> Result<Storage, LinkError>;
+}
+
+/// What a step on the storage of a database gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Storage {
+    Done,
+    /// The app cannot run it where it is, such as a client on another
+    /// machine: a person runs this line where the database is.
+    ForPerson(String),
 }
 
 /// Makes links.

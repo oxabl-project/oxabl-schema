@@ -3,11 +3,10 @@ use std::time::Instant;
 
 use oxabl_schema_api::{
     Access, AttributeChange, ChangeKind, Command, Connection, ConnectionState, Event, Failure,
-    FailureKind, Migration, ObjectChange, Reply, ScriptPhase, Simulation, SimulationStep,
-    VersionId,
+    FailureKind, Migration, ObjectChange, Reply, Simulation, SimulationStep, StepAction, VersionId,
 };
 use oxabl_schema_image::Image;
-use oxabl_schema_link::{Cancel, Dialer, Link, LinkError};
+use oxabl_schema_link::{Cancel, Dialer, Link, LinkError, Storage};
 
 use crate::{Connected, DatabaseJob, Run, SchemaJob, Shared, Step};
 
@@ -25,6 +24,7 @@ pub fn owns(command: &Command) -> bool {
             | Command::SaveConnection { .. }
             | Command::RemoveConnection { .. }
             | Command::Connect { .. }
+            | Command::TestConnection { .. }
             | Command::Disconnect
             | Command::Rows { .. }
             | Command::SearchRows { .. }
@@ -90,6 +90,7 @@ impl DatabaseSide {
             Command::SaveConnection { connection } => self.save_connection(connection),
             Command::RemoveConnection { name } => self.remove_connection(&name),
             Command::Connect { name } => self.connect(&name, cancel, events),
+            Command::TestConnection { connection } => self.test_connection(&connection, cancel),
             Command::Disconnect => {
                 self.disconnect(events);
                 Ok(Reply::Done)
@@ -159,6 +160,24 @@ impl DatabaseSide {
             .save_connections(&list)
             .map_err(world_failure)?;
         Ok(Reply::Done)
+    }
+
+    fn test_connection(&self, connection: &Connection, cancel: &Cancel) -> Result<Reply, Failure> {
+        if connection.name.trim().is_empty() || connection.command.is_empty() {
+            return Err(failure(
+                FailureKind::Invalid,
+                "A connection needs a name and a command.",
+            ));
+        }
+        let link = self
+            .dialer
+            .dial(connection, cancel)
+            .map_err(|error| link_failure(&error))?;
+        Ok(Reply::ConnectionState(ConnectionState::Connected {
+            name: connection.name.clone(),
+            access: connection.access,
+            facts: link.facts().clone(),
+        }))
     }
 
     fn connect(
@@ -322,14 +341,16 @@ impl DatabaseSide {
     }
 }
 
-/// Runs the scripts and sections of a migration. `false` when a step failed.
+/// Runs the steps of each migration on a test database. `false` when a step failed.
 fn run_migration(steps: &mut Steps, link: &mut dyn Link, run: &Run, cancel: &Cancel) -> bool {
     for leg in &run.legs {
         steps.version = Some(leg.version);
         for planned in planned(&leg.migration) {
-            let done = steps.step(&planned.name, || match planned.action {
-                Action::Script(abl) => run_abl(link, abl, cancel),
-                Action::Load(df) => load_df(link, df, cancel),
+            let done = steps.step(&planned.name, || {
+                match run_action(link, planned.action, cancel) {
+                    Ok(None) => Ok(()),
+                    Ok(Some(message)) | Err(message) => Err(message),
+                }
             });
             if done.is_none() {
                 return false;
@@ -339,11 +360,64 @@ fn run_migration(steps: &mut Steps, link: &mut dyn Link, run: &Run, cancel: &Can
     true
 }
 
+/// Runs one step on a link. `Ok(Some(text))` is a step that did not pass,
+/// such as a script that failed or a step for a person.
+pub(crate) fn run_action(
+    link: &mut dyn Link,
+    action: Action<'_>,
+    cancel: &Cancel,
+) -> Result<Option<String>, String> {
+    let storage = |done: Result<Storage, LinkError>| match done {
+        Ok(Storage::Done) => Ok(None),
+        Ok(Storage::ForPerson(line)) => Ok(Some(for_person(&line))),
+        Err(error) => Err(link_failure(&error).message),
+    };
+    match action {
+        Action::Load(df) => load_df(link, df, cancel).map(|()| None),
+        Action::Script(abl) => match link.run(abl, cancel) {
+            Ok(run) if run.passed => Ok(None),
+            Ok(run) => Ok(Some(run.output)),
+            Err(error) => Err(link_failure(&error).message),
+        },
+        Action::Activate { table, index } => storage(link.activate_index(table, index, cancel)),
+        Action::Move { table, index, area } => {
+            storage(link.move_to_area(table, index, area, cancel))
+        }
+        Action::Person(text) => Ok(Some(for_person(text))),
+    }
+}
+
+/// The message of a step that a person does before the next apply.
+pub(crate) fn for_person(what: &str) -> String {
+    let what = what.trim_end_matches('.');
+    format!("For you to do: {what}. Then apply again, and the app checks it.")
+}
+
 /// What one step of a migration does.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Action<'m> {
     Script(&'m str),
     Load(&'m str),
+    Activate {
+        table: &'m str,
+        index: &'m str,
+    },
+    Move {
+        table: &'m str,
+        index: Option<&'m str>,
+        area: &'m str,
+    },
+    Person(&'m str),
+}
+
+impl Action<'_> {
+    /// Whether the step changes the schema that a dump shows.
+    pub fn changes_schema(self) -> bool {
+        matches!(
+            self,
+            Action::Load(_) | Action::Activate { .. } | Action::Move { .. }
+        )
+    }
 }
 
 pub(crate) struct Planned<'m> {
@@ -351,29 +425,34 @@ pub(crate) struct Planned<'m> {
     pub action: Action<'m>,
 }
 
-/// The steps of a migration in the order that they run.
+/// The steps of a migration in the order of [`Migration::steps`].
 pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
-    let scripts = |phase: ScriptPhase| {
-        migration
-            .scripts
-            .iter()
-            .filter(move |s| s.phase == phase)
-            .map(|script| Planned {
-                name: format!("Run {}", script.name),
-                action: Action::Script(&script.abl),
+    migration
+        .steps
+        .iter()
+        .filter_map(|step| {
+            let action = match &step.action {
+                StepAction::Load { section } => {
+                    let found = migration.sections.iter().find(|s| s.kind == *section)?;
+                    Action::Load(&found.df)
+                }
+                StepAction::Script { name } => {
+                    let found = migration.scripts.iter().find(|s| &s.name == name)?;
+                    Action::Script(&found.abl)
+                }
+                StepAction::ActivateIndex { table, index } => Action::Activate { table, index },
+                StepAction::Move { table, index, area } => Action::Move {
+                    table,
+                    index: index.as_deref(),
+                    area,
+                },
+                StepAction::ForPerson { text } => Action::Person(text),
+            };
+            Some(Planned {
+                name: step.name.clone(),
+                action,
             })
-    };
-    let mut sections: Vec<&str> = migration.sections.iter().map(|s| s.df.as_str()).collect();
-    if sections.is_empty() && !migration.up.is_empty() {
-        sections.push(&migration.up);
-    }
-    let loads = sections.into_iter().enumerate().map(|(at, df)| Planned {
-        name: format!("Load part {}", at + 1),
-        action: Action::Load(df),
-    });
-    scripts(ScriptPhase::Before)
-        .chain(loads)
-        .chain(scripts(ScriptPhase::After))
+        })
         .collect()
 }
 
@@ -408,6 +487,7 @@ impl Steps {
             elapsed_ms,
             message,
             version: self.version,
+            todo: None,
         };
         announce_end(&self.shared, &step, &mut Vec::new());
         self.list.push(step);

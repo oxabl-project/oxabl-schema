@@ -122,6 +122,30 @@ PROCEDURE putIndexStats:
     END.
 END PROCEDURE.
 
+/* "yes" when the last extent of an area is variable, so the area grows. */
+FUNCTION areaGrows RETURNS CHARACTER (INPUT piArea AS INT64):
+    DEFINE VARIABLE hExtent AS HANDLE NO-UNDO.
+    DEFINE VARIABLE hQuery  AS HANDLE NO-UNDO.
+    DEFINE VARIABLE iLast   AS INT64  NO-UNDO INITIAL -1.
+    DEFINE VARIABLE iSize   AS INT64  NO-UNDO.
+    DEFINE VARIABLE n       AS INTEGER NO-UNDO.
+
+    IF piArea = ? THEN RETURN "".
+    hExtent = dbBuffer("_AreaExtent").
+    IF hExtent = ? OR vstField(hExtent, "_Extent-size") = ? THEN RETURN "".
+    hQuery = openQuery(hExtent, "WHERE _Area-number = " + STRING(piArea)).
+    DO WHILE hQuery <> ? AND n < giListMax AND nextRecord(hQuery):
+        n = n + 1.
+        IF vstInt(hExtent, "_Extent-number") > iLast THEN
+            ASSIGN iLast = vstInt(hExtent, "_Extent-number")
+                   iSize = vstInt(hExtent, "_Extent-size").
+    END.
+    IF hQuery <> ? THEN DELETE OBJECT hQuery.
+    DELETE OBJECT hExtent.
+    IF iLast < 0 OR iSize = ? THEN RETURN "".
+    RETURN (IF iSize = 0 THEN "yes" ELSE "no").
+END FUNCTION.
+
 PROCEDURE putAreas:
     DEFINE VARIABLE hBuf   AS HANDLE NO-UNDO.
     DEFINE VARIABLE hArea  AS HANDLE NO-UNDO.
@@ -143,7 +167,8 @@ PROCEDURE putAreas:
                  + gcTab + toNumber(vstInt(hBuf, "_AreaStatus-Hiwater"))
                  + gcTab + toNumber(vstInt(hArea, "_Area-blocksize"))
                  + gcTab + toNumber(IF iBits = ? THEN ? ELSE INT64(EXP(2, iBits)))
-                 + gcTab + toNumber(vstInt(hArea, "_Area-clustersize"))).
+                 + gcTab + toNumber(vstInt(hArea, "_Area-clustersize"))
+                 + gcTab + areaGrows(vstInt(hBuf, "_AreaStatus-Areanum"))).
     END.
 END PROCEDURE.
 

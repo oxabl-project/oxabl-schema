@@ -4,15 +4,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use oxabl_schema_api::{
-    Access, Connection, DatabaseFacts, PageDirection, RowPage, RowQuery, ScriptRun, SearchQuery,
-    SearchResult, Telemetry,
+    Access, Connection, DatabaseFacts, FilterOp, PageDirection, RowFilter, RowPage, RowQuery,
+    ScriptRun, SearchQuery, SearchResult, Telemetry,
 };
 
 use crate::command::{self, Launch};
 use crate::frame;
 use crate::reply;
 use crate::session::{self, Reply, Session};
-use crate::{Cancel, Dialer, Link, LinkError};
+use crate::{Cancel, Dialer, Link, LinkError, Storage};
 
 /// The most rows of one page.
 pub const ROWS_MAX: u32 = 500;
@@ -22,6 +22,34 @@ pub const HITS_MAX: u32 = 1_000;
 pub const SEARCH_RECORDS_MAX: u32 = 100_000;
 /// How long a search reads before it stops with a part of the hits.
 pub const SEARCH_TIME: Duration = Duration::from_secs(10);
+/// The most filters of one page of rows.
+pub const FILTERS_MAX: usize = 8;
+/// The most characters of the value of a filter.
+pub const FILTER_CHARS_MAX: usize = 200;
+
+/// Three words for each filter: the field, the operator, and `?` or `=` with the value.
+fn filter_words(filters: &[RowFilter]) -> Vec<String> {
+    let mut words = Vec::with_capacity(filters.len().min(FILTERS_MAX) * 3);
+    for filter in filters.iter().take(FILTERS_MAX) {
+        let op = match filter.op {
+            FilterOp::Equals => "eq",
+            FilterOp::Begins => "begins",
+            FilterOp::Contains => "contains",
+            FilterOp::Greater => "gt",
+            FilterOp::Less => "lt",
+            FilterOp::Unknown => "unknown",
+        };
+        let value = match (&filter.value, filter.op) {
+            (_, FilterOp::Unknown) | (None, _) => "?".to_string(),
+            (Some(text), _) => format!(
+                "={}",
+                text.chars().take(FILTER_CHARS_MAX).collect::<String>()
+            ),
+        };
+        words.extend([filter.field.clone(), op.to_string(), value]);
+    }
+    words
+}
 
 const SHORT: Duration = Duration::from_secs(60);
 const LONG: Duration = Duration::from_secs(1_800);
@@ -187,6 +215,18 @@ impl AblLink {
         started
     }
 
+    /// A step on the storage of the database. A new runtime starts after it,
+    /// as after a load, so that it reads the changed schema.
+    fn storage(&mut self, line: &[u8], cancel: &Cancel) -> Result<Storage, LinkError> {
+        self.may_change()?;
+        let reply = self.ask(&[line.to_vec()], LONG, REPLY_BYTES_MAX, cancel)?;
+        if reply.end.field(0) == "person" {
+            return Ok(Storage::ForPerson(reply.end.field(1).to_string()));
+        }
+        self.restart(cancel)?;
+        Ok(Storage::Done)
+    }
+
     fn may_change(&self) -> Result<(), LinkError> {
         if !self.scratch && self.connection.access == Access::ReadOnly {
             return Err(LinkError::ReadOnly);
@@ -219,17 +259,23 @@ impl Link for AblLink {
             PageDirection::Previous => "previous",
         };
         let limit = query.limit.clamp(1, ROWS_MAX).to_string();
-        let line = frame::line(
-            "ROWS",
-            &[
-                &query.table,
-                query.index.as_deref().unwrap_or(""),
-                &query.fields.join(","),
-                query.cursor.as_deref().unwrap_or(""),
-                direction,
-                &limit,
-            ],
-        );
+        let fields = query.fields.join(",");
+        let scan_ms = SEARCH_TIME.as_millis().to_string();
+        let scan_records = SEARCH_RECORDS_MAX.to_string();
+        let mut words: Vec<&str> = vec![
+            &query.table,
+            query.index.as_deref().unwrap_or(""),
+            &fields,
+            query.cursor.as_deref().unwrap_or(""),
+            direction,
+            &limit,
+            query.start.as_deref().unwrap_or(""),
+            &scan_records,
+            &scan_ms,
+        ];
+        let filters = filter_words(&query.filters);
+        words.extend(filters.iter().map(String::as_str));
+        let line = frame::line("ROWS", &words);
         let reply = self.ask(&[line], SHORT, REPLY_BYTES_MAX, cancel)?;
         let mut page = reply::rows(&reply);
         page.elapsed_ms = elapsed_ms(start);
@@ -283,6 +329,26 @@ impl Link for AblLink {
             cancel,
         )?;
         self.restart(cancel)
+    }
+
+    fn activate_index(
+        &mut self,
+        table: &str,
+        index: &str,
+        cancel: &Cancel,
+    ) -> Result<Storage, LinkError> {
+        self.storage(&frame::line("ACTIVATE", &[table, index]), cancel)
+    }
+
+    fn move_to_area(
+        &mut self,
+        table: &str,
+        index: Option<&str>,
+        area: &str,
+        cancel: &Cancel,
+    ) -> Result<Storage, LinkError> {
+        let line = frame::line("MOVE", &[table, index.unwrap_or(""), area]);
+        self.storage(&line, cancel)
     }
 
     fn run(&mut self, abl: &str, cancel: &Cancel) -> Result<ScriptRun, LinkError> {

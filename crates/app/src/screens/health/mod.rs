@@ -179,6 +179,12 @@ impl HealthScreen {
                                 || list.last() != screen.history.last()
                             {
                                 screen.history = Rc::new(list);
+                                // Measured findings change with the measurements. The
+                                // session is being updated here, so they are read after.
+                                let this = cx.entity().downgrade();
+                                cx.defer(move |cx| {
+                                    this.update(cx, |screen, cx| screen.read_findings(cx)).ok();
+                                });
                                 cx.notify();
                             }
                         })

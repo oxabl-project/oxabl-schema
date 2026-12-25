@@ -110,6 +110,7 @@ fn rows(
             PageDirection::Next
         },
         limit: 50,
+        ..RowQuery::default()
     };
     let page = link.rows(&query, &Cancel::default()).must("a page");
     assert_eq!(page.fields, ["Name", "Price"]);

@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ElementId, Entity, SharedString, TestAppContext, Window,
     base::Root, px, size,
 };
-use oxabl_schema_api::ConnectionState;
+use oxabl_schema_api::{Command, ConnectionState, Reply};
 use oxabl_schema_app::{Options, Shell, theme};
 use oxabl_schema_engine::synthetic::MemoryWorld;
 use oxabl_schema_engine::{Client, MemoryShelf, Parts};
@@ -93,6 +93,7 @@ fn wait_until(
 ) {
     let started = Instant::now();
     loop {
+        cx.executor().advance_clock(Duration::from_millis(50));
         cx.run_until_parked();
         let done = cx
             .update_window(handle, |_, window, cx| {
@@ -151,8 +152,19 @@ fn adds_a_connection_tests_it_and_connects(cx: &mut TestAppContext) {
     wait_until(cx, handle, "the test", |window, _| {
         label(window, "connect-status").starts_with("Connected to")
     });
-    act(cx, handle, |window, cx| click(window, "connect-ok", cx));
     let session = cx.update(|cx| shell.read(cx).session().clone());
+    let client = cx.update(|cx| session.read(cx).client().clone());
+    assert_eq!(
+        client.call(Command::Connections),
+        Ok(Reply::Connections(Vec::new())),
+        "Test saves nothing"
+    );
+    assert_eq!(
+        client.call(Command::ConnectionState),
+        Ok(Reply::ConnectionState(ConnectionState::Disconnected)),
+        "Test does not connect"
+    );
+    act(cx, handle, |window, cx| click(window, "connect-ok", cx));
     wait_until(cx, handle, "the connection", move |window, cx| {
         let connected = matches!(
             session.read(cx).connection,

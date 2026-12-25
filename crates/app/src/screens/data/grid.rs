@@ -5,7 +5,8 @@ use std::rc::Rc;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Icons;
 use gpui_kit::base::ObservedElement;
-use gpui_kit::component::IconName;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, Pixels, Role, ScrollStrategy,
@@ -13,11 +14,11 @@ use gpui_kit::{
 };
 use oxabl_schema_api::{ColumnValue, Command, Failure, PageDirection, Reply, Row, RowQuery};
 
-use super::DataScreen;
 use super::pages::{PAGE_ROWS, Shift};
+use super::{DataScreen, filter};
 use crate::actions::{
     CellCancel, CellDown, CellEdit, CellFirst, CellLast, CellLeft, CellRight, CellUp, CopyCell,
-    CopyRow, DATA, PageDown, PageUp,
+    CopyRow, DATA, FilterByCell, PageDown, PageUp,
 };
 use crate::theme::Look;
 use crate::widgets::{caption, count, icon_button, quiet};
@@ -31,11 +32,37 @@ const CELL_CHARS_MAX: usize = 200;
 /// Below this width the row view floats over the grid.
 const NARROW_PX: f32 = 900.0;
 
+/// Where a page starts: after a cursor, or at a row.
+struct Page {
+    cursor: Option<String>,
+    start: Option<String>,
+}
+
 /// The width of a column, and whether its values align right, as numbers do.
 #[derive(Debug, Clone, Copy)]
 struct Column {
     width: Pixels,
     right: bool,
+    /// The decimals of a decimal field, which every value shows.
+    decimals: Option<u32>,
+}
+
+/// A number with at least `decimals` digits after the point: `-16.3` as `-16.30`.
+fn padded(text: &str, decimals: Option<u32>) -> String {
+    let Some(want) = decimals.filter(|d| *d > 0 && *d <= 10) else {
+        return text.to_string();
+    };
+    let want = usize::try_from(want).unwrap_or(0);
+    let have = text.split_once('.').map_or(0, |(_, after)| after.len());
+    if have >= want
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'-' || b == b'.')
+    {
+        return text.to_string();
+    }
+    let point = if have == 0 { "." } else { "" };
+    format!("{text}{point}{}", "0".repeat(want - have))
 }
 
 /// The text of a value, and whether it is the unknown value.
@@ -55,69 +82,73 @@ fn spoken(value: &ColumnValue) -> String {
 }
 
 impl DataScreen {
-    /// Reads the first page again, as the table, order or columns now say.
+    /// Reads the first page again, as the table, order, columns or filters now say.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_from(None, cx);
+    }
+
+    fn reload_from(&mut self, start: Option<String>, cx: &mut Context<Self>) {
         if let Some((_, cancel)) = self.loading.take() {
             cancel.cancel();
         }
         self.pages.clear();
         self.error = None;
+        self.scan = false;
+        self.partial = false;
+        self.stopped = false;
         self.row = 0;
         self.column = 0;
         self.top.set(0);
         self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
         self.query += 1;
-        self.load(PageDirection::Next, None, cx);
+        self.load(
+            PageDirection::Next,
+            Page {
+                cursor: None,
+                start,
+            },
+            cx,
+        );
         cx.notify();
     }
 
     /// Reads the rows from one record on, with the cursor on it and on `field`.
+    /// The filters go, since the record may not pass them.
     pub(super) fn reload_at(&mut self, rowid: String, field: String, cx: &mut Context<Self>) {
-        let Some(table) = self.table.clone() else {
-            return;
-        };
-        self.reload(cx);
-        if let Some((_, cancel)) = self.loading.take() {
-            cancel.cancel();
-        }
-        self.query += 1;
+        self.conditions.clear();
+        self.applied.clear();
+        self.filter_open = false;
         self.want_column = Some(field);
-        let id = self.query;
-        let query = RowQuery {
-            table,
-            fields: Vec::new(),
-            index: None,
-            cursor: Some(rowid),
-            direction: PageDirection::Previous,
-            limit: 1,
-        };
-        let this = cx.entity().downgrade();
-        self.session.update(cx, |session, cx| {
-            session.send_cancellable(Command::Rows { query }, cx, move |_, answer, cx| {
-                let before = match answer {
-                    Ok(Reply::Rows(page)) => Ok(page.rows.first().map(|r| r.rowid.clone())),
-                    Ok(_) => Ok(None),
-                    Err(failure) => Err(failure.message),
-                };
-                // The session is being updated here; the next read goes after it.
-                cx.defer(move |cx| {
-                    this.update(cx, |screen, cx| {
-                        if screen.query != id {
-                            return;
-                        }
-                        match before {
-                            Ok(cursor) => screen.load(PageDirection::Next, cursor, cx),
-                            Err(message) => screen.error = Some(message),
-                        }
-                        cx.notify();
-                    })
-                    .ok();
-                });
-            });
-        });
+        self.reload_from(Some(rowid), cx);
     }
 
-    fn load(&mut self, direction: PageDirection, cursor: Option<String>, cx: &mut Context<Self>) {
+    /// Stops the page that is being read.
+    pub(super) fn stop_loading(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, cancel)) = self.loading.take() {
+            cancel.cancel();
+            self.query += 1;
+            self.stopped = true;
+            cx.notify();
+        }
+    }
+
+    /// Reads on after a scan that a limit ended.
+    pub(super) fn continue_scan(&mut self, cx: &mut Context<Self>) {
+        self.stopped = false;
+        if let Some(cursor) = self.pages.next() {
+            self.load(
+                PageDirection::Next,
+                Page {
+                    cursor: Some(cursor),
+                    start: None,
+                },
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    fn load(&mut self, direction: PageDirection, at: Page, cx: &mut Context<Self>) {
         let Some(table) = self.table.clone() else {
             return;
         };
@@ -137,9 +168,11 @@ impl DataScreen {
             table,
             fields,
             index: self.index.clone(),
-            cursor,
+            cursor: at.cursor,
             direction,
             limit: PAGE_ROWS,
+            filters: self.applied.clone(),
+            start: at.start,
         };
         let this = cx.entity().downgrade();
         let id = self.query;
@@ -166,6 +199,9 @@ impl DataScreen {
         match answer {
             Ok(Reply::Rows(page)) => {
                 self.elapsed_ms = page.elapsed_ms;
+                self.scan = page.scan;
+                self.partial = page.partial;
+                self.read_by = page.index.clone();
                 let shift = self.pages.put(page, direction);
                 self.shifted(shift);
                 if let Some(field) = self.want_column.take() {
@@ -200,18 +236,33 @@ impl DataScreen {
     /// Reads the page past either end when the rows in view come near it.
     fn near(&mut self, first: usize, last: usize, cx: &mut Context<Self>) {
         self.top.set(first);
-        if self.loading.is_some() || self.error.is_some() {
+        if self.loading.is_some() || self.error.is_some() || self.stopped {
             return;
         }
-        if last + LOAD_AHEAD >= self.pages.len() {
+        // A scan that a limit ended goes on only when the person asks.
+        if last + LOAD_AHEAD >= self.pages.len() && !self.partial {
             if let Some(cursor) = self.pages.next() {
-                self.load(PageDirection::Next, Some(cursor), cx);
+                self.load(
+                    PageDirection::Next,
+                    Page {
+                        cursor: Some(cursor),
+                        start: None,
+                    },
+                    cx,
+                );
                 return;
             }
         }
         if first < LOAD_AHEAD {
             if let Some(cursor) = self.pages.previous() {
-                self.load(PageDirection::Previous, Some(cursor), cx);
+                self.load(
+                    PageDirection::Previous,
+                    Page {
+                        cursor: Some(cursor),
+                        start: None,
+                    },
+                    cx,
+                );
             }
         }
     }
@@ -257,6 +308,9 @@ impl DataScreen {
                 .view
                 .as_ref()
                 .and_then(|v| v.fields.iter().find(|f| f.name.eq_ignore_ascii_case(base)));
+            let decimals = found
+                .filter(|f| f.data_type == "decimal")
+                .map(|f| f.decimals.unwrap_or(2));
             let (steps, right) = match found.map(|f| f.data_type.as_str()) {
                 Some("character" | "clob") => (56, false),
                 Some("logical") => (18, false),
@@ -268,6 +322,7 @@ impl DataScreen {
             Column {
                 width: look.grid(steps),
                 right,
+                decimals,
             }
         };
         Rc::new(self.pages.fields.iter().map(|f| column(f)).collect())
@@ -299,38 +354,91 @@ impl DataScreen {
             .into_any_element()
     }
 
-    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = *Look::global(cx);
+    /// The line under the grid: what is in memory, and what a filter did.
+    fn footer_text(&self) -> String {
         let rows = self.pages.len();
-        let mut text = if self.pages.loaded() {
-            format!("{} rows in memory", count(rows as u64))
-        } else {
-            String::new()
-        };
-        if self.pages.next().is_some() {
-            text.push_str(", more below");
+        let mut parts: Vec<String> = Vec::new();
+        if !self.applied.is_empty() {
+            let shown: Vec<String> = self.applied.iter().map(filter::describe).collect();
+            parts.push(format!("Where {}", shown.join(" and ")));
         }
         if self.pages.loaded() {
-            text.push_str(&format!(" · last page {} ms", self.elapsed_ms));
+            let mut held = format!("{} rows in memory", count(rows as u64));
+            if self.pages.next().is_some() && !self.partial {
+                held.push_str(", more below");
+            }
+            parts.push(held);
         }
+        if self.scan {
+            parts.push("No index answers this filter: the rows are read one by one".to_string());
+        } else if let (false, Some(index)) = (self.applied.is_empty(), &self.read_by) {
+            parts.push(format!("read by index {index}"));
+        }
+        if self.partial {
+            parts.push(format!(
+                "Stopped after reading {} rows",
+                count(u64::from(oxabl_schema_link::SEARCH_RECORDS_MAX))
+            ));
+        }
+        if self.pages.loaded() {
+            parts.push(format!("last page {} ms", self.elapsed_ms));
+        }
+        if self.stopped {
+            parts.push("Stopped".to_string());
+        }
+        let text = parts.join(" · ");
         if self.loading.is_some() {
-            text = format!("Loading… {text}");
+            return format!("Reading… {text}");
         }
+        text
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = *Look::global(cx);
+        let text = self.footer_text();
+        let loading = self.loading.is_some();
+        let more = (self.partial || self.stopped) && self.pages.next().is_some() && !loading;
         div()
             .id("data-status")
             .test_support()
             .role(Role::Status)
             .aria_label(SharedString::from(text.clone()))
             .flex_none()
-            .h(look.grid(8))
+            .min_h(look.grid(8))
             .px(look.grid(3))
             .flex()
             .items_center()
             .gap(look.grid(2))
             .border_t_1()
             .border_color(look.c(|p| p.border))
-            .child(caption(text, cx))
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0().child(caption(text, cx)))
+            .when(loading, |d| {
+                d.child(
+                    Button::new("data-stop")
+                        .small()
+                        .label("Stop")
+                        .accessibility_label("Stop reading")
+                        .on_click(cx.listener(|this, _, _, cx| this.stop_loading(cx))),
+                )
+            })
+            .when(more, |d| {
+                d.child(
+                    Button::new("data-continue")
+                        .small()
+                        .outline()
+                        .label("Continue")
+                        .accessibility_label("Read on")
+                        .on_click(cx.listener(|this, _, _, cx| this.continue_scan(cx))),
+                )
+            })
+            .child(
+                icon_button(
+                    "data-filter-cell",
+                    IconName::Search,
+                    "Filter by this value (Ctrl Shift F)",
+                )
+                .on_click(cx.listener(|this, _, w, cx| this.filter_by_cell(w, cx))),
+            )
             .child(
                 icon_button("data-copy-cell", IconName::Copy, "Copy cell (Ctrl C)")
                     .on_click(cx.listener(|this, _, _, cx| this.copy_cell(cx))),
@@ -435,6 +543,7 @@ impl DataScreen {
                 |(at, (name, column))| {
                     div()
                         .id(("data-column-head", at as u64))
+                        .test_support()
                         .role(Role::ColumnHeader)
                         .aria_label(SharedString::from(name.clone()))
                         .w(column.width)
@@ -502,7 +611,10 @@ impl DataScreen {
         let at_cursor = row == self.row && column == self.column;
         let (text, unknown) = shown(value);
         let name = self.pages.fields.get(column).map_or("", String::as_str);
-        let text: String = text.chars().take(CELL_CHARS_MAX).collect();
+        let text: String = padded(text, shape.decimals)
+            .chars()
+            .take(CELL_CHARS_MAX)
+            .collect();
         div()
             .id(ElementId::NamedInteger(
                 SharedString::from(format!("data-cell-{column}")),
@@ -541,13 +653,16 @@ impl DataScreen {
     fn row_panel(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = *Look::global(cx);
         let row = self.cursor_row();
+        let shapes = self.widths(cx);
         let pairs: Vec<(String, ColumnValue)> = row
             .map(|row| {
                 self.pages
                     .fields
                     .iter()
                     .cloned()
-                    .zip(row.values.iter().cloned())
+                    .zip(row.values.iter().zip(shapes.iter()).map(|(value, shape)| {
+                        value.as_deref().map(|text| padded(text, shape.decimals))
+                    }))
                     .collect()
             })
             .unwrap_or_default();
@@ -619,6 +734,7 @@ fn keys<E: InteractiveElement>(grid: E, cx: &mut Context<DataScreen>) -> E {
         .on_action(cx.listener(|this, _: &CellLast, _, cx| this.step(0, isize::MAX, cx)))
         .on_action(cx.listener(|this, _: &CopyCell, _, cx| this.copy_cell(cx)))
         .on_action(cx.listener(|this, _: &CopyRow, _, cx| this.copy_row(cx)))
+        .on_action(cx.listener(|this, _: &FilterByCell, w, cx| this.filter_by_cell(w, cx)))
         .on_action(cx.listener(|this, _: &CellEdit, _, cx| {
             this.show_row = !this.show_row;
             cx.notify();

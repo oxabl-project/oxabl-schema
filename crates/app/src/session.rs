@@ -26,6 +26,11 @@ pub const RECENT_TABLES_MAX: usize = 8;
 pub const SLOW: Duration = Duration::from_millis(300);
 /// The most commands that `stop` reaches at once.
 const RUNNING_MAX: usize = 64;
+/// How often a command that runs is asked for its reply. Waiting on a timer
+/// holds no thread, so a slow command blocks nothing.
+const REPLY_POLL: Duration = Duration::from_millis(10);
+/// The most polls of one reply: longer than the longest request of the link.
+const REPLY_POLLS_MAX: u32 = 200_000;
 /// The most events that one poll reads.
 const EVENTS_PER_POLL: usize = 64;
 /// The most ended steps of a run that the session keeps.
@@ -120,6 +125,10 @@ pub struct Session {
     /// The commands that run, with what stops each.
     in_flight: Vec<(u64, Cancel)>,
     next_request: u64,
+    /// Counts the summaries asked for.
+    summaries_asked: u64,
+    /// A summary asked for before this one does not know the object now selected.
+    selected_since: u64,
     /// Whether the person stopped the commands that run now.
     stopped: bool,
     events: Option<Receiver<Event>>,
@@ -162,6 +171,8 @@ impl Session {
             busy_since: None,
             in_flight: Vec::new(),
             next_request: 0,
+            summaries_asked: 0,
+            selected_since: 0,
             stopped: false,
             events,
             _poll: Some(poll),
@@ -238,10 +249,16 @@ impl Session {
             .detach();
         }
         self.busy = self.busy.saturating_add(1);
+        let timer = cx.background_executor().clone();
         let reply = cx.background_spawn(async move {
-            receiver.recv().unwrap_or_else(|_| {
-                Err(Failure::new(FailureKind::Cancelled, "The app is closing."))
-            })
+            for _ in 0..REPLY_POLLS_MAX {
+                match receiver.try_recv() {
+                    Ok(answer) => return answer,
+                    Err(TryRecvError::Disconnected) => break,
+                    Err(TryRecvError::Empty) => timer.timer(REPLY_POLL).await,
+                }
+            }
+            Err(Failure::new(FailureKind::Cancelled, "The app is closing."))
         });
         cx.spawn(async move |this, cx| {
             let result = reply.await;
@@ -347,10 +364,14 @@ impl Session {
             }
         });
         let version = VersionRef::Draft;
-        self.send(Command::Summary { version }, cx, |this, reply, cx| {
+        self.summaries_asked = self.summaries_asked.wrapping_add(1);
+        let asked = self.summaries_asked;
+        self.send(Command::Summary { version }, cx, move |this, reply, cx| {
             if let Reply::Summary(summary) = reply {
                 this.summary = Some(Rc::new(summary));
-                this.keep_selection();
+                if asked >= this.selected_since {
+                    this.keep_selection();
+                }
                 cx.emit(SessionEvent::Changed);
             }
         });
@@ -417,6 +438,7 @@ impl Session {
     pub fn edit_and_select(&mut self, edits: Vec<Edit>, then: Selected, cx: &mut Context<Self>) {
         self.send(Command::Edit { edits }, cx, move |this, _, cx| {
             this.selected = Some(then);
+            this.selected_since = this.summaries_asked.wrapping_add(1);
             this.table = None;
             this.refresh(cx);
         });
@@ -424,13 +446,23 @@ impl Session {
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         if self.project.as_ref().is_some_and(|p| p.can_undo) {
-            self.send(Command::Undo, cx, |this, _, cx| this.refresh(cx));
+            self.send(Command::Undo, cx, |this, _, cx| {
+                this.announce("Undone.", cx);
+                this.refresh(cx);
+            });
+        } else {
+            self.announce("Nothing to undo.", cx);
         }
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
         if self.project.as_ref().is_some_and(|p| p.can_redo) {
-            self.send(Command::Redo, cx, |this, _, cx| this.refresh(cx));
+            self.send(Command::Redo, cx, |this, _, cx| {
+                this.announce("Redone.", cx);
+                this.refresh(cx);
+            });
+        } else {
+            self.announce("Nothing to redo.", cx);
         }
     }
 

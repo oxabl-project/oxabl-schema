@@ -18,8 +18,11 @@
 //! holds `RETURN ERROR`.
 
 mod data;
+mod filter;
 mod measure;
+mod names;
 mod requests;
+mod storage;
 mod wire;
 
 use std::io::{BufRead, Read, Write};
@@ -53,6 +56,8 @@ struct Options {
     table_range: Option<usize>,
     state: Option<String>,
     faults: Vec<(FaultKind, String)>,
+    /// Whether `proutil` is missing, as on a machine with a client only.
+    no_proutil: bool,
 }
 
 fn fault(text: &str) -> Option<(FaultKind, String)> {
@@ -83,6 +88,7 @@ fn options(args: &[String]) -> Options {
             "--table-range" => options.table_range = next().and_then(|n| n.parse().ok()),
             "--state" => options.state = next(),
             "--fault" => options.faults.extend(next().as_deref().and_then(fault)),
+            "--no-proutil" => options.no_proutil = true,
             _ => {}
         }
     }
@@ -258,6 +264,7 @@ fn answer(
             out.send("HELLO", &["1", &encode(request.field(0))])?;
         }
         "SCRATCH" => scratch(state, request, out)?,
+        "ACTIVATE" | "MOVE" => storage_request(state, request, out)?,
         "LOAD" | "RUN" => {
             let Some(text) = read_text(input) else {
                 out.send("ERROR", &["the text of the request is broken"])?;
@@ -290,6 +297,54 @@ fn answer(
         }
     }
     Ok(true)
+}
+
+/// Builds an index or moves a table or index, or gives the `proutil` line
+/// when the fake plays a machine with a client only.
+fn storage_request(
+    state: &mut State,
+    request: &Request,
+    out: &mut Out<impl Write>,
+) -> Result<(), ()> {
+    if state.read_only {
+        return out.refuse("The connection is read-only.");
+    }
+    let no_proutil = state.options.no_proutil;
+    let Some(database) = state.database.as_mut() else {
+        return out.refuse("No database is connected.");
+    };
+    let (table, index, area) = (request.field(0), request.field(1), request.field(2));
+    let words = match (request.kind.as_str(), index) {
+        ("ACTIVATE", _) => format!("idxactivate {table}.{index}"),
+        (_, "") => format!("tablemove {table} {area}"),
+        _ => format!("idxmove {table}.{index} {area}"),
+    };
+    if no_proutil {
+        let line = format!("proutil {} -C {words}", database.name);
+        return out.send("OK", &["person", &encode(&line)]);
+    }
+    let done = if request.kind == "ACTIVATE" {
+        database.activate(table, index)
+    } else {
+        database.move_to(table, (!index.is_empty()).then_some(index), area)
+    };
+    if done.is_ok() && state.scratch.is_none() {
+        save(&state.options, database);
+    }
+    match done {
+        Ok(()) => out.send("OK", &[]),
+        Err(problem) => out.refuse(&problem),
+    }
+}
+
+/// The temp-tables that a program defines. The fake keeps no rows of them.
+fn temp_tables(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words
+        .windows(3)
+        .filter(|w| w[0].eq_ignore_ascii_case("DEFINE") && w[1].eq_ignore_ascii_case("TEMP-TABLE"))
+        .map(|w| w[2].trim_end_matches('.').to_string())
+        .collect()
 }
 
 fn read_text(input: &mut impl BufRead) -> Option<String> {
@@ -398,6 +453,11 @@ fn change(state: &mut State, kind: &str, text: &str, out: &mut Out<impl Write>) 
             Err(problems) => out.refuse(&problems),
         };
     }
+    if let Some(problem) = names::unknown_name(database, text) {
+        out.send("TEXT", &[&encode(&format!("** {problem}"))])?;
+        return out.send("OK", &["no"]);
+    }
+    let temp_tables = temp_tables(text);
     let mut created = 0usize;
     for line in text.lines() {
         if line.to_uppercase().contains("RETURN ERROR") {
@@ -410,6 +470,12 @@ fn change(state: &mut State, kind: &str, text: &str, out: &mut Out<impl Write>) 
             .is_some_and(|word| word.eq_ignore_ascii_case("CREATE"))
         {
             let table = words.next().unwrap_or_default().trim_end_matches('.');
+            if temp_tables
+                .iter()
+                .any(|temp| temp.eq_ignore_ascii_case(table))
+            {
+                continue;
+            }
             let words: Vec<&str> = words
                 .map(|word| word.trim_end_matches('.'))
                 .filter(|word| !word.is_empty())

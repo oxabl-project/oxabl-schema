@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::Must;
-use oxabl_schema_api::{Access, Connection, PageDirection, RowQuery, SearchQuery};
+use oxabl_schema_api::{
+    Access, Connection, FilterOp, PageDirection, RowFilter, RowQuery, SearchQuery,
+};
 use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, LinkError, Suggestion, suggest};
 
 const FAKE: &str = "OXSFAKE=";
@@ -103,6 +105,7 @@ fn query(table: &str, index: Option<&str>, cursor: Option<String>, back: bool) -
             PageDirection::Next
         },
         limit: 5,
+        ..RowQuery::default()
     }
 }
 
@@ -522,4 +525,106 @@ fn the_answers_of_the_fake_decode() {
         oxabl_schema_link::decode_output(b"OXS1\tFIELD\tha\nOXS1\tok\t%zz\nnoise\nOXS1\tOK\t\t\n");
     assert_eq!((decoded.frames, decoded.broken, decoded.replies), (2, 1, 1));
     assert!(oxabl_schema_link::line_round_trip("tab\there %41 é\r\n"));
+}
+
+fn filtered(table: &str, filters: &[(&str, FilterOp, Option<&str>)]) -> RowQuery {
+    RowQuery {
+        table: table.into(),
+        limit: 50,
+        filters: filters
+            .iter()
+            .map(|(field, op, value)| RowFilter {
+                field: (*field).into(),
+                op: *op,
+                value: value.map(str::to_string),
+            })
+            .collect(),
+        ..RowQuery::default()
+    }
+}
+
+/// The values of one column of a filtered page, and whether it was a scan.
+fn column_of(link: &mut dyn Link, query: &RowQuery, column: &str) -> (Vec<String>, bool) {
+    let page = link.rows(query, &Cancel::default()).must("a page");
+    let at = page
+        .fields
+        .iter()
+        .position(|f| f == column)
+        .must("the column");
+    let values = page
+        .rows
+        .iter()
+        .map(|row| row.values[at].clone().unwrap_or_else(|| "?".into()))
+        .collect();
+    (values, page.scan)
+}
+
+#[test]
+fn filters_use_an_index_when_one_answers_and_scan_the_rest() {
+    use FilterOp::{Begins, Contains, Equals, Greater, Less, Unknown};
+    let mut link = dial(&connection("filters", &[]));
+    let mut check = |table: &str, filters: &[(&str, FilterOp, Option<&str>)], column: &str| {
+        column_of(link.as_mut(), &filtered(table, filters), column)
+    };
+    let begins = check("Item", &[("Name", Begins, Some("b"))], "Name");
+    assert_eq!(begins, (vec!["Bucket".to_string()], false));
+    let words = check("Item", &[("Note", Contains, Some("red"))], "Name");
+    assert_eq!(words.0, ["Drill", "Hammer", "Ladder"]);
+    assert!(!words.1, "a word index answers contains");
+    let price = check("Item", &[("Price", Greater, Some("10"))], "Name");
+    assert_eq!(
+        price,
+        (vec!["Jack".into(), "Knife".into(), "Ladder".into()], true)
+    );
+    let both = check(
+        "Item",
+        &[("Note", Contains, Some("red")), ("Price", Less, Some("5"))],
+        "Name",
+    );
+    assert_eq!(both.0, ["Drill"]);
+    assert_eq!(
+        check("Item", &[("Note", Unknown, None)], "Name").0,
+        ["Mallet"]
+    );
+    let day = check("Visit", &[("Day", Equals, Some("2024-01-15"))], "Who");
+    assert_eq!(day, (vec!["Bo".into(), "Cy".into()], false));
+    assert_eq!(check("Visit", &[("Day", Unknown, None)], "Who").0, ["Eve"]);
+    let element = check("Visit", &[("Score[2]", Equals, Some("7"))], "Who");
+    assert_eq!(element.0.len(), 4);
+    for (table, filter, why) in [
+        (
+            "Visit",
+            ("Score", Equals, Some("7")),
+            "Pick one element of Score",
+        ),
+        ("Item", ("Price", Begins, Some("1")), "Price is not text"),
+        ("Visit", ("Day", Equals, Some("soon")), "Day holds dates"),
+        (
+            "Item",
+            ("Nope", Equals, Some("1")),
+            "There is no field Nope",
+        ),
+    ] {
+        let refused = link.rows(&filtered(table, &[filter]), &Cancel::default());
+        let text = format!("{refused:?}");
+        assert!(text.contains(why), "{why}: {text}");
+    }
+}
+
+#[test]
+fn a_page_starts_at_a_row() {
+    let mut link = dial(&connection("start", &[]));
+    let all = link
+        .rows(&query("Item", None, None, false), &Cancel::default())
+        .must("a page");
+    let chisel = all.rows[2].rowid.clone();
+    let mut from = query("Item", None, None, false);
+    from.start = Some(chisel.clone());
+    from.limit = 2;
+    let (names_from, next, previous) = names(link.as_mut(), &from);
+    assert_eq!(names_from, ["Chisel", "Drill"]);
+    assert!(next.is_some());
+    assert_eq!(previous.as_deref(), Some(chisel.as_str()));
+    let before = names(link.as_mut(), &query("Item", None, previous, true));
+    assert_eq!(before.0, ["Anvil", "Bucket"]);
 }

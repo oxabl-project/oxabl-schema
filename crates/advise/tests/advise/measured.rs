@@ -49,6 +49,7 @@ fn area(name: &str, number: u32, used: u64, per_block: u32, cluster: u32) -> Are
         block_bytes: 8_192,
         records_per_block: per_block,
         cluster_blocks: cluster,
+        grows: Some(false),
     }
 }
 
@@ -177,6 +178,25 @@ fn every_measured_rule_fires_on_a_busy_database() {
     assert!(range.is_some_and(|finding| finding.advice.contains("-tablerangesize")));
     let unused = found.iter().find(|finding| finding.code == "US001");
     assert!(unused.is_some_and(|finding| finding.advice.contains("10 days")));
+}
+
+#[test]
+fn an_area_that_grows_is_not_full_and_has_no_limit() {
+    let mut end = busy_end();
+    for area in &mut end.areas {
+        area.grows = Some(true);
+    }
+    let found = measured_findings(&[busy_start(), end], None);
+    assert!(!codes(&found).contains("US007"), "{:?}", codes(&found));
+    let mut history = growing(6, 100, 2_000);
+    for sample in &mut history {
+        for area in &mut sample.areas {
+            area.grows = Some(true);
+        }
+    }
+    let forecasts = forecast_of(&history);
+    let data = forecasts.iter().find(|f| f.title.contains("Data"));
+    assert!(data.is_some_and(|f| f.limit.is_none() && f.limit_at_ms.is_none()));
 }
 
 #[test]

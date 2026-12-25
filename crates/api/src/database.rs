@@ -70,6 +70,31 @@ pub enum PageDirection {
     Previous,
 }
 
+/// How a filter compares a field with its value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterOp {
+    #[default]
+    Equals,
+    Begins,
+    /// Holds the words of the value; a word index answers it when there is one.
+    Contains,
+    Greater,
+    Less,
+    /// Holds the unknown value. The filter has no value.
+    Unknown,
+}
+
+/// One condition on the rows. A field of an array names its element: `Score[2]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowFilter {
+    pub field: String,
+    pub op: FilterOp,
+    /// The value as the grid shows it: `2024-03-01`, `1.50`, `yes`.
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RowQuery {
     pub table: String,
@@ -85,6 +110,12 @@ pub struct RowQuery {
     #[serde(default)]
     pub direction: PageDirection,
     pub limit: u32,
+    /// Every filter holds for each row.
+    #[serde(default)]
+    pub filters: Vec<RowFilter>,
+    /// The row that the page starts at, when there is no cursor.
+    #[serde(default)]
+    pub start: Option<String>,
 }
 
 /// `None` is the unknown value.
@@ -103,6 +134,15 @@ pub struct RowPage {
     pub next: Option<String>,
     pub previous: Option<String>,
     pub elapsed_ms: u64,
+    /// Whether no index answered the filters, so the rows were read one by one.
+    #[serde(default)]
+    pub scan: bool,
+    /// Whether a limit of a scan ended the page before it was full; `next` goes on.
+    #[serde(default)]
+    pub partial: bool,
+    /// The index that the database read the page by, when it says.
+    #[serde(default)]
+    pub index: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +205,10 @@ pub struct AreaSize {
     pub records_per_block: u32,
     /// 1 for a Type I area.
     pub cluster_blocks: u32,
+    /// Whether the last extent is variable, so the area grows while the disk
+    /// has room. `None` when the server does not say.
+    #[serde(default)]
+    pub grows: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

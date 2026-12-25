@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::Context;
-use oxabl_schema_api::{Command, PageDirection, Reply, RowQuery, SearchHit, TableView, VersionRef};
+use oxabl_schema_api::{Command, Reply, RowQuery, SearchHit, TableView, VersionRef};
 use oxabl_schema_link::HITS_MAX;
 
 use super::DataScreen;
@@ -118,59 +118,36 @@ impl DataScreen {
         });
     }
 
-    /// The row before the hit, then the hit's own row: a page starts after its cursor.
+    /// The key fields of the hit's own row: a page of one that starts at it.
     fn read_key(&mut self, hit: &SearchHit, fields: Vec<String>, cx: &mut Context<Self>) {
         self.search.keys.asked.insert(hit.rowid.clone());
         self.search.keys.in_flight += 1;
         let id = self.search.id;
         let rowid = hit.rowid.clone();
-        let mut query = RowQuery {
+        let query = RowQuery {
             table: hit.table.clone(),
             fields,
-            index: None,
-            cursor: Some(hit.rowid.clone()),
-            direction: PageDirection::Previous,
             limit: 1,
+            start: Some(hit.rowid.clone()),
+            ..RowQuery::default()
         };
         let this = cx.entity().downgrade();
         self.session.update(cx, |session, cx| {
-            session.send_cancellable(
-                Command::Rows {
-                    query: query.clone(),
-                },
-                cx,
-                move |session, answer, cx| {
-                    let Ok(Reply::Rows(before)) = answer else {
-                        this.update(cx, |screen, _| screen.key_read(id, &rowid, None))
-                            .ok();
-                        return;
-                    };
-                    query.cursor = before.rows.first().map(|r| r.rowid.clone());
-                    query.direction = PageDirection::Next;
-                    session.send_cancellable(Command::Rows { query }, cx, move |_, answer, cx| {
-                        let text = match answer {
-                            Ok(Reply::Rows(page)) => {
-                                page.rows.first().filter(|r| r.rowid == rowid).map(|row| {
-                                    page.fields
-                                        .iter()
-                                        .zip(&row.values)
-                                        .map(|(f, v)| {
-                                            format!("{f} {}", v.as_deref().unwrap_or("?"))
-                                        })
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                })
-                            }
-                            _ => None,
-                        };
-                        this.update(cx, |screen, cx| {
-                            screen.key_read(id, &rowid, text);
-                            cx.notify();
-                        })
-                        .ok();
-                    });
-                },
-            );
+            session.send_cancellable(Command::Rows { query }, cx, move |_, answer, cx| {
+                let text = match answer {
+                    Ok(Reply::Rows(page)) => page
+                        .rows
+                        .first()
+                        .filter(|r| r.rowid == rowid)
+                        .map(|row| key_text(&page.fields, &row.values)),
+                    _ => None,
+                };
+                this.update(cx, |screen, cx| {
+                    screen.key_read(id, &rowid, text);
+                    cx.notify();
+                })
+                .ok();
+            });
         });
     }
 
@@ -184,4 +161,14 @@ impl DataScreen {
             .known
             .insert(rowid.to_string(), text.unwrap_or_default());
     }
+}
+
+/// "CustNum 42, Name Zoë".
+fn key_text(fields: &[String], values: &[Option<String>]) -> String {
+    fields
+        .iter()
+        .zip(values)
+        .map(|(f, v)| format!("{f} {}", v.as_deref().unwrap_or("?")))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

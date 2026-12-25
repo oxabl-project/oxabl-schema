@@ -1,0 +1,184 @@
+ADD SEQUENCE "NextCust"
+  INITIAL 1
+  INCREMENT 1
+  CYCLE-ON-LIMIT no
+
+ADD TABLE "Customer"
+  AREA "Data"
+  LABEL "Customer"
+  DESCRIPTION "People and firms that buy"
+  DUMP-NAME "customer"
+
+ADD FIELD "CustNum" OF "Customer" AS integer
+  FORMAT ">>>>9"
+  INITIAL "0"
+  LABEL "Cust Num"
+  POSITION 2
+  ORDER 10
+
+ADD FIELD "Name" OF "Customer" AS character
+  FORMAT "x(30)"
+  INITIAL ""
+  LABEL "Name"
+  POSITION 3
+  ORDER 20
+
+ADD FIELD "City" OF "Customer" AS character
+  FORMAT "x(25)"
+  INITIAL ""
+  LABEL "City"
+  POSITION 4
+  ORDER 30
+
+ADD FIELD "Balance" OF "Customer" AS decimal
+  FORMAT "->>,>>>,>>9.99"
+  INITIAL "0"
+  LABEL "Balance"
+  POSITION 5
+  DECIMALS 2
+  ORDER 40
+
+ADD FIELD "Since" OF "Customer" AS date
+  FORMAT "99/99/9999"
+  INITIAL ?
+  LABEL "Since"
+  POSITION 6
+  ORDER 50
+
+ADD FIELD "Active" OF "Customer" AS logical
+  FORMAT "yes/no"
+  INITIAL "yes"
+  LABEL "Active"
+  POSITION 7
+  ORDER 60
+
+ADD FIELD "Notes" OF "Customer" AS character
+  FORMAT "x(200)"
+  INITIAL ""
+  LABEL "Notes"
+  POSITION 8
+  ORDER 70
+
+ADD FIELD "Phone" OF "Customer" AS character
+  FORMAT "x(16)"
+  INITIAL ""
+  LABEL "Phone"
+  POSITION 9
+  EXTENT 2
+  ORDER 80
+
+ADD INDEX "CustNum" ON "Customer"
+  AREA "Index"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "CustNum" ASCENDING
+
+ADD INDEX "Name" ON "Customer"
+  AREA "Index"
+  INDEX-FIELD "Name" ASCENDING
+
+ADD INDEX "City" ON "Customer"
+  AREA "Index"
+  INDEX-FIELD "City" ASCENDING
+  INDEX-FIELD "Name" ASCENDING
+
+ADD INDEX "Notes" ON "Customer"
+  AREA "Index"
+  WORD
+  INDEX-FIELD "Notes" ASCENDING
+
+ADD TABLE "Order"
+  AREA "Data"
+  LABEL "Order"
+  DUMP-NAME "order"
+
+ADD FIELD "OrderNum" OF "Order" AS integer
+  FORMAT ">>>>>9"
+  INITIAL "0"
+  LABEL "Order Num"
+  POSITION 2
+  ORDER 10
+
+ADD FIELD "CustNum" OF "Order" AS integer
+  FORMAT ">>>>9"
+  INITIAL "0"
+  LABEL "Cust Num"
+  POSITION 3
+  ORDER 20
+
+ADD FIELD "OrderDate" OF "Order" AS date
+  FORMAT "99/99/9999"
+  INITIAL ?
+  LABEL "Ordered"
+  POSITION 4
+  ORDER 30
+
+ADD FIELD "Total" OF "Order" AS decimal
+  FORMAT "->>,>>>,>>9.99"
+  INITIAL "0"
+  LABEL "Total"
+  POSITION 5
+  DECIMALS 2
+  ORDER 40
+
+ADD FIELD "OrderStatus" OF "Order" AS character
+  FORMAT "x(12)"
+  INITIAL "open"
+  LABEL "Status"
+  POSITION 6
+  ORDER 50
+
+ADD INDEX "OrderNum" ON "Order"
+  AREA "Index"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "OrderNum" ASCENDING
+
+ADD INDEX "CustNum" ON "Order"
+  AREA "Index"
+  INDEX-FIELD "CustNum" ASCENDING
+
+ADD TABLE "Event"
+  AREA "Data"
+  LABEL "Event"
+  DUMP-NAME "event"
+
+ADD FIELD "Id" OF "Event" AS integer
+  FORMAT ">>>>>>9"
+  INITIAL "0"
+  LABEL "Id"
+  POSITION 2
+  ORDER 10
+
+ADD FIELD "Kind" OF "Event" AS character
+  FORMAT "x(12)"
+  INITIAL ""
+  LABEL "Kind"
+  POSITION 3
+  ORDER 20
+
+ADD FIELD "Happened" OF "Event" AS date
+  FORMAT "99/99/9999"
+  INITIAL ?
+  LABEL "At"
+  POSITION 4
+  ORDER 30
+
+ADD FIELD "Note" OF "Event" AS character
+  FORMAT "x(60)"
+  INITIAL ""
+  LABEL "Note"
+  POSITION 5
+  ORDER 40
+
+ADD INDEX "Id" ON "Event"
+  AREA "Index"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+.
+PSC
+cpstream=UTF-8
+.
+0000000000

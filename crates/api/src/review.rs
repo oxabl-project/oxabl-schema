@@ -144,6 +144,11 @@ pub struct SimulationStep {
     /// The version whose migration the step belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<VersionId>,
+    /// What a person does for a step that the app cannot run where it is,
+    /// such as the exact `proutil` line. Apply again when it is done: the app
+    /// reads the database, sees the step done, and goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo: Option<String>,
 }
 
 /// A migration that ran in a database made for it.

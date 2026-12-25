@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::LinkError;
 
-const PARTS: [&str; 8] = [
+const PARTS: [&str; 9] = [
     include_str!("agent/head.p"),
     include_str!("agent/facts.p"),
     include_str!("agent/rows.p"),
@@ -12,6 +12,7 @@ const PARTS: [&str; 8] = [
     include_str!("agent/measure.p"),
     include_str!("agent/change.p"),
     include_str!("agent/scratch.p"),
+    include_str!("agent/storage.p"),
     include_str!("agent/main.p"),
 ];
 

@@ -18,7 +18,7 @@ use oxabl_schema_api::{
 use oxabl_schema_engine::synthetic::{MemoryWorld, Rng};
 use oxabl_schema_engine::{Engine, MemoryShelf, Parts, codepage};
 use oxabl_schema_image::Image;
-use oxabl_schema_link::{Cancel, Dialer, Link, LinkError};
+use oxabl_schema_link::{Cancel, Dialer, Link, LinkError, Storage};
 use oxabl_schema_store::{NewVersion, Shelf, Store, StoreError, StoredMigration};
 
 const SPORTS: &str = include_str!("../../image/tests/fixtures/sp2k.df");
@@ -210,6 +210,53 @@ impl SimLink {
     }
 }
 
+/// The areas of the tables and indexes that were there before a load, which
+/// OpenEdge keeps when a `.df` names others.
+fn kept_areas(before: &Image, after: Image) -> Image {
+    let mut edits = Vec::new();
+    let area = |changes: &[oxabl_schema_api::AttributeChange]| {
+        changes
+            .iter()
+            .find(|c| c.keyword == "AREA" && c.old.is_some() && c.new.is_some())
+            .and_then(|c| c.old.clone())
+    };
+    for change in oxabl_schema_migrate::changes(before, &after, &[]).objects {
+        if change.kind.is_some() || change.object.kind != ObjectKind::Table {
+            continue;
+        }
+        let table = change.object.name.clone();
+        if let Some(old) = area(&change.attributes) {
+            edits.push(area_edit(oxabl_schema::ObjectRef::table(&table), &old));
+        }
+        for member in change
+            .members
+            .iter()
+            .filter(|m| m.object.kind == ObjectKind::Index)
+        {
+            if member.kind.is_none() || member.kind == Some(oxabl_schema_api::ChangeKind::Changed) {
+                if let Some(old) = area(&member.attributes) {
+                    let index = oxabl_schema::ObjectRef::index(&table, &member.object.name);
+                    edits.push(area_edit(index, &old));
+                }
+            }
+        }
+    }
+    if edits.is_empty() {
+        return after;
+    }
+    after.edit(&edits).unwrap_or(after)
+}
+
+fn area_edit(object: oxabl_schema::ObjectRef, area: &str) -> oxabl_schema::DfEdit {
+    oxabl_schema::DfEdit::SetAttribute {
+        object,
+        attribute: oxabl_schema::AttrText {
+            keyword: "AREA".into(),
+            value: Some(format!("\"{}\"", area.trim_matches('"'))),
+        },
+    }
+}
+
 /// Makes the type changes of `UPDATE FIELD … AS`, which the loader of the
 /// simulated database leaves out and OpenEdge makes.
 fn retyped(mut image: Image, df: &str) -> Result<Image, LinkError> {
@@ -265,13 +312,50 @@ impl Link for SimLink {
         let loaded = schema
             .apply_df(df)
             .map_err(|e| LinkError::Refused(e.to_string()))?;
-        *schema = retyped(loaded.image, df)?;
+        let kept = kept_areas(&schema, retyped(loaded.image, df)?);
+        *schema = kept;
         drop(schema);
         if roll(&self.dice, FAULT_PER_MILLE / 2) {
             self.lost = true;
             return Err(LinkError::Lost("The runtime ended after the load.".into()));
         }
         Ok(())
+    }
+    fn activate_index(
+        &mut self,
+        table: &str,
+        index: &str,
+        _: &Cancel,
+    ) -> Result<Storage, LinkError> {
+        self.fault()?;
+        let mut schema = self.schema.lock().unwrap_or_else(PoisonError::into_inner);
+        let edit = oxabl_schema::DfEdit::RemoveAttribute {
+            object: oxabl_schema::ObjectRef::index(table, index),
+            keyword: "INACTIVE".into(),
+        };
+        if let Ok(edited) = schema.edit(&[edit]) {
+            *schema = edited;
+        }
+        Ok(Storage::Done)
+    }
+    fn move_to_area(
+        &mut self,
+        table: &str,
+        index: Option<&str>,
+        area: &str,
+        _: &Cancel,
+    ) -> Result<Storage, LinkError> {
+        self.fault()?;
+        let object = index.map_or_else(
+            || oxabl_schema::ObjectRef::table(table),
+            |index| oxabl_schema::ObjectRef::index(table, index),
+        );
+        let mut schema = self.schema.lock().unwrap_or_else(PoisonError::into_inner);
+        let moved = schema
+            .edit(&[area_edit(object, area)])
+            .map_err(|problem| LinkError::Refused(problem.to_string()))?;
+        *schema = moved;
+        Ok(Storage::Done)
     }
     fn run(&mut self, _: &str, _: &Cancel) -> Result<ScriptRun, LinkError> {
         self.fault()?;
@@ -438,7 +522,25 @@ impl Sim {
     fn edit(&mut self) -> Command {
         let object = self.field();
         let n = self.rng.below(100);
-        let edit = match self.rng.below(6) {
+        let table = object.table.clone().unwrap_or_default();
+        let edit = match self.rng.below(8) {
+            6 => Edit::Add {
+                df: format!(
+                    "ADD INDEX \"ix{n}\" ON \"{table}\"\n  AREA \"Data\"\n  INDEX-FIELD \"{}\" ASCENDING\n\n",
+                    object.name
+                ),
+            },
+            7 => Edit::Set {
+                object: ObjectName {
+                    kind: ObjectKind::Table,
+                    table: None,
+                    name: table,
+                },
+                attribute: AttributeEdit {
+                    keyword: "AREA".into(),
+                    value: Some(format!("Alt {}", n % 2)),
+                },
+            },
             0 => Edit::Rename {
                 object,
                 new_name: format!("f{n}"),

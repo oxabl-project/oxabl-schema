@@ -14,10 +14,10 @@ use std::process::Command;
 use oxabl_schema::{SchemaType, Table};
 use oxabl_schema_api::{
     Access, ChangeKind, Connection, Migration, ObjectChange, ObjectKind, ObjectName, RenameHint,
-    RowQuery, ScriptPhase, SectionKind, VersionRef,
+    RowQuery, SectionKind, StepAction, VersionRef,
 };
 use oxabl_schema_image::Image;
-use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link};
+use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, Storage};
 use oxabl_schema_migrate::{Side, changes, default_max_width, plan};
 
 fn load(text: &str) -> Image {
@@ -119,17 +119,6 @@ impl Place {
     fn remove(&self, name: &str) {
         let folder = self.folder(name);
         self.shell(&format!("rm -rf {folder}")).ok();
-    }
-
-    /// Runs a `proutil` line of the plan with the database offline.
-    fn proutil(&self, database: &str, line: &str) -> Result<String, String> {
-        let (folder, name) = database.rsplit_once('/').unwrap_or((".", database));
-        let line = line.replacen(
-            "proutil <db>",
-            &format!("{}/bin/proutil {name}", self.dlc),
-            1,
-        );
-        self.shell(&format!("cd {folder} && {line} 2>&1"))
     }
 
     fn runtime(&self, options: &str, folder: &str) -> Vec<String> {
@@ -537,93 +526,56 @@ fn load_section(
     }
 }
 
-fn run_scripts(
-    link: &mut dyn Link,
-    migration: &Migration,
-    phase: ScriptPhase,
-) -> Result<(), String> {
-    for script in migration.scripts.iter().filter(|s| s.phase == phase) {
-        let run = link
-            .run(&script.abl, &Cancel::default())
-            .map_err(|e| format!("{}: {e}", script.name))?;
-        if !run.passed {
-            return Err(format!(
-                "{} failed:\n{}\n{}",
-                script.name, run.output, script.abl
-            ));
-        }
+fn run_script(link: &mut dyn Link, migration: &Migration, name: &str) -> Result<(), String> {
+    let script = (migration.scripts.iter())
+        .find(|s| s.name == name)
+        .ok_or_else(|| format!("{name}: no such script"))?;
+    let run = link
+        .run(&script.abl, &Cancel::default())
+        .map_err(|e| format!("{}: {e}", script.name))?;
+    if !run.passed {
+        return Err(format!(
+            "{} failed:\n{}\n{}",
+            script.name, run.output, script.abl
+        ));
     }
     Ok(())
 }
 
-/// The `proutil` lines of the risks with `code`.
-fn proutil_lines(migration: &Migration, code: &str) -> Vec<String> {
-    (migration.risks.iter())
-        .filter(|r| r.code == code)
-        .filter_map(|r| {
-            let at = r.title.find("proutil <db>")?;
-            let line = r.title[at..].split(". ").next()?;
-            Some(line.trim_end_matches('.').to_string())
-        })
-        .collect()
-}
-
-/// Runs `lines` with the database offline, and connects again.
-fn offline(
-    place: &Place,
-    database: &str,
-    link: Box<dyn Link>,
-    lines: &[String],
-    done: &str,
-) -> Result<Box<dyn Link>, String> {
-    if lines.is_empty() {
-        return Ok(link);
-    }
-    drop(link);
-    for line in lines {
-        let said = place.proutil(database, line)?;
-        println!(
-            "  {line}: {}",
-            said.lines()
-                .filter(|l| l.contains(done))
-                .collect::<Vec<_>>()
-                .join(" ")
-        );
-        if !said.contains(done) {
-            return Err(format!("{line}:\n{said}"));
+/// Runs the steps of the plan in their order, the index builds and area
+/// moves by the link, and gives the link back.
+fn migrate(link: Box<dyn Link>, migration: &Migration) -> Result<Box<dyn Link>, String> {
+    let mut link = link;
+    for step in &migration.steps {
+        let cancel = Cancel::default();
+        let storage = match &step.action {
+            StepAction::Load { section } => {
+                load_section(link.as_mut(), migration, *section)?;
+                continue;
+            }
+            StepAction::Script { name } => {
+                run_script(link.as_mut(), migration, name)?;
+                continue;
+            }
+            StepAction::ActivateIndex { table, index } => {
+                link.activate_index(table, index, &cancel)
+            }
+            StepAction::Move { table, index, area } => {
+                link.move_to_area(table, index.as_deref(), area, &cancel)
+            }
+            StepAction::ForPerson { text } => {
+                println!("  {}: for a person: {text}", step.name);
+                continue;
+            }
+        };
+        match storage {
+            Ok(Storage::Done) => println!("  {}: done", step.name),
+            Ok(Storage::ForPerson(line)) => {
+                return Err(format!("{}: for a person: {line}", step.name));
+            }
+            Err(error) => return Err(format!("{}: {error}", step.name)),
         }
     }
-    place.open(database, Access::Develop)
-}
-
-/// Runs the plan in the order of the bundle and gives the link back.
-fn migrate(
-    place: &Place,
-    database: &str,
-    link: Box<dyn Link>,
-    migration: &Migration,
-) -> Result<Box<dyn Link>, String> {
-    let mut link = link;
-    load_section(link.as_mut(), migration, SectionKind::PreDeploy)?;
-    run_scripts(link.as_mut(), migration, ScriptPhase::Before)?;
-    load_section(link.as_mut(), migration, SectionKind::Trigger)?;
-    load_section(link.as_mut(), migration, SectionKind::PostDeploy)?;
-    let mut link = offline(
-        place,
-        database,
-        link,
-        &proutil_lines(migration, "MG005"),
-        "has been activated",
-    )?;
-    load_section(link.as_mut(), migration, SectionKind::Offline)?;
-    let mut link = offline(
-        place,
-        database,
-        link,
-        &proutil_lines(migration, "MG025"),
-        "has been moved",
-    )?;
-    run_scripts(link.as_mut(), migration, ScriptPhase::After)?;
     Ok(link)
 }
 
@@ -671,7 +623,7 @@ fn prove_up(
     }
     let start = dumped(link.as_mut())?;
     let before = rows(link.as_mut(), &start)?;
-    let mut link = migrate(place, &database, link, migration)?;
+    let mut link = migrate(link, migration)?;
     let end = dumped(link.as_mut())?;
     let after = rows(link.as_mut(), &end)?;
     let problems = check_rows(&before, &after, &start, to, &migration.renames);

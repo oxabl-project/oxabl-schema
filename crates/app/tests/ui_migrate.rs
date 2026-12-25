@@ -53,8 +53,10 @@ fn fixture(name: &str) -> String {
     path.join(name).display().to_string()
 }
 
-fn folder() -> String {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ui-migrate");
+fn folder(test: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("ui-migrate")
+        .join(test);
     if path.exists() {
         std::fs::remove_dir_all(&path).unwrap_or_else(|error| panic!("an old folder: {error}"));
     }
@@ -67,6 +69,8 @@ struct Ui {
     shell: Entity<Shell>,
     client: Client,
     directory: String,
+    /// The schema and the rows that the fake database starts with.
+    start: Vec<String>,
 }
 
 impl Ui {
@@ -118,17 +122,15 @@ impl Ui {
 
     /// Connects to the fake for development, with a fault or none.
     fn connect(&self, cx: &mut TestAppContext, fault: Option<&str>) {
-        let mut words: Vec<String> = vec![
-            "--df".into(),
-            fixture("shop.df"),
-            "--rows".into(),
-            fixture("shop.rows"),
-            "--state".into(),
-            "{directory}/state".into(),
-        ];
-        if let Some(fault) = fault {
-            words.extend(["--fault".into(), fault.into()]);
-        }
+        let fault = fault.map(|f| vec!["--fault".to_string(), f.to_string()]);
+        self.connect_with(cx, &fault.unwrap_or_default());
+    }
+
+    /// Connects to the fake for development, with more words for the fake.
+    fn connect_with(&self, cx: &mut TestAppContext, more: &[String]) {
+        let mut words = self.start.clone();
+        words.extend(["--state".into(), "{directory}/state".into()]);
+        words.extend(more.iter().cloned());
         words.extend(["-p".into(), "{program}".into()]);
         let connection = Connection {
             name: "dev".into(),
@@ -198,13 +200,25 @@ impl Ui {
 }
 
 fn open(cx: &mut TestAppContext) -> Ui {
+    let start = vec![
+        "--df".into(),
+        fixture("shop.df"),
+        "--rows".into(),
+        fixture("shop.rows"),
+    ];
+    open_with(cx, &fixture("shop.df"), start, "shop")
+}
+
+/// Opens a project made from the `.df` file at `df`, whose fake database
+/// starts with the words `start`.
+fn open_with(cx: &mut TestAppContext, df: &str, start: Vec<String>, test: &str) -> Ui {
     cx.update(|cx| {
         oxabl_schema_app::init(cx);
         cx.set_reduce_motion(true);
     });
     let world = MemoryWorld::new();
-    let shop = std::fs::read(fixture("shop.df")).unwrap_or_else(|e| panic!("shop.df: {e}"));
-    world.put("/work/shop.df", &shop);
+    let text = std::fs::read(df).unwrap_or_else(|e| panic!("{df}: {e}"));
+    world.put("/work/shop.df", &text);
     let client = Client::start(Parts {
         world: Box::new(world),
         shelf: Box::new(MemoryShelf::new()),
@@ -223,7 +237,8 @@ fn open(cx: &mut TestAppContext) -> Ui {
         handle: handle.into(),
         shell: shell.unwrap_or_else(|| panic!("the window ran its builder")),
         client,
-        directory: folder(),
+        directory: folder(test),
+        start,
     };
     ui.wait(cx, "the project", |window, _| {
         window.try_find_by_label("Item").is_some()
@@ -291,7 +306,7 @@ fn simulate_then_apply_two_versions_through_a_crash_and_a_stop(cx: &mut TestAppC
             .filter_map(|e| e.label().map(str::to_string))
             .collect();
         let has = |text: &str| labels.iter().any(|l| l.as_str() == text);
-        has("v2 Run fill-Color passed") && has("v3 Load part 1 passed")
+        has("v2 Run fill-Color passed") && has("v3 Load the pre-deploy section passed")
     });
 
     stop_then_go_on(&ui, cx);
@@ -304,15 +319,97 @@ fn stop_then_go_on(ui: &Ui, cx: &mut TestAppContext) {
     ui.show(cx, fourth);
     ui.apply(cx);
     ui.wait(cx, "the running step", |window, _| {
-        Ui::label(window, "run-current").starts_with("Running Load part 1")
+        Ui::label(window, "run-current").starts_with("Running Load the pre-deploy section")
     });
     ui.act(cx, |window, cx| window.click("run-stop", cx));
     ui.wait(cx, "the stop", |window, _| {
         Ui::label(window, "run-advice") == "You stopped it. Apply again to go on from this step."
     });
-    ui.database(cx, "dev stopped in version 4 at Load part 1");
+    ui.database(
+        cx,
+        "dev stopped in version 4 at Load the pre-deploy section",
+    );
     ui.connect(cx, None);
     ui.apply(cx);
     ui.summary(cx, "Applied. The database is at this version.");
     ui.database(cx, "dev is at version 4");
+}
+
+fn case(name: &str) -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../migrate/tests/cases")
+        .join(name)
+        .display()
+        .to_string()
+}
+
+/// A new unique index on a machine without proutil waits for the person:
+/// the run shows the line to run with Copy, and "I did it" applies again.
+#[gpui_kit::test]
+fn a_step_for_the_person_waits_and_i_did_it_goes_on(cx: &mut TestAppContext) {
+    let base = case("base.df");
+    let ui = open_with(cx, &base, vec!["--df".into(), base.clone()], "person");
+    let to = std::fs::read_to_string(case("add-unique-index.df"))
+        .unwrap_or_else(|error| panic!("the case: {error}"));
+    let edits = vec![Edit::Add {
+        df: to[to.find("ADD INDEX \"Code\"").unwrap_or(0)..]
+            .split("\n\n")
+            .next()
+            .unwrap_or_default()
+            .to_string(),
+    }];
+    ui.call(Command::Edit { edits });
+    let Reply::Committed(version) = ui.call(Command::Commit {
+        message: "A unique code".into(),
+        tag: None,
+    }) else {
+        panic!("a version")
+    };
+    ui.connect_with(cx, &["--no-proutil".into()]);
+    ui.act(cx, |window, cx| window.clear_notifications(cx));
+    ui.show(cx, version);
+    ui.apply(cx);
+    ui.summary(cx, "Waiting for you.");
+    let todo = |window: &Window| Ui::label(window, "run-todo");
+    ui.wait(cx, "the line to run", move |window, _| {
+        let line = todo(window);
+        line.starts_with("proutil ") && line.ends_with(" -C idxactivate Item.Code")
+    });
+    ui.database(
+        cx,
+        "dev waits for you in version 2 at Build the index Item.Code",
+    );
+    let shown = cx
+        .update_window(ui.handle, |_, window, cx| {
+            window.click("run-copy", cx);
+            Ui::label(window, "run-todo")
+        })
+        .unwrap_or_default();
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some(shown.as_str()));
+    ui.wait(cx, "the waiting step in view", move |window, _| {
+        Ui::label(window, "step-title") == "Build the index Item.Code"
+            && Ui::label(window, "step-todo") == shown
+    });
+    i_did_it(&ui, cx);
+}
+
+/// The person ran the line: here the fake gets proutil back, and "I did it"
+/// applies again through the confirm dialog.
+fn i_did_it(ui: &Ui, cx: &mut TestAppContext) {
+    ui.connect_with(cx, &[]);
+    ui.wait(cx, "I did it", |window, _| {
+        window.try_find("run-did-it").is_some()
+    });
+    ui.act(cx, |window, cx| window.click("run-did-it", cx));
+    ui.wait(cx, "the confirm dialog", |window, _| {
+        window.try_find("apply-confirm").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        window.click("apply-confirm", cx);
+        window.input("dev", cx);
+        window.click("apply-ok", cx);
+    });
+    ui.summary(cx, "Applied. The database is at this version.");
+    ui.database(cx, "dev is at version 2");
 }

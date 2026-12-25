@@ -61,5 +61,11 @@ path = "tests/shots_data.rs"
 harness = false
 test = false
 
+[[test]]
+name = "shots_openedge"
+path = "tests/shots_openedge.rs"
+harness = false
+test = false
+
 [lints]
 workspace = true

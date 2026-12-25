@@ -17,7 +17,7 @@ use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, ElementId, Entity, Focusable as _, PathPromptOptions,
-    Role, SharedString, Subscription, Window, div, px,
+    Role, ScrollHandle, SharedString, Subscription, Window, div, px,
 };
 use oxabl_schema_api::{
     Access, AppliedMigration, Command, ConnectionState, Failure, FailureKind, Migration,
@@ -104,6 +104,8 @@ pub struct MigrationScreen {
     revision: Option<u64>,
     request: u64,
     records: Vec<AppliedMigration>,
+    /// The scroll of the steps, so that the end of a run comes into view.
+    steps_scroll: ScrollHandle,
     focus: gpui_kit::FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -145,6 +147,7 @@ impl MigrationScreen {
             revision: None,
             request: 0,
             records: Vec::new(),
+            steps_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -521,11 +524,31 @@ impl MigrationScreen {
                 message: failure.message,
             },
         };
+        self.steps_scroll.scroll_to_bottom();
+        self.open_waiting_step();
         let this = cx.entity().downgrade();
         cx.defer(move |cx| {
             this.update(cx, |screen, cx| screen.load_records(cx)).ok();
         });
         cx.notify();
+    }
+
+    /// Opens the step that a run stopped at for the person.
+    fn open_waiting_step(&mut self) {
+        let Run::Done { simulation, .. } = &self.run else {
+            return;
+        };
+        let waiting = (simulation.steps.iter()).find(|s| !s.passed && s.todo.is_some());
+        let Some(name) = waiting.map(|s| s.name.clone()) else {
+            return;
+        };
+        let Some(at) = self.names.iter().position(|n| *n == name) else {
+            return;
+        };
+        if let Some(step @ Step::Other(_)) = self.steps.get(at).copied() {
+            self.cursor = Some(at);
+            self.editor_for = Some(step);
+        }
     }
 
     /// The connection that Apply would load the migration into.
@@ -1153,6 +1176,8 @@ impl MigrationScreen {
         let empty = rows.is_empty();
         div()
             .id("migration-steps-panel")
+            .test_support()
+            .track_scroll(&self.steps_scroll)
             .size_full()
             .overflow_y_scroll()
             .p(look.grid(3))
@@ -1219,7 +1244,7 @@ impl MigrationScreen {
                     .into_any_element()
             }
             Run::Done { kind, simulation } => {
-                run_panel::ended(*kind, &simulation.steps, simulation.passed, cx)
+                run_panel::ended(*kind, simulation, self.did_it(cx), cx)
             }
             Run::Failed { kind, message } => run_panel::refused(*kind, message, cx),
         };
@@ -1244,18 +1269,31 @@ impl MigrationScreen {
         )
     }
 
-    /// The detail of an index build, an area move or a step for the person.
-    fn other_view(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(step) = self.migration.as_ref().and_then(|m| m.steps.get(at)) else {
-            return quiet("Pick a step to read it.", cx).into_any_element();
-        };
+    /// What "I did it" does: Apply again, so that the app checks the step and
+    /// goes on. `None` when Apply cannot run now.
+    fn did_it(&self, cx: &mut Context<Self>) -> Option<step_detail::OnDone> {
+        let ready = self.develop_connection(cx).is_some() && self.is_saved_migration();
         let this = cx.entity().downgrade();
         let on_done: step_detail::OnDone = Rc::new(move |window, cx| {
             this.update(cx, |screen, cx| screen.apply_dialog(window, cx))
                 .ok();
         });
-        let can_apply = self.develop_connection(cx).is_some() && self.is_saved_migration();
-        step_detail::view(step, can_apply.then_some(on_done), cx)
+        ready.then_some(on_done)
+    }
+
+    /// The detail of an index build, an area move or a step for the person.
+    fn other_view(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(step) = self.migration.as_ref().and_then(|m| m.steps.get(at)) else {
+            return quiet("Pick a step to read it.", cx).into_any_element();
+        };
+        let waiting = match &self.run {
+            Run::Done { simulation, .. } => (simulation.steps.iter())
+                .find(|s| !s.passed && s.name == step.name)
+                .and_then(|s| s.todo.clone()),
+            _ => None,
+        };
+        let on_done = self.did_it(cx);
+        step_detail::view(step, waiting, on_done, cx)
     }
 
     fn editor_view(&self, cx: &mut Context<Self>) -> AnyElement {

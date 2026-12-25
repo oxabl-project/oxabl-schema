@@ -301,9 +301,10 @@ fn areas(last: &Telemetry, out: &mut Vec<Finding>) {
     }
 }
 
+/// An area whose last extent is variable grows, so its blocks in use say nothing of room.
 fn full(area: &AreaSize, out: &mut Vec<Finding>) {
     let used = percent(area.used_blocks, area.total_blocks);
-    if area.total_blocks > 0 && used >= AREA_FULL_PERCENT {
+    if area.total_blocks > 0 && used >= AREA_FULL_PERCENT && area.grows != Some(true) {
         let note = format!("{} is {used}% full.", area.name);
         out.push(US007.finding(None, Some(note)));
     }

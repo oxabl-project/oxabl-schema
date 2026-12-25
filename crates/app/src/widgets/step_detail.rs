@@ -45,12 +45,19 @@ pub fn explain(action: &StepAction) -> String {
 }
 
 /// The detail of a step, with Copy and "I did it" for a step for the person.
-pub fn view(step: &MigrationStep, on_done: Option<OnDone>, cx: &App) -> AnyElement {
+/// `waiting` is the line to run when an apply stopped at this step for the
+/// person, such as the `proutil` line of an index build.
+pub fn view(
+    step: &MigrationStep,
+    waiting: Option<String>,
+    on_done: Option<OnDone>,
+    cx: &App,
+) -> AnyElement {
     let look = *Look::global(cx);
-    let todo = match &step.action {
+    let todo = waiting.or_else(|| match &step.action {
         StepAction::ForPerson { text } => Some(text.clone()),
         _ => None,
-    };
+    });
     let explanation = explain(&step.action);
     div()
         .id("step-detail")
@@ -81,12 +88,22 @@ pub fn view(step: &MigrationStep, on_done: Option<OnDone>, cx: &App) -> AnyEleme
                 .text_sm()
                 .child(SharedString::from(explanation)),
         )
-        .children(todo.map(|text| todo_block(text, on_done, cx)))
+        .children(todo.map(|text| todo_block(STEP_IDS, text, on_done, cx)))
         .into_any_element()
 }
 
+/// The ids of the text, the Copy button and the "I did it" button.
+pub type TodoIds = (&'static str, &'static str, &'static str);
+
+const STEP_IDS: TodoIds = ("step-todo", "step-copy", "step-done-by-me");
+
 /// The text of a step for the person, with Copy and "I did it".
-fn todo_block(text: String, on_done: Option<OnDone>, cx: &App) -> impl IntoElement {
+pub fn todo_block(
+    (text_id, copy_id, done_id): TodoIds,
+    text: String,
+    on_done: Option<OnDone>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let look = *Look::global(cx);
     let copy = text.clone();
     div()
@@ -95,7 +112,7 @@ fn todo_block(text: String, on_done: Option<OnDone>, cx: &App) -> impl IntoEleme
         .gap(look.grid(2))
         .child(
             div()
-                .id("step-todo")
+                .id(text_id)
                 .test_support()
                 .role(Role::Document)
                 .aria_label(SharedString::from(text.clone()))
@@ -113,7 +130,7 @@ fn todo_block(text: String, on_done: Option<OnDone>, cx: &App) -> impl IntoEleme
                 .flex()
                 .gap(look.grid(2))
                 .child(
-                    Button::new("step-copy")
+                    Button::new(copy_id)
                         .small()
                         .outline()
                         .icon(IconName::Copy)
@@ -123,7 +140,7 @@ fn todo_block(text: String, on_done: Option<OnDone>, cx: &App) -> impl IntoEleme
                         }),
                 )
                 .children(on_done.map(|done| {
-                    Button::new("step-done-by-me")
+                    Button::new(done_id)
                         .small()
                         .primary()
                         .label("I did it")

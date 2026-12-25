@@ -5,6 +5,7 @@ use std::io::Write;
 use oxabl_schema::{Index, Table};
 
 use crate::data::{Column, Database, Record, cell, columns, ordered};
+use crate::filter::{self, Filter};
 use crate::wire::{Out, Request, encode, value};
 
 const ROWS_MAX: usize = 500;
@@ -130,16 +131,38 @@ pub fn rows<W: Write>(
         Err(text) => return out.refuse(&text),
     };
     let (index, columns) = picked;
+    let by = encode(index.map_or("", |index| index.display_name.as_str()));
+    let filters = match filter::read(table, request) {
+        Ok(filters) => filters,
+        Err(text) => return out.refuse(&text),
+    };
+    let scan = !filter::indexed(table, index, !request.field(1).is_empty(), &filters);
     let key = table.display_name.to_lowercase();
     let records = database.records.get(&key).map_or(&[][..], Vec::as_slice);
     let sorted = ordered(table, index, records);
-    let (found, next, previous) = match page(
-        &sorted,
-        request.field(3),
-        request.field(4) == "previous",
+    let walk = Walk {
+        cursor: request.field(3),
+        start: request.field(6),
+        back: request.field(4) == "previous",
         limit,
-    ) {
-        Ok(found) => found,
+        reads: request
+            .field(7)
+            .parse::<usize>()
+            .unwrap_or(SCAN_READS_MAX)
+            .clamp(1, SCAN_READS_MAX),
+    };
+    let paged = if scan {
+        scan_page(&sorted, &filters, &walk)
+    } else {
+        let kept: Vec<&Record> = sorted
+            .iter()
+            .copied()
+            .filter(|record| filter::holds(&filters, record))
+            .collect();
+        indexed_page(&kept, &walk)
+    };
+    let (found, next, previous, partial) = match paged {
+        Ok(paged) => paged,
         Err(text) => return out.refuse(&text),
     };
     for column in &columns {
@@ -157,7 +180,87 @@ pub fn rows<W: Write>(
     }
     let reads = u64::try_from(found.len()).unwrap_or(u64::MAX);
     database.count_read(&key, reads);
-    out.send("OK", &[&next, &previous])
+    let scan = if scan { "scan" } else { "" };
+    let partial = if partial { "partial" } else { "" };
+    out.send("OK", &[&next, &previous, scan, partial, &by])
+}
+
+/// The most records that a scan reads for one page.
+const SCAN_READS_MAX: usize = 100_000;
+
+struct Walk<'a> {
+    cursor: &'a str,
+    start: &'a str,
+    back: bool,
+    limit: usize,
+    reads: usize,
+}
+
+type Paged<'r> = Result<(Vec<&'r Record>, String, String, bool), String>;
+
+fn position(rows: &[&Record], cursor: &str) -> Result<usize, String> {
+    let id = u64::from_str_radix(cursor.trim_start_matches("0x"), 16).ok();
+    rows.iter()
+        .position(|record| Some(record.id) == id)
+        .ok_or_else(|| "That row is gone. Go back to the first page.".to_string())
+}
+
+fn indexed_page<'r>(kept: &[&'r Record], walk: &Walk<'_>) -> Paged<'r> {
+    if walk.cursor.is_empty() && !walk.start.is_empty() && !walk.back {
+        let at = position(kept, walk.start)?;
+        let before = if at == 0 {
+            String::new()
+        } else {
+            rowid(kept[at - 1].id)
+        };
+        let (rows, next, _) = page(kept, &before, false, walk.limit)?;
+        return Ok((rows, next, walk.start.to_string(), false));
+    }
+    let (rows, next, previous) = page(kept, walk.cursor, walk.back, walk.limit)?;
+    Ok((rows, next, previous, false))
+}
+
+/// A page read one record at a time, up to the limit of records read.
+fn scan_page<'r>(sorted: &[&'r Record], filters: &[Filter], walk: &Walk<'_>) -> Paged<'r> {
+    let order: Vec<&Record> = if walk.back {
+        sorted.iter().rev().copied().collect()
+    } else {
+        sorted.to_vec()
+    };
+    let from = match (walk.cursor.is_empty(), walk.start.is_empty() || walk.back) {
+        (false, _) => position(&order, walk.cursor)? + 1,
+        (true, false) => position(&order, walk.start)?,
+        (true, true) => 0,
+    };
+    let mut found = Vec::new();
+    let mut reads = 0;
+    let mut at = from;
+    while at < order.len() && found.len() < walk.limit && reads < walk.reads {
+        reads += 1;
+        if filter::holds(filters, order[at]) {
+            found.push(order[at]);
+        }
+        at += 1;
+    }
+    let more = at < order.len();
+    let partial = more && found.len() < walk.limit;
+    let far = match (more, partial) {
+        (false, _) => String::new(),
+        (true, true) => rowid(order[at - 1].id),
+        (true, false) => found.last().map(|r| rowid(r.id)).unwrap_or_default(),
+    };
+    let near = if !walk.cursor.is_empty() {
+        found.first().map(|r| rowid(r.id)).unwrap_or_default()
+    } else if !walk.start.is_empty() && !walk.back {
+        walk.start.to_string()
+    } else {
+        String::new()
+    };
+    if walk.back {
+        found.reverse();
+        return Ok((found, near, far, partial));
+    }
+    Ok((found, far, near, partial))
 }
 
 fn words(text: &str) -> Vec<String> {

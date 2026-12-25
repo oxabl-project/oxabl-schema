@@ -11,9 +11,9 @@ mod version;
 
 pub use command::{Command, Event, Failure, FailureKind, Reply};
 pub use database::{
-    Access, Activity, AreaSize, ColumnValue, Connection, ConnectionState, DatabaseFacts,
-    IndexActivity, LockWait, PageDirection, Row, RowPage, RowQuery, ScriptRun, SearchHit,
-    SearchQuery, SearchResult, Session, TableActivity, TableSize, Telemetry,
+    Access, Activity, AreaSize, ColumnValue, Connection, ConnectionState, DatabaseFacts, FilterOp,
+    IndexActivity, LockWait, PageDirection, Row, RowFilter, RowPage, RowQuery, ScriptRun,
+    SearchHit, SearchQuery, SearchResult, Session, TableActivity, TableSize, Telemetry,
 };
 pub use review::{
     AppliedMigration, Finding, FindingLevel, Forecast, ForecastPoint, Migration, MigrationScript,

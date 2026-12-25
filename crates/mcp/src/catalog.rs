@@ -102,9 +102,12 @@ const PROMPTS: [Prompt; 7] = [
         )),
         text: "Plan the migration to version {version} with plan_migration. For each change that \
                needs data moved or filled (a new mandatory field, a changed type, a split or \
-               joined table), write an ABL script: before scripts run on the old schema, after \
-               scripts on the new one. Keep each script small and safe to run twice. Show the \
-               scripts and the risks; save them with save_migration only when I agree.",
+               joined table), write an ABL script. Pick its phase from the steps of the plan: \
+               before scripts run on the old schema ahead of any load (exports, checks), during \
+               scripts after the pre-deploy section with the new fields there (copies, fills), \
+               after scripts on the new schema after every step. Keep each script small and \
+               safe to run twice. Show the steps, the scripts and the risks; save them with \
+               save_migration only when I agree.",
     },
     Prompt {
         name: "explain_changes",

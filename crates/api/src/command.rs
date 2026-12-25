@@ -139,6 +139,11 @@ pub enum Command {
     Connect {
         name: String,
     },
+    /// Dials a connection to check it, without saving it and without changing the
+    /// connection state. The reply is `ConnectionState(Connected { .. })`.
+    TestConnection {
+        connection: Connection,
+    },
     Disconnect,
     ConnectionState,
     Rows {

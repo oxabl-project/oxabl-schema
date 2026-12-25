@@ -64,6 +64,9 @@ pub fn rows(reply: &Reply) -> RowPage {
     }
     page.next = cursor(reply.end.field(0));
     page.previous = cursor(reply.end.field(1));
+    page.scan = reply.end.field(2) == "scan";
+    page.partial = reply.end.field(3) == "partial";
+    page.index = cursor(reply.end.field(4));
     page
 }
 
@@ -112,6 +115,11 @@ fn area(frame: &Frame) -> AreaSize {
         block_bytes: small(frame.field(4)).unwrap_or(0),
         records_per_block: small(frame.field(5)).unwrap_or(0),
         cluster_blocks: small(frame.field(6)).unwrap_or(1).max(1),
+        grows: match frame.field(7) {
+            "yes" => Some(true),
+            "no" => Some(false),
+            _ => None,
+        },
     }
 }
 

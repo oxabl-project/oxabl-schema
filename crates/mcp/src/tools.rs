@@ -865,8 +865,8 @@ const DATABASE_TOOLS: [Tool; 10] = [
             tool(
                 "simulate_migration",
                 "Simulate a migration",
-                "Runs the saved migration of a version in a scratch database that the app \
-                 makes and removes, and reports each step.",
+                "Runs the migration of a version, each step of the plan in its order, in a \
+                 scratch database that the app makes and removes, and reports each step.",
             ),
             &[VERSION_NUMBER],
             |args| {
@@ -883,7 +883,9 @@ const DATABASE_TOOLS: [Tool; 10] = [
             tool(
                 "apply_migration",
                 "Apply a migration",
-                "Loads the saved migration of a version into the connected database. Needs a \
+                "Runs the steps of the migration of a version in the connected database, in \
+                 the order of the plan: sections, scripts, index builds and area moves. A step \
+                 that the app cannot run says what to do; apply again when it is done. Needs a \
                  Develop connection. Simulate it first.",
             ),
             &[VERSION_NUMBER, CONFIRM],
@@ -995,6 +997,7 @@ fn rows_command(args: &Args<'_>) -> Result<Command, String> {
             cursor: args.optional_text("cursor")?,
             direction,
             limit: args.integer("limit", 50)?,
+            ..RowQuery::default()
         },
     })
 }
@@ -1005,8 +1008,14 @@ fn every_tool() -> impl Iterator<Item = &'static Tool> {
 }
 
 /// The commands that no tool sends: a saved connection is a command line that the app runs,
-/// and closing the project would stop the window's work.
-pub const LEFT_OUT: [&str; 3] = ["close_project", "save_connection", "remove_connection"];
+/// testing one is a step of the window's dialog for it, and closing the project would stop
+/// the window's work.
+pub const LEFT_OUT: [&str; 4] = [
+    "close_project",
+    "save_connection",
+    "remove_connection",
+    "test_connection",
+];
 
 /// The tool that sends a command, or `None` for a command in [`LEFT_OUT`].
 fn tool_of(command: &Command) -> Option<&'static str> {
@@ -1050,6 +1059,7 @@ fn tool_of(command: &Command) -> Option<&'static str> {
         Command::Forecasts => "forecasts",
         Command::Connections => "connections",
         Command::Connect { .. } => "connect",
+        Command::TestConnection { .. } => "test_connection",
         Command::Disconnect => "disconnect",
         Command::ConnectionState => "connection_state",
         Command::Rows { .. } => "rows",
@@ -1331,9 +1341,12 @@ fn schema_of(kind: Kind) -> Value {
                 "properties": {
                     "name": { "type": "string" },
                     "phase": {
-                        "enum": ["before", "after"],
-                        "description": "before: runs on the old schema, before any part of \
-                            the change. after: runs on the new schema, after every part.",
+                        "enum": ["before", "during", "after"],
+                        "description": "before: runs on the old schema, before any load \
+                            (exports, checks). during: runs after the pre-deploy section and \
+                            before the post-deploy one, with new fields there (copies, fills). \
+                            after: runs on the new schema, after every step. The steps of the \
+                            migration list the order.",
                     },
                     "abl": { "type": "string" },
                     "generated": { "type": "boolean" },

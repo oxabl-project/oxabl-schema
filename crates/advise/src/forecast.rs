@@ -56,8 +56,13 @@ fn areas(history: &[Telemetry]) -> Vec<Forecast> {
                 Some((sample.taken_ms, area.used_blocks))
             })
             .collect();
-        let title = format!("Area {} fills up", area.name);
-        found.extend(forecast(title, None, &series, Some(area.total_blocks)));
+        if area.grows == Some(true) {
+            let title = format!("Area {} grows", area.name);
+            found.extend(forecast(title, None, &series, None));
+        } else {
+            let title = format!("Area {} fills up", area.name);
+            found.extend(forecast(title, None, &series, Some(area.total_blocks)));
+        }
     }
     found
 }

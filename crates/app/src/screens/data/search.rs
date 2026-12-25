@@ -282,7 +282,7 @@ impl DataScreen {
             lines.push(summary(result));
         }
         let partial = self.search.result.as_ref().is_some_and(|r| r.partial);
-        let note = self.search.note.clone();
+        lines.extend(self.search.note.clone());
         div()
             .id("data-search-head")
             .test_support()
@@ -327,7 +327,6 @@ impl DataScreen {
                         .child("Partial: a limit ended the search. There may be more hits."),
                 )
             })
-            .children(note.map(|n| caption(n, cx)))
     }
 
     pub(super) fn results(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

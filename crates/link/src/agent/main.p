@@ -24,6 +24,10 @@ PROCEDURE dispatch:
         WHEN "DUMP" THEN RUN doDump.
         WHEN "LOAD" THEN RUN doLoad.
         WHEN "RUN" THEN RUN runProgram.
+        WHEN "ACTIVATE" THEN RUN doStorage("ACTIVATE", fromText(wireField(pcLine, 3)),
+                                           fromText(wireField(pcLine, 4)), "").
+        WHEN "MOVE" THEN RUN doStorage("MOVE", fromText(wireField(pcLine, 3)),
+                                       fromText(wireField(pcLine, 4)), fromText(wireField(pcLine, 5))).
         WHEN "SCRATCH" THEN RUN doScratch(fromText(wireField(pcLine, 3)), wireField(pcLine, 4)).
         WHEN "QUIT" THEN DO:
             IF wireField(pcLine, 3) = "keep" AND gcScratch <> "" THEN DO:

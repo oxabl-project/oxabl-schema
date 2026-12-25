@@ -6,9 +6,11 @@ use std::time::Instant;
 
 use oxabl_common::{FileId, Severity};
 use oxabl_schema::{
-    Field, Index, LineEnd, PrintOptions, Schema, SchemaLoader, SchemaType, Table, print_schema,
+    Field, Index, LineEnd, PrintOptions, SCHEMA0020, Schema, SchemaLoader, SchemaType, Table,
+    print_schema,
 };
 
+use crate::storage;
 use crate::wire::decode;
 
 /// The most records of the fake.
@@ -87,7 +89,7 @@ fn initial(field: &Field) -> Option<String> {
     Some(text.to_string())
 }
 
-fn compare(data_type: &SchemaType, left: Option<&String>, right: Option<&String>) -> Ordering {
+pub fn compare(data_type: &SchemaType, left: Option<&String>, right: Option<&String>) -> Ordering {
     let numeric = matches!(
         data_type,
         SchemaType::Integer | SchemaType::Int64 | SchemaType::Decimal | SchemaType::Recid
@@ -238,7 +240,9 @@ impl Database {
         let mut problems: Vec<String> = read
             .diagnostics
             .iter()
-            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .filter(|diagnostic| {
+                diagnostic.severity == Severity::Error || diagnostic.code.0 == SCHEMA0020
+            })
             .map(|diagnostic| diagnostic.message.clone())
             .collect();
         problems.extend(
@@ -250,8 +254,76 @@ impl Database {
             problems.truncate(MESSAGES_MAX);
             return Err(problems.join("\n"));
         }
+        let before = storage::areas(&self.schema);
         self.schema = read.folded;
+        self.keep_areas(&before);
         self.fill_new_fields();
+        self.commits += 1;
+        Ok(())
+    }
+
+    /// OpenEdge keeps the area of an existing table or index when a `.df`
+    /// names another one.
+    fn keep_areas(&mut self, before: &[(String, Option<String>)]) {
+        let now = storage::areas(&self.schema);
+        let changed: Vec<&(String, Option<String>)> = before
+            .iter()
+            .filter(|(header, old)| {
+                now.iter()
+                    .any(|(other, area)| other.eq_ignore_ascii_case(header) && area != old)
+            })
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let mut text = self.dump();
+        for (header, old) in changed {
+            let word = old.as_deref().map(storage::area_word);
+            text = storage::edit_block(&text, header, "AREA", word.as_deref());
+        }
+        self.schema = storage::schema_of(&text);
+    }
+
+    /// Builds an inactive index, as `proutil idxactivate` does.
+    pub fn activate(&mut self, table: &str, index: &str) -> Result<(), String> {
+        let found = self
+            .table(table)
+            .ok_or_else(|| format!("There is no table {table}."))?;
+        let target = found
+            .indexes
+            .iter()
+            .find(|i| i.display_name.eq_ignore_ascii_case(index))
+            .ok_or_else(|| format!("There is no index {index} of {table}."))?;
+        if !target.inactive {
+            return Ok(());
+        }
+        let header = storage::index_header(&found.display_name, &target.display_name);
+        let text = storage::edit_block(&self.dump(), &header, "INACTIVE", None);
+        self.schema = storage::schema_of(&text);
+        self.commits += 1;
+        Ok(())
+    }
+
+    /// Moves a table, or an index, to another area, as `proutil tablemove`
+    /// and `idxmove` do.
+    pub fn move_to(&mut self, table: &str, index: Option<&str>, area: &str) -> Result<(), String> {
+        let found = self
+            .table(table)
+            .ok_or_else(|| format!("There is no table {table}."))?;
+        let header = match index {
+            Some(index) => {
+                let target = found
+                    .indexes
+                    .iter()
+                    .find(|i| i.display_name.eq_ignore_ascii_case(index))
+                    .ok_or_else(|| format!("There is no index {index} of {table}."))?;
+                storage::index_header(&found.display_name, &target.display_name)
+            }
+            None => storage::table_header(&found.display_name),
+        };
+        let word = storage::area_word(area);
+        let text = storage::edit_block(&self.dump(), &header, "AREA", Some(&word));
+        self.schema = storage::schema_of(&text);
         self.commits += 1;
         Ok(())
     }

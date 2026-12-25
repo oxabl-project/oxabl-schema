@@ -5,7 +5,9 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Role, SharedString, div};
-use oxabl_schema_api::{AppliedMigration, SimulationStep, VersionId};
+use oxabl_schema_api::{AppliedMigration, Simulation, SimulationStep, VersionId};
+
+use crate::widgets::step_detail::{OnDone, TodoIds, todo_block};
 
 use crate::session::Running;
 use crate::theme::Look;
@@ -33,6 +35,10 @@ impl RunKind {
 /// What to do about a step that failed, in plain words.
 #[must_use]
 pub fn advice(kind: RunKind, step: &SimulationStep) -> &'static str {
+    if step.todo.is_some() {
+        return "This step is for you: run the line below where the database is, then choose \
+                I did it. The app checks the database and goes on.";
+    }
     let cancelled = step.message.as_deref() == Some("Cancelled.");
     let script = step.name.starts_with("Run ");
     let load = step.name.starts_with("Load ");
@@ -102,17 +108,27 @@ pub fn running(kind: RunKind, running: &Running, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The steps of a run that ended, with advice for the one that failed.
-pub fn ended(kind: RunKind, steps: &[SimulationStep], passed: bool, cx: &App) -> AnyElement {
+/// The steps of a run that ended, with advice for the one that failed and,
+/// for a step that the person must do, its text with Copy and "I did it".
+pub fn ended(
+    kind: RunKind,
+    simulation: &Simulation,
+    on_done: Option<OnDone>,
+    cx: &App,
+) -> AnyElement {
     let look = *Look::global(cx);
+    let (steps, passed) = (&simulation.steps, simulation.passed);
     let failed = steps.iter().find(|step| !step.passed);
     let stopped = failed.is_some_and(|step| step.message.as_deref() == Some("Cancelled."));
-    let summary = match (passed, stopped, kind) {
-        (true, _, RunKind::Simulate) => "Every step passed.",
-        (true, _, RunKind::Apply) => "Applied. The database is at this version.",
-        (false, true, _) => "Stopped.",
-        (false, false, _) => "A step failed.",
+    let todo = failed.and_then(|step| step.todo.clone());
+    let summary = match (passed, stopped, todo.is_some(), kind) {
+        (true, _, _, RunKind::Simulate) => "Every step passed.",
+        (true, _, _, RunKind::Apply) => "Applied. The database is at this version.",
+        (false, true, _, _) => "Stopped.",
+        (false, false, true, _) => "Waiting for you.",
+        (false, false, false, _) => "A step failed.",
     };
+    let on_done = on_done.filter(|_| kind == RunKind::Apply);
     panel(kind)
         .child(
             div()
@@ -144,8 +160,11 @@ pub fn ended(kind: RunKind, steps: &[SimulationStep], passed: bool, cx: &App) ->
                 .text_sm()
                 .child(text)
         }))
+        .children(todo.map(|text| todo_block(RUN_IDS, text, on_done, cx)))
         .into_any_element()
 }
+
+const RUN_IDS: TodoIds = ("run-todo", "run-copy", "run-did-it");
 
 /// A run that could not start, such as without a connection.
 pub fn refused(kind: RunKind, message: &str, cx: &App) -> AnyElement {
@@ -256,8 +275,8 @@ fn step_row(at: usize, step: &SimulationStep, cx: &App) -> impl IntoElement {
             cx,
         ))
         .children(
-            step.message
-                .clone()
+            (step.message.clone())
+                .filter(|_| step.todo.is_none())
                 .map(|message| message_line(at, message, cx)),
         )
 }
@@ -330,6 +349,12 @@ pub fn standing(record: &AppliedMigration, now_ms: i64) -> String {
         );
     }
     let failed = record.steps.iter().rev().find(|s| !s.passed);
+    if let Some(step) = failed.filter(|s| s.todo.is_some()) {
+        return format!(
+            "{} waits for you in version {} at {}, {when}.",
+            record.connection, record.to.0, step.name
+        );
+    }
     match failed {
         Some(step) => format!(
             "{} stopped in version {} at {}, {when}. Apply again to go on.",

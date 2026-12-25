@@ -1,5 +1,6 @@
 //! The rows of the connected database: a table at a time, or a search over many.
 
+mod filter;
 mod grid;
 mod hits;
 mod pages;
@@ -20,7 +21,7 @@ use gpui_kit::{
     UniformListScrollHandle, Window, div,
 };
 use oxabl_schema_api::{
-    Command, ConnectionState, PageDirection, Reply, SchemaSummary, TableView, VersionRef,
+    Command, ConnectionState, PageDirection, Reply, RowFilter, SchemaSummary, TableView, VersionRef,
 };
 use oxabl_schema_link::Cancel;
 
@@ -69,6 +70,18 @@ pub struct DataScreen {
     search_input: Entity<InputState>,
     hits_focus: FocusHandle,
     hits_scroll: UniformListScrollHandle,
+    /// The conditions as the person edits them, and those the rows hold to.
+    conditions: Vec<filter::Condition>,
+    applied: Vec<RowFilter>,
+    filter_open: bool,
+    /// Whether no index answered the filters of the last page.
+    scan: bool,
+    /// Whether a limit of a scan ended the last page before it was full.
+    partial: bool,
+    /// Whether the person stopped the page that was being read.
+    stopped: bool,
+    /// The index that the database read the last page by.
+    read_by: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -123,6 +136,13 @@ impl DataScreen {
             search_input,
             hits_focus: cx.focus_handle(),
             hits_scroll: UniformListScrollHandle::new(),
+            conditions: Vec::new(),
+            applied: Vec::new(),
+            filter_open: false,
+            scan: false,
+            partial: false,
+            stopped: false,
+            read_by: None,
             _subscriptions: subscriptions,
         };
         screen.sync(window, cx);
@@ -178,6 +198,9 @@ impl DataScreen {
         self.index = None;
         self.hidden.clear();
         self.columns_open = false;
+        self.conditions.clear();
+        self.applied.clear();
+        self.filter_open = false;
         let this = cx.entity().downgrade();
         let command = Command::Table {
             version: VersionRef::Draft,
@@ -299,6 +322,30 @@ impl DataScreen {
                     .disabled(!has_table)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.columns_open = !this.columns_open;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("data-filter-toggle")
+                    .small()
+                    .outline()
+                    .icon(IconName::Search)
+                    .label(SharedString::from(if self.applied.is_empty() {
+                        "Filter".to_string()
+                    } else {
+                        format!("Filter ({})", self.applied.len())
+                    }))
+                    .accessibility_label("Filter the rows")
+                    .aria_expanded(self.filter_open)
+                    .disabled(!has_table)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.filter_open {
+                            this.filter_open = false;
+                        } else if this.conditions.is_empty() {
+                            this.add_condition(window, cx);
+                        } else {
+                            this.filter_open = true;
+                        }
                         cx.notify();
                     })),
             )
@@ -437,8 +484,10 @@ impl Render for DataScreen {
         }
         let menu = self.columns_menu(cx);
         let toolbar = self.toolbar(cx);
+        let filters = self.filter_bar(cx);
         let body = self.body(window, cx);
         root.child(toolbar)
+            .children(filters)
             .child(div().flex_1().min_h_0().child(body))
             .children(menu)
     }
