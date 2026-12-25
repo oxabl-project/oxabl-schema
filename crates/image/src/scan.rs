@@ -693,7 +693,7 @@ mod tests {
             "  /* a\ncomment */ CAN-WRITE \"x\"\n",
             "  # a comment\n  LABEL-SA \"R\"\n",
             "  LABEL \"a \"\"quoted\"\" word\" VALMSG-SA \"R\"\n",
-            "  LABEL a/b /c VALMSG-SA \"R\"\n",
+            "  LABEL \"a/b\" /c VALMSG-SA \"R\"\n",
             "  LABEL-SA \"*\"\n",
             "  CAN-READ \"*\" ,\n",
             "  LABEL \"x\" ADD\n  CAN-WRITE \"y\"\n",

@@ -6,6 +6,8 @@ crates/image/src/lib.rs: replace > with == in Image::apply_df
 crates/image/src/lib.rs: replace > with >= in Image::apply_df
 crates/image/src/lib.rs: replace > with == in Image::from_objects
 crates/image/src/lib.rs: replace > with >= in Image::from_objects
+crates/image/src/kept.rs: replace > with == in not_kept
+crates/image/src/kept.rs: replace > with >= in not_kept
 
 # image: the line scan only decides whether an object is printed again; a wrong answer
 # costs time, and the printing again gives the same text.
@@ -21,6 +23,51 @@ crates/image/src/canonical.rs: delete ! in plain_line
 crates/image/src/canonical.rs: replace || with && in plain_line
 crates/image/src/canonical.rs: replace || with && in plain_line
 crates/image/src/canonical.rs: replace == with != in plain_line
+
+# image: speed only. How a long text is cut into pieces, how many threads read them, and how the
+# keys are spread over shards change no answer: a piece that does not start where a directive does
+# falls back to a reading of the whole, and every key of a shard is looked up in the same shard.
+crates/image/src/scan.rs: replace * with +
+crates/image/src/scan.rs: replace * with /
+crates/image/src/scan.rs: replace pieces -> Vec<&str> with vec![]
+crates/image/src/scan.rs: replace pieces -> Vec<&str> with vec![""]
+crates/image/src/scan.rs: replace pieces -> Vec<&str> with vec!["xyzzy"]
+crates/image/src/scan.rs: replace / with % in pieces
+crates/image/src/scan.rs: replace / with % in pieces
+crates/image/src/scan.rs: replace / with * in pieces
+crates/image/src/scan.rs: replace / with * in pieces
+crates/image/src/scan.rs: replace * with + in pieces
+crates/image/src/scan.rs: replace * with / in pieces
+crates/image/src/scan.rs: replace verb_line_after -> Option<usize> with None
+crates/image/src/scan.rs: replace > with == in read
+crates/image/src/scan.rs: replace > with < in read
+crates/image/src/scan.rs: replace > with >= in read
+crates/image/src/scan.rs: replace joined -> Option<Vec<Piece<'_>>> with None
+crates/image/src/scan.rs: replace + with * in joined
+crates/image/src/scan.rs: replace && with || in joined
+crates/image/src/scan.rs: replace shard_of -> usize with 0
+crates/image/src/scan.rs: replace + with * in shards
+crates/image/src/scan.rs: replace / with % in shards
+crates/image/src/scan.rs: replace / with * in shards
+
+# image: the hash of a key only spreads the keys; any hash gives the same answers, and a hash that
+# puts every key in one place makes the run time out.
+crates/image/src/scan.rs: replace <impl Hash for Key<'_>>::hash with ()
+crates/image/src/scan.rs: replace | with & in <impl Hash for Key<'_>>::hash
+crates/image/src/scan.rs: replace | with ^ in <impl Hash for Key<'_>>::hash
+crates/image/src/scan.rs: replace << with >> in <impl Hash for Key<'_>>::hash
+crates/image/src/scan.rs: replace <impl Hasher for Mix>::write with ()
+crates/image/src/scan.rs: replace <impl Hasher for Mix>::write_u64 with ()
+crates/image/src/scan.rs: replace ^ with | in <impl Hasher for Mix>::write_u64
+crates/image/src/scan.rs: replace ^ with & in <impl Hasher for Mix>::write_u64
+crates/image/src/scan.rs: replace <impl Hasher for Mix>::finish -> u64 with 0
+crates/image/src/scan.rs: replace <impl Hasher for Mix>::finish -> u64 with 1
+
+# image: a name with a doubled quote is compared by its text in both readings; decoding it only
+# matters for a name that a text ends without its closing quote.
+crates/image/src/scan.rs: replace match guard !inner.contains('"') with true in unquoted
+crates/image/src/scan.rs: replace match guard !inner.contains('"') with false in unquoted
+crates/image/src/scan.rs: delete ! in unquoted
 
 # image: an object that loads alone is the only object of its text, by its own name.
 crates/image/src/canonical.rs: replace && with || in reprint
