@@ -20,6 +20,10 @@ pub enum Command {
         path: String,
     },
     CloseProject,
+    /// The person agrees to lose the working copy that cannot be saved: the
+    /// next close or open of this project goes on without saving it, until the
+    /// working copy changes. No other command gives that consent.
+    GiveUpChanges,
     Project,
     Summary {
         version: VersionRef,

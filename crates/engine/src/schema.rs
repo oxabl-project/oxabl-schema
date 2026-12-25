@@ -174,6 +174,7 @@ impl SchemaSide {
             Command::CreateProject { path, df } => self.create(path, df.as_deref(), events),
             Command::OpenProject { path } => self.open(path, events),
             Command::CloseProject => self.close(events),
+            Command::GiveUpChanges => Ok(self.give_up()),
             Command::Project => Ok(Reply::Project(self.project())),
             Command::Summary { version } => self.summary(version),
             Command::Table { version, name } => self.table(version, name),
@@ -248,7 +249,8 @@ impl SchemaSide {
             Command::History { limit } => self.history(*limit),
             Command::StoreStats => Ok(Reply::StoreStats(self.work()?.store().stats())),
             Command::Applied => {
-                let applied = self.work()?.store().applied().map_err(storage)?;
+                let mut applied = self.work()?.store().applied().map_err(storage)?;
+                applied.retain(|record| !crate::connections::is_moved_away(record));
                 Ok(Reply::Applied(applied))
             }
             _ => Err(Failure::new(FailureKind::Invalid, "This command is not ready.").into()),

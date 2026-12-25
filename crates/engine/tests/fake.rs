@@ -547,6 +547,32 @@ fn refusal(client: &Client, command: Command) -> String {
     }
 }
 
+/// A name in use is refused for a new connection and for a rename. Returns the rename.
+fn names_in_use_are_refused(client: &Client, dev: &Connection) -> impl Fn(&str, &str) -> Command {
+    let add = |name: &str| Command::AddConnection {
+        connection: other_connection(name),
+    };
+    assert!(refusal(client, add("dev")).contains("already"));
+    assert!(refusal(client, add("DEV")).contains("already"));
+    call(client, add("spare"));
+    assert_eq!(saved_names(client), ["dev", "spare"]);
+
+    let dev = dev.clone();
+    let rename = move |from: &str, to: &str| Command::ReplaceConnection {
+        name: from.into(),
+        connection: Connection {
+            name: to.into(),
+            ..dev.clone()
+        },
+    };
+    assert!(refusal(client, rename("dev", "spare")).contains("already"));
+    assert!(refusal(client, rename("dev", "prod")).contains("Disconnect"));
+    assert!(refusal(client, rename("missing", "prod")).contains("no connection"));
+    assert_eq!(saved_names(client), ["dev", "spare"]);
+
+    rename
+}
+
 #[test]
 fn a_name_in_use_is_refused_and_a_rename_takes_the_apply_records_with_it() {
     let directory = folder("engine-fake-rename");
@@ -560,26 +586,7 @@ fn a_name_in_use_is_refused_and_a_rename_takes_the_apply_records_with_it() {
     };
     let dev = saved.into_iter().next().must();
 
-    let add = |name: &str| Command::AddConnection {
-        connection: other_connection(name),
-    };
-    assert!(refusal(&client, add("dev")).contains("already"));
-    assert!(refusal(&client, add("DEV")).contains("already"));
-    call(&client, add("spare"));
-    assert_eq!(saved_names(&client), ["dev", "spare"]);
-
-    let rename = |from: &str, to: &str| Command::ReplaceConnection {
-        name: from.into(),
-        connection: Connection {
-            name: to.into(),
-            ..dev.clone()
-        },
-    };
-    assert!(refusal(&client, rename("dev", "spare")).contains("already"));
-    assert!(refusal(&client, rename("dev", "prod")).contains("Disconnect"));
-    assert!(refusal(&client, rename("missing", "prod")).contains("no connection"));
-    assert_eq!(saved_names(&client), ["dev", "spare"]);
-
+    let rename = names_in_use_are_refused(&client, &dev);
     call(&client, Command::Disconnect);
     call(&client, rename("dev", "prod"));
     assert_eq!(saved_names(&client), ["prod", "spare"]);
@@ -588,6 +595,10 @@ fn a_name_in_use_is_refused_and_a_rename_takes_the_apply_records_with_it() {
     };
     let moved = records.iter().find(|record| record.connection == "prod");
     assert!(moved.is_some_and(|record| !record.done), "{records:?}");
+    assert!(
+        records.iter().all(|record| record.connection != "dev"),
+        "{records:?}"
+    );
 
     let Reply::ConnectionState(_) = call(
         &client,
@@ -603,4 +614,27 @@ fn a_name_in_use_is_refused_and_a_rename_takes_the_apply_records_with_it() {
         script_ran: None,
     };
     assert!(refusal(&client, asked).contains("say whether it ran"));
+
+    call(&client, Command::Disconnect);
+    call(
+        &client,
+        Command::AddConnection {
+            connection: Connection {
+                name: "dev".into(),
+                ..dev.clone()
+            },
+        },
+    );
+    call(&client, Command::Connect { name: "dev".into() });
+    let taken = Command::ApplyMigration {
+        version: second,
+        confirm: "dev".into(),
+        script_ran: None,
+    };
+    if let Err(failure) = client.call(taken) {
+        assert!(
+            !failure.message.contains("say whether it ran"),
+            "a new connection took over the record of the old one: {failure}"
+        );
+    }
 }

@@ -383,9 +383,9 @@ struct Model {
     stopped: Option<VersionId>,
     /// The working copy as the project file has it.
     saved: Vec<u8>,
-    /// The working copy whose close was refused because it could not be
-    /// saved: the next close of it goes on without saving it.
-    refused: Option<Vec<u8>>,
+    /// The working copy that the person gave up: a close of it goes on even
+    /// when it cannot be saved.
+    agreed: Option<Vec<u8>>,
     /// Whether the working copy of the closed project may be lost.
     lost: bool,
 }
@@ -672,7 +672,7 @@ impl Sim {
                 );
                 self.model.versions.push(self.model.draft.clone());
                 self.model.saved = self.model.draft.clone();
-                self.model.refused = None;
+                self.model.agreed = None;
                 assert_eq!(id.0 as usize, self.model.versions.len());
             }
             Ok(other) => panic!("commit answered {other:?}"),
@@ -738,24 +738,29 @@ impl Sim {
         assert_eq!(self.draft(), before, "import(export(x)) is not x");
     }
 
-    /// A close that could not save is refused once, then goes on without the
-    /// working copy.
+    /// A close that could not save is refused every time, until the person
+    /// gives the working copy up.
     fn close(&mut self) {
         match self.run(Command::CloseProject) {
             Ok(_) => self.left(),
             Err(failure) => {
                 assert_eq!(failure.kind, FailureKind::Storage, "{failure}");
-                self.model.refused = Some(self.model.draft.clone());
+                if self.rng.below(2) == 0 {
+                    self.run(Command::GiveUpChanges).must();
+                    self.model.agreed = Some(self.model.draft.clone());
+                    self.run(Command::CloseProject).must();
+                    self.left();
+                }
             }
         }
     }
     /// The project closed: its working copy was saved, or it may be lost when
-    /// its close was refused before.
+    /// the person gave it up.
     fn left(&mut self) {
         self.model.open = false;
         self.model.undo.clear();
         self.model.redo.clear();
-        if self.model.refused.take().as_ref() == Some(&self.model.draft) {
+        if self.model.agreed.take().as_ref() == Some(&self.model.draft) {
             self.model.lost = true;
         } else {
             self.model.saved = self.model.draft.clone();
@@ -1039,7 +1044,6 @@ impl Sim {
             panic!("project")
         };
         if project.is_some_and(|project| project.path == PROJECT) {
-            self.model.refused = Some(self.model.draft.clone());
             return;
         }
         if answer.is_ok() {

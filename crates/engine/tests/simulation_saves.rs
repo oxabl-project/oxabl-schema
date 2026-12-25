@@ -212,21 +212,26 @@ fn a_failed_save_is_shown_until_a_save_works() {
 }
 
 #[test]
-fn a_project_whose_save_fails_closes_when_asked_twice() {
+fn a_project_whose_save_fails_closes_only_when_the_person_gives_it_up() {
     let full = Arc::new(AtomicBool::new(true));
     let app = full_client(&full);
     app.call(label("Buyer")).must();
     let first = is_storage(app.call(Command::CloseProject));
     assert!(first.message.contains(".df"), "{first}");
+    is_storage(app.call(Command::CloseProject));
+    let open = Command::OpenProject {
+        path: "shop.oxs".into(),
+    };
+    is_storage(app.call(open.clone()));
     project(&app);
+
+    app.call(Command::GiveUpChanges).must();
     app.call(label("Client")).must();
     is_storage(app.call(Command::CloseProject));
+    app.call(Command::GiveUpChanges).must();
     app.call(Command::CloseProject).must();
     full.store(false, Ordering::SeqCst);
-    app.call(Command::OpenProject {
-        path: "shop.oxs".into(),
-    })
-    .must();
+    app.call(open).must();
     assert_eq!(
         project(&app).changed_objects,
         0,

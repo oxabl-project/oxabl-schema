@@ -1,6 +1,8 @@
 //! Saved connections: a new one, and a change of one that may rename it.
 
-use oxabl_schema_api::{Connection, ConnectionState, Failure, FailureKind, Reply};
+use oxabl_schema_api::{
+    AppliedMigration, Connection, ConnectionState, Failure, FailureKind, Reply, VersionId,
+};
 
 use crate::database::CONNECTIONS_MAX;
 use crate::schema::{Work, storage};
@@ -94,8 +96,28 @@ fn holds(state: &ConnectionState, name: &str) -> bool {
     }
 }
 
+/// What stands in the place of a record that moved to another name: no
+/// version, no steps. A connection that takes the old name starts as a new one.
+fn moved_away(connection: &str) -> AppliedMigration {
+    AppliedMigration {
+        connection: connection.to_string(),
+        from: None,
+        to: VersionId(0),
+        started_ms: 0,
+        updated_ms: 0,
+        steps: Vec::new(),
+        done: false,
+        schema_digest: None,
+    }
+}
+
+/// Whether the record is the mark that [`moved_away`] leaves.
+pub(crate) fn is_moved_away(record: &AppliedMigration) -> bool {
+    record.to == VersionId(0) && record.steps.is_empty() && !record.done
+}
+
 /// Keeps the records of the project under the new name, so that a migration
-/// that stopped is still asked about.
+/// that stopped is still asked about, and leaves none under the old one.
 fn move_records(work: &Work, from: &str, to: &str) -> Result<(), Failure> {
     let mut store = lock(&work.store);
     let records = store.applied().map_err(storage)?;
@@ -105,6 +127,7 @@ fn move_records(work: &Work, from: &str, to: &str) -> Result<(), Failure> {
     {
         record.connection = to.to_string();
         store.record_applied(&record).map_err(storage)?;
+        store.record_applied(&moved_away(from)).map_err(storage)?;
     }
     Ok(())
 }

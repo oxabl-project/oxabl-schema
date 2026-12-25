@@ -11,6 +11,7 @@ use oxabl_schema_migrate::{Side, bundle, plan};
 use oxabl_schema_store::StoredMigration;
 
 use crate::catalog::Parsed;
+use crate::connections::is_moved_away;
 use crate::schema::{Answer, Miss, SchemaSide, storage};
 use crate::{DatabaseJob, Leg, Record, Run, StoreHandle, lock};
 
@@ -250,7 +251,7 @@ impl SchemaSide {
             .applied()
             .map_err(storage)?
             .into_iter()
-            .find(|record| record.connection == connection);
+            .find(|record| record.connection == connection && !is_moved_away(record));
         Ok(Some((connection, store, previous)))
     }
 

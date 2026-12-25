@@ -147,9 +147,18 @@ impl SchemaSide {
         })
     }
 
+    /// The person agrees to lose the working copy as it is now, if it cannot
+    /// be saved when the project closes.
+    pub fn give_up(&mut self) -> Reply {
+        if let Some(work) = self.work.as_ref() {
+            self.saving.agreed = Some(work.draft.digest());
+        }
+        Reply::Done
+    }
+
     /// Saves the working copy before the project closes. When the save fails,
-    /// the first try is refused with the reason, and a second try with the
-    /// same working copy goes on without it: the person agreed to lose it.
+    /// the close is refused with the reason, every time, until the person
+    /// gives the working copy up.
     fn leave(&mut self, events: &mut Vec<Event>) -> Result<(), Failure> {
         let Some(work) = self.work.as_ref() else {
             return Ok(());
@@ -165,9 +174,8 @@ impl SchemaSide {
                 Ok(())
             }
             Err(failure) => {
-                self.saving.agreed = Some(digest);
                 let message = format!(
-                    "Your changes could not be saved. {} Export the working copy as a .df file, or try again to go on without them.",
+                    "Your changes could not be saved. {} Export the working copy as a .df file first.",
                     failure.message
                 );
                 self.saved(Err(failure), events);
