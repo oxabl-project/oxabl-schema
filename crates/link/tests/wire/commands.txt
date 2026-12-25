@@ -16,7 +16,7 @@
 ## password with quotes
    # started
    # words: -U | ana | -pf | <work>/oxs-T1.pf | -S | 20
-   # parameter file: -P "a~~b~"c~\d"
+   # parameter file: -P "a~~b~"c"
    # DLC=<work>/dlc
 
 ## password on two lines

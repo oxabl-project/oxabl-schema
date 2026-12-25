@@ -117,10 +117,24 @@ fn blocks(script: &str, kind: &str) -> Vec<String> {
 }
 
 /// What the runtime was started with: its words, its parameter file and its `DLC`.
+/// A path that is whole on this system and leads nowhere, in place of `/nonexistent`.
+const NOWHERE: &str = if cfg!(windows) {
+    "C:/nonexistent"
+} else {
+    "/nonexistent"
+};
+
+/// `text` with the folder `work` and the paths of this system in one form for the golden files.
+fn placed(text: &str, work: &str) -> String {
+    text.replace(work, "<work>")
+        .replace("<work>\\", "<work>/")
+        .replace(NOWHERE, "/nonexistent")
+}
+
 fn started_with(rest: &[String], log: &Path) -> Vec<String> {
     let work = log.parent().map(|folder| folder.display().to_string());
     let hide = |text: String| match &work {
-        Some(work) => text.replace(work.as_str(), "<work>"),
+        Some(work) => placed(&text, work),
         None => text,
     };
     let mut lines = Vec::new();
@@ -684,7 +698,9 @@ fn start_case_in(
     std::fs::write(work.join("present.db"), "").must("a database");
     connection.command[0] = named(&work, program);
     for word in extra {
-        let word = word.replace("<work>", &work.display().to_string());
+        let word = word
+            .replace("<work>", &work.display().to_string())
+            .replace("/nonexistent", NOWHERE);
         connection.command.push(word);
     }
     let dialer = AblDialer::with_variables(|name| (name == "WORD").then(|| "hello".to_string()))
@@ -698,9 +714,7 @@ fn start_case_in(
     match result {
         Ok(link) => drop(link),
         Err(error) => {
-            let text = error
-                .to_string()
-                .replace(&work.display().to_string(), "<work>");
+            let text = placed(&error.to_string(), &work.display().to_string());
             out.push_str(&format!("   refused: {text}\n"));
         }
     }
@@ -734,7 +748,7 @@ fn placeholder_cases(out: &mut String) {
 fn password_cases(out: &mut String) {
     for (case, password) in [
         ("password", "plain"),
-        ("password with quotes", "a~b\"c\\d"),
+        ("password with quotes", "a~b\"c"),
         ("password on two lines", "two\nlines"),
     ] {
         let words = ["-U", "ana", "-P", password, "-S", "20"];
@@ -869,6 +883,21 @@ fn a_command_becomes_the_words_that_start_the_runtime() {
     environment_cases(&mut out);
     limit_cases(&mut out);
     check("commands", &out);
+}
+
+/// OpenEdge on Windows reads a backslash in a parameter file in a way of its own, so there the
+/// password is refused.
+#[test]
+fn a_password_with_a_backslash_is_quoted_or_refused() {
+    let mut out = String::new();
+    let words = ["-P", "c\\d"];
+    start_case("backslash", RUNTIME, &words, false, &mut out);
+    let wanted = if cfg!(windows) {
+        "refused: A password with a backslash cannot be sent to OpenEdge on Windows."
+    } else {
+        "# parameter file: -P \"c~\\d\""
+    };
+    assert!(out.contains(wanted), "{out}");
 }
 
 #[test]
