@@ -142,3 +142,47 @@ fn a_text_of_any_size_that_loads_is_checked() {
         vec![(ObjectKind::Table, "CAN-WRITE".to_owned(), 1)]
     );
 }
+
+#[test]
+fn the_sentence_counts_each_kind_of_object() {
+    let objects = |count: usize| -> String {
+        (1..=count)
+            .map(|number| {
+                let name = format!("T{number}");
+                let index = format!(
+                    "ADD INDEX \"I\" ON \"{name}\"\n  AREA \"Schema Area\"\n  PRIMARY\n  \
+                     BUFFER-POOL \"Alternate\"\n  INDEX-FIELD \"Id\" ASCENDING\n\n\
+                     ADD SEQUENCE \"S{number}\"\n  INITIAL \"x\"\n\n"
+                );
+                table(&name, "  CAN-WRITE \"admin\"\n", "  NOT-CASE-SENSITIVE\n") + &index
+            })
+            .collect()
+    };
+    let sentence = |text: &str| not_kept_sentence(&load(text).not_kept(text));
+    assert_eq!(
+        sentence(&objects(1)).as_deref(),
+        Some(
+            "Not kept: CAN-WRITE on 1 table (T1), NOT-CASE-SENSITIVE on 1 field (T1.Id), \
+             BUFFER-POOL on 1 index (T1.I), INITIAL on 1 sequence (S1). An export leaves them out."
+        )
+    );
+    assert_eq!(
+        sentence(&objects(2)).as_deref(),
+        Some(
+            "Not kept: CAN-WRITE on 2 tables (T1, T2), NOT-CASE-SENSITIVE on 2 fields (T1.Id, \
+             T2.Id), BUFFER-POOL on 2 indexes (T1.I, T2.I), INITIAL on 2 sequences (S1, S2). \
+             An export leaves them out."
+        )
+    );
+}
+
+#[test]
+fn a_word_that_is_no_attribute_is_not_listed() {
+    let text = table("Alpha", "  CAN-WRITE \"admin\"\n  COLOUR \"red\"\n", "");
+    let Ok(loaded) = Image::from_df(&text) else {
+        panic!("the text is in the limits")
+    };
+    let list = loaded.image.not_kept(&text);
+    let keywords: Vec<&str> = list.iter().map(|entry| entry.keyword.as_str()).collect();
+    assert_eq!(keywords, ["CAN-WRITE"]);
+}

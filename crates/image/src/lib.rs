@@ -10,6 +10,7 @@ mod edit;
 mod kept;
 mod object;
 mod retype;
+mod scan;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

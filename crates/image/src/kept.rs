@@ -4,7 +4,7 @@ use oxabl_schema::{
     Attribute, DfTree, Directive, ObjectKind, Verb, attribute_keywords, parse_df_tree,
 };
 
-use crate::{DF_BYTES_MAX, FILE, attribute};
+use crate::{DF_BYTES_MAX, FILE, attribute, scan};
 
 /// The most object names that one [`NotKept`] holds.
 pub const NAMES_SHOWN_MAX: usize = 3;
@@ -29,9 +29,14 @@ type Key = (ObjectKind, String, String);
 /// An attribute is kept when the text of its object in `kept` has its keyword. The value that
 /// a database holds when none is set, `"*"` for a `CAN-` attribute, is not counted.
 pub(crate) fn not_kept(text: &str, kept: &str) -> Vec<NotKept> {
-    if text.len() > DF_BYTES_MAX {
+    if text.len() > DF_BYTES_MAX || scan::all_held(text, kept) == Some(true) {
         return Vec::new();
     }
+    listed(text, kept)
+}
+
+/// [`not_kept`] from a reading of the whole syntax tree of both texts.
+pub(crate) fn listed(text: &str, kept: &str) -> Vec<NotKept> {
     let source = parse_df_tree(text, FILE);
     let after = keywords_of(&parse_df_tree(kept, FILE));
     let mut found: BTreeMap<(ObjectKind, String), Found> = BTreeMap::new();
