@@ -430,14 +430,14 @@ fn guarded_risks<'c>(
     for change in changes {
         let (old, new) = (number(&change.old), number(&change.new));
         let found = match change.keyword.as_str() {
-            "DECIMALS" if object.kind == ObjectKind::Field => {
+            "DECIMALS" => {
                 let lower = new.unwrap_or(DECIMALS_DEFAULT) < old.unwrap_or(DECIMALS_DEFAULT);
                 lower.then_some((
                     Code::Decimals,
                     "Fewer decimal places. Values are rounded the next time they are written.",
                 ))
             }
-            "MAX-VAL" if object.kind == ObjectKind::Sequence => {
+            "MAX-VAL" => {
                 let lower = matches!((old, new), (Some(old), Some(new)) if new < old)
                     || (old.is_none() && new.is_some());
                 lower.then_some((
@@ -445,14 +445,14 @@ fn guarded_risks<'c>(
                     "The largest value gets lower. The next value can fail.",
                 ))
             }
-            "MIN-VAL" if object.kind == ObjectKind::Sequence => {
+            "MIN-VAL" => {
                 let higher = matches!((old, new), (Some(old), Some(new)) if new > old);
                 higher.then_some((
                     Code::Range,
                     "The smallest value gets higher. The next value can fail.",
                 ))
             }
-            "CYCLE-ON-LIMIT" if object.kind == ObjectKind::Sequence => Some((
+            "CYCLE-ON-LIMIT" => Some((
                 Code::Range,
                 "Cycling changes. A sequence that cycles repeats its values.",
             )),
@@ -498,11 +498,12 @@ fn field_risks(
                 "New field. Old programs keep working.",
             ));
             if to.is_some_and(|field| field.mandatory) {
-                out.push(risk(
-                    Code::Mandatory,
-                    object,
-                    "A new mandatory field. A script fills the rows that are there.",
-                ));
+                let title = if staged {
+                    "A new mandatory field. A script fills the rows that are there."
+                } else {
+                    "A new mandatory field. No script fills the rows that are there."
+                };
+                out.push(risk(Code::Mandatory, object, title));
             }
             return;
         }

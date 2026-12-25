@@ -47,7 +47,7 @@ A migration is a list of steps in one order. Simulate, Apply, the exported files
 8. The area moves, with `proutil tablemove` or `proutil idxmove`.
 9. The scripts on the new schema.
 
-Loaded in this order, the steps give exactly the schema you chose. The app checks that when it plans. If it cannot split the change safely, it puts the whole change in the offline section.
+Loaded in this order, the steps give exactly the schema you chose. The app checks that when it plans. If it cannot split the change safely, it puts the whole change in the offline section. That section drops and adds a field whose data type or extent changes, and a field that goes from integer to int64. The data of these fields is lost, so the app writes an export of each one instead of a copy. It also writes no script that fills a new mandatory field.
 
 Each step in the list has a box to tick as you go through it, and a word that says what it is: **Online** or **Offline** for a section, **Generated** or **Edited** for a script, **Index build**, **Area move**, or **For you** for a step that the app cannot do. Pick a step to read it: a section as `.df` text, a script in an editor, a step for you with the text to copy. Move in the list with the arrow keys, tick a step with `Space`, and open it with `Enter`.
 

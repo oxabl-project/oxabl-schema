@@ -69,11 +69,13 @@ impl Scripts {
 
 /// The scripts that move and check data around the sections. `staged` says
 /// whether the plan has the sections in steps, so that new fields are there
-/// before the scripts run.
+/// before the scripts run. `offline` says whether it runs as one delta. A plan
+/// with neither is blocked and loads nothing.
 pub(crate) fn scripts(
     compared: &Compared,
     plans: &[TablePlan<'_>],
     staged: bool,
+    offline: bool,
 ) -> Vec<MigrationScript> {
     let mut out = Scripts {
         list: Vec::new(),
@@ -89,13 +91,15 @@ pub(crate) fn scripts(
         }
     }
     for plan in plans {
-        exports(&mut out, plan);
+        exports(&mut out, plan, offline);
     }
     plans.iter().for_each(|plan| widths(&mut out, plan));
     if staged {
         out.phase = ScriptPhase::During;
         plans.iter().for_each(|plan| copies(&mut out, plan));
-        plans.iter().for_each(|plan| fills(&mut out, plan));
+    }
+    if staged || offline {
+        plans.iter().for_each(|plan| fills(&mut out, plan, staged));
     }
     for plan in plans {
         uniques(&mut out, plan, staged);
@@ -152,9 +156,14 @@ fn export_table(out: &mut Scripts, table: &Table) {
     out.push(&["export", &table.display_name], abl);
 }
 
-fn exports(out: &mut Scripts, plan: &TablePlan<'_>) {
+/// One offline delta drops and adds each field that it cannot update, staged or not.
+fn exports(out: &mut Scripts, plan: &TablePlan<'_>, offline: bool) {
     let lost = (plan.fields.iter())
-        .filter(|pair| pair.way == FieldWay::Late && needs_new_field(pair.from, pair.to))
+        .filter(|pair| match pair.way {
+            FieldWay::Late => needs_new_field(pair.from, pair.to),
+            FieldWay::Staged { .. } | FieldWay::Int64 => offline,
+            FieldWay::Normal => false,
+        })
         .map(|pair| pair.from);
     for field in plan.dropped_fields.iter().copied().chain(lost) {
         let table = &plan.from.display_name;
@@ -292,14 +301,18 @@ fn fill_body(field: &Field, name: &str) -> String {
     indented(&text, 3)
 }
 
-fn fills(out: &mut Scripts, plan: &TablePlan<'_>) {
+fn fills(out: &mut Scripts, plan: &TablePlan<'_>, staged: bool) {
     let table = &plan.from.display_name;
     let paired = (plan.fields.iter())
-        .filter(|p| matches!(p.way, FieldWay::Normal | FieldWay::Int64 | FieldWay::Late))
+        .filter(|p| match p.way {
+            FieldWay::Normal | FieldWay::Late => true,
+            FieldWay::Int64 => staged,
+            FieldWay::Staged { .. } => false,
+        })
         .filter(|p| p.to.mandatory && !p.from.mandatory && !needs_new_field(p.from, p.to))
         .map(|p| (p.from.display_name.as_str(), p.to));
     let new = (plan.new_fields.iter())
-        .filter(|new| new.early && new.field.mandatory)
+        .filter(|new| staged && new.early && new.field.mandatory)
         .map(|new| (new.field.display_name.as_str(), new.field));
     for (name, field) in paired.chain(new) {
         let body = fill_body(field, name);

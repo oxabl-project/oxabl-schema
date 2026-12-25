@@ -170,14 +170,10 @@ impl<'a> TablePlan<'a> {
     }
 
     fn index_way(&self, from: &Index, to: &Index) -> IndexWay {
-        let late = from
-            .fields
-            .iter()
-            .any(|part| self.late_from(part.name.as_str()))
-            || to
-                .fields
-                .iter()
-                .any(|part| self.late_to(part.name.as_str()));
+        let late = to.fields.iter().any(|part| {
+            self.pair_of_to(part.name.as_str())
+                .is_some_and(|p| matches!(p.way, FieldWay::Staged { .. } | FieldWay::Late))
+        });
         let reshaped = from.unique != to.unique
             || from.word != to.word
             || from.is_local != to.is_local
@@ -249,23 +245,6 @@ impl<'a> TablePlan<'a> {
 
     fn pair_of_from(&self, field: &Field) -> Option<&FieldPair<'a>> {
         self.fields.iter().find(|p| std::ptr::eq(p.from, field))
-    }
-
-    fn late_from(&self, from_name: &str) -> bool {
-        self.fields.iter().any(|p| {
-            p.from.name.as_str() == from_name
-                && matches!(p.way, FieldWay::Staged { .. } | FieldWay::Late)
-        })
-    }
-
-    fn late_to(&self, to_name: &str) -> bool {
-        let paired = self.fields.iter().any(|p| {
-            p.to.name.as_str() == to_name
-                && matches!(p.way, FieldWay::Staged { .. } | FieldWay::Late)
-        });
-        let new_late =
-            (self.new_fields.iter()).any(|new| !new.early && new.field.name.as_str() == to_name);
-        paired || new_late
     }
 
     /// The table after the sections up to `level`, with its old names.
@@ -363,7 +342,7 @@ impl<'a> TablePlan<'a> {
                     }
                     out.push(index);
                 }
-                None if level < Level::Post || from.primary || !self.others_stay(from) => {
+                None if level < Level::Post || from.primary || !self.others_stay() => {
                     out.push(from.clone());
                 }
                 None => {}
@@ -389,13 +368,10 @@ impl<'a> TablePlan<'a> {
         out
     }
 
-    /// Whether the table keeps an index that is not a word index when
-    /// `index` goes.
-    fn others_stay(&self, index: &Index) -> bool {
+    /// Whether the table keeps one of its indexes that is not a word index.
+    fn others_stay(&self) -> bool {
         self.from.indexes.iter().any(|other| {
-            !std::ptr::eq(other, index)
-                && !other.word
-                && !self.dropped_indexes.iter().any(|d| std::ptr::eq(*d, other))
+            !other.word && !self.dropped_indexes.iter().any(|d| std::ptr::eq(*d, other))
         })
     }
 

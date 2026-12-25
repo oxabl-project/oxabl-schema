@@ -1,14 +1,12 @@
 use std::collections::BTreeMap;
 
 use oxabl_schema::{
-    NameHint, ObjectChange, RenameHints, Schema, Sequence, SequenceDiff, Table, print_sequence,
-    print_table,
+    ObjectChange, RenameHints, Schema, Sequence, SequenceDiff, Table, print_sequence, print_table,
 };
 use oxabl_schema_api::SectionKind;
 use oxabl_schema_image::{Compared, Image, ObjectKey};
 
 use crate::hints::member_hint;
-use crate::names::fold;
 use crate::table::{Level, TablePlan};
 
 /// One delta of the plan: the image that it leads to, and the renames of it.
@@ -72,8 +70,6 @@ struct Levels {
     temp_hints: RenameHints,
     /// The field renames of the post-deploy section.
     post_hints: RenameHints,
-    /// Renames of the user that the temporary form makes void.
-    void: Vec<(String, String)>,
 }
 
 const LEVELS: [Level; 3] = [Level::Pre, Level::Trigger, Level::Post];
@@ -93,7 +89,6 @@ pub(crate) fn stages(
         target: Texts::of(to),
         temp_hints: RenameHints::default(),
         post_hints: RenameHints::default(),
-        void: Vec::new(),
     };
     for diff in &compared.diff.tables {
         levels.table(compared, diff, from)?;
@@ -143,9 +138,7 @@ impl Levels {
         };
         let temp = self.temp.get_or_insert_with(Texts::default);
         temp.put_table(&form.table);
-        let table = fold(&plan.to.display_name);
         for (field, hint) in form.hints {
-            self.void.push((table.clone(), fold(&hint.new)));
             if field {
                 self.temp_hints.fields.push(hint);
             } else {
@@ -208,7 +201,6 @@ impl Levels {
                 hints,
             });
         }
-        let hints = &after_post(hints, &self.post_hints);
         let target = self.target.image()?;
         if let Some(temp) = &self.temp {
             let mut texts = self.target.clone();
@@ -216,7 +208,7 @@ impl Levels {
             steps.push(Step {
                 kind: SectionKind::Offline,
                 image: texts.image()?,
-                hints: without(hints, &self.void),
+                hints: hints.clone(),
             });
         }
         let last = if self.temp.is_some() {
@@ -237,48 +229,4 @@ fn table_of<'s>(schema: &'s Schema, name: &str) -> Result<&'s Table, Vec<String>
     schema
         .table(name)
         .ok_or_else(|| vec![format!("The table {name} is not there.")])
-}
-
-/// `hints` less the field renames that the post-deploy section made.
-fn after_post(hints: &RenameHints, post: &RenameHints) -> RenameHints {
-    let done = |hint: &NameHint| {
-        (post.fields.iter()).any(|p| {
-            fold(&p.old) == fold(&hint.old)
-                && fold(&p.new) == fold(&hint.new)
-                && hint.table.as_deref().is_some_and(|t| {
-                    fold(t) == fold(p.table.as_deref().unwrap_or_default())
-                        || (hints.tables.iter()).any(|r| {
-                            fold(&r.new) == fold(t)
-                                && fold(&r.old) == fold(p.table.as_deref().unwrap_or_default())
-                        })
-                })
-        })
-    };
-    RenameHints {
-        tables: hints.tables.clone(),
-        fields: hints.fields.iter().filter(|h| !done(h)).cloned().collect(),
-        indexes: hints.indexes.clone(),
-        sequences: hints.sequences.clone(),
-    }
-}
-
-/// `hints` less the field and index renames whose new name the temporary
-/// form takes.
-fn without(hints: &RenameHints, void: &[(String, String)]) -> RenameHints {
-    let keep = |hint: &NameHint| {
-        let table = fold(hint.table.as_deref().unwrap_or_default());
-        let new = fold(&hint.new);
-        let renamed_table = (hints.tables.iter())
-            .find(|t| fold(&t.old) == table)
-            .map(|t| fold(&t.new));
-        !void.iter().any(|(t, n)| {
-            *n == new && (*t == table || renamed_table.as_ref().is_some_and(|r| r == t))
-        })
-    };
-    RenameHints {
-        tables: hints.tables.clone(),
-        fields: hints.fields.iter().filter(|h| keep(h)).cloned().collect(),
-        indexes: hints.indexes.iter().filter(|h| keep(h)).cloned().collect(),
-        sequences: hints.sequences.clone(),
-    }
 }

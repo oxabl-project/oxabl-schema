@@ -88,14 +88,15 @@ pub fn plan(
     let extra = int64_lines(step_plans);
     let outcome = sections::outcome(from.image, target, &hints, stages.as_ref(), &extra);
     let mut risks = risk::risks(&compared.diff, &plans, outcome.staged);
-    if !outcome.staged && !outcome.sections.is_empty() {
+    let offline = !outcome.staged && !outcome.sections.is_empty();
+    if offline {
         let title = "The changes do not load as steps, so they all run offline.";
         risks.insert(
             0,
             risk::risk(risk::Code::AllOffline, first_object(&compared), title),
         );
     }
-    let generated = script::scripts(steps, step_plans, outcome.staged);
+    let generated = script::scripts(steps, step_plans, outcome.staged, offline);
     let codepage = to.image.codepage().or(from.image.codepage());
     let up: String = outcome.sections.iter().map(|s| s.df.as_str()).collect();
     let widened = int64_fields(step_plans);

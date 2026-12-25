@@ -1,4 +1,4 @@
-use oxabl_schema::{AttrChange, AttrText, DfEdit, ObjectChange, ObjectRef};
+use oxabl_schema::{AttrChange, AttrText, DfEdit, ObjectRef};
 use oxabl_schema_image::{Compared, Image};
 
 /// The most moves of one plan.
@@ -24,15 +24,11 @@ fn area_change(changes: &[AttrChange]) -> Option<&AttrChange> {
         .find(|c| matches!(c.keyword.as_str(), "AREA" | "LOB-AREA") && c.new.is_some())
 }
 
-fn exists(change: &ObjectChange) -> bool {
-    !matches!(change, ObjectChange::Added | ObjectChange::Removed)
-}
-
 /// The tables and indexes of `compared` that keep their name or are
 /// renamed, and whose area changes.
 pub(crate) fn moves(compared: &Compared) -> Vec<Move> {
     let mut out = Vec::new();
-    for table in compared.diff.tables.iter().filter(|t| exists(&t.change)) {
+    for table in &compared.diff.tables {
         if let Some(change) = area_change(&table.attributes) {
             out.push(Move {
                 table: table.name.clone(),
@@ -42,7 +38,7 @@ pub(crate) fn moves(compared: &Compared) -> Vec<Move> {
                 new: change.new.clone().unwrap_or_default(),
             });
         }
-        for field in table.fields.iter().filter(|f| exists(&f.change)) {
+        for field in &table.fields {
             if let Some(change) = area_change(&field.attributes) {
                 out.push(Move {
                     table: table.name.clone(),
@@ -53,7 +49,7 @@ pub(crate) fn moves(compared: &Compared) -> Vec<Move> {
                 });
             }
         }
-        for index in table.indexes.iter().filter(|i| exists(&i.change)) {
+        for index in &table.indexes {
             if let Some(change) = area_change(&index.attributes) {
                 out.push(Move {
                     table: table.name.clone(),
