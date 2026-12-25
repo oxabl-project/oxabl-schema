@@ -136,3 +136,8 @@ pub(crate) fn some_of(names: &[String], total: usize, what: &str) -> String {
     };
     format!("{} of {total} {what}, such as {tail}", names.len())
 }
+
+/// `1 index` or `3 indexes`.
+pub(crate) fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}

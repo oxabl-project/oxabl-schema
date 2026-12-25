@@ -6,7 +6,7 @@ NM001 Problem Names.desc: OpenEdge refuses this name
     Rename it, as the Data Dictionary does not load an ABL reserved word as a name.
     fix: Rename { object: ObjectName { kind: Field, table: Some("Names"), name: "desc" }, new_name: "desc1" }
 AR001 Warning Names: Object is in the Schema Area
-    The table and 1 indexes are there. Move it to an area of its own.
+    The table and 1 index are there. Move it to an area of its own.
 NM003 Warning Names: Name is longer than 32 characters
     Over 32: AVeryLongWordThatHasNoMeaningAtAll, AVeryLongWordThatHasNoMeaningAtAllN. Shorten it, as the dictionary and SQL refuse it.
 FD005 Hint Names: Text field has no useful width
