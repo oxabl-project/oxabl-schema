@@ -595,3 +595,39 @@ fn exports_of_dropped_tables_never_share_or_leave_the_folder() {
         );
     }
 }
+
+#[test]
+fn a_script_that_writes_rows_turns_the_schema_triggers_off() {
+    let base = read("base.df").expect("the base is there");
+    let mut writers = 0;
+    for &(name, ..) in CASES {
+        let from_text = read(&format!("{name}.from.df")).unwrap_or_else(|| base.clone());
+        let to_text = read(&format!("{name}.df")).expect("the case is there");
+        let migration = plan_of(&load(&from_text), &load(&to_text), &renames_of(name));
+        for script in &migration.scripts {
+            let buffer = script.abl.lines().find_map(|line| {
+                line.strip_prefix("DEFINE BUFFER bWrite FOR ")
+                    .map(|rest| rest.trim_end_matches('.'))
+            });
+            let Some(table) = buffer else {
+                assert!(
+                    !script.abl.contains("EXCLUSIVE-LOCK"),
+                    "{name}: {}",
+                    script.name
+                );
+                continue;
+            };
+            writers += 1;
+            let off = format!("DISABLE TRIGGERS FOR LOAD OF {table}.\n");
+            assert!(
+                script.abl.contains(&off),
+                "{name}: {}\n{}",
+                script.name,
+                script.abl
+            );
+            let first_write = script.abl.find("EXCLUSIVE-LOCK").expect("a write");
+            assert!(script.abl.find(&off) < Some(first_write));
+        }
+    }
+    assert!(writers >= 5, "{writers} scripts write rows");
+}

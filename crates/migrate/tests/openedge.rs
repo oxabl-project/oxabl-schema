@@ -940,3 +940,54 @@ fn scripts_ignore_the_formats_of_the_session() {
         ],
     );
 }
+
+/// Triggers on `Item` whose procedures are not there.
+const MISSING_TRIGGERS: &str = "UPDATE TABLE \"Item\"\n  TABLE-TRIGGER \"CREATE\" NO-OVERRIDE PROCEDURE \"missing/crItem.p\" CRC \"?\"\n  TABLE-TRIGGER \"WRITE\" NO-OVERRIDE PROCEDURE \"missing/wrItem.p\" CRC \"?\"\n\nUPDATE FIELD \"Name\" OF \"Item\"\n  FIELD-TRIGGER \"ASSIGN\" NO-OVERRIDE PROCEDURE \"missing/asName.p\" CRC \"?\"\n\n";
+
+/// Runs the plan of a case on a database whose triggers are not there. With
+/// `triggers_on`, the scripts lose the statement that turns them off.
+fn run_with_missing_triggers(place: &Place, name: &str, triggers_on: bool) -> Result<(), String> {
+    let base = read("base.df").ok_or("no base")?;
+    let to_text = read(&format!("{name}.df")).ok_or("no case")?;
+    let mut migration = plan_of(&load(&base), &load(&to_text), &[]);
+    let off = "DISABLE TRIGGERS FOR LOAD OF Item.\n";
+    for script in &mut migration.scripts {
+        assert!(script.abl.contains(off), "{}", script.name);
+        if triggers_on {
+            script.abl = script.abl.replace(off, "");
+        }
+    }
+    let database = place.create(&format!("{name}-triggers"))?;
+    let mut link = place.open(&database, Access::Develop)?;
+    link.load(&base, &Cancel::default())
+        .map_err(|e| format!("from: {e}"))?;
+    let run = (link.run(DATA, &Cancel::default())).map_err(|e| e.to_string())?;
+    if !run.passed {
+        return Err(format!("the rows: {}", run.output));
+    }
+    link.load(MISSING_TRIGGERS, &Cancel::default())
+        .map_err(|e| format!("triggers: {e}"))?;
+    migrate(link, &migration).map(|_| ())
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn scripts_do_not_run_the_schema_triggers_of_the_table() {
+    let place = place();
+    let mut failed = Vec::new();
+    for name in ["type-change", "becomes-mandatory"] {
+        let with = run_with_missing_triggers(&place, name, false);
+        let without = run_with_missing_triggers(&place, name, true);
+        place.remove(&format!("{name}-triggers"));
+        println!("{name}: with the statement {with:?}, without it {without:?}");
+        if let Err(why) = with {
+            failed.push(format!("{name} fails with the statement: {why}"));
+        }
+        match without {
+            Ok(()) => failed.push(format!("{name} passes without the statement")),
+            Err(why) if why.contains(" failed:\n") => {}
+            Err(why) => failed.push(format!("{name} fails before its script: {why}")),
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
