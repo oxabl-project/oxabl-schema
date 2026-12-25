@@ -98,7 +98,8 @@ pub fn plan(
     let generated = script::scripts(steps, step_plans, outcome.staged);
     let codepage = to.image.codepage().or(from.image.codepage());
     let up: String = outcome.sections.iter().map(|s| s.df.as_str()).collect();
-    let down = sections::delta(target, from.image, &hints.reversed(), outcome.physical).ok();
+    let widened = int64_fields(step_plans);
+    let down = sections::way_back(target, from.image, &hints, outcome.physical, &widened);
     let mut sections = outcome.sections;
     for section in &mut sections {
         section.df = with_trailer(&section.df, codepage);
@@ -131,6 +132,16 @@ pub fn bundle(migration: &Migration) -> Vec<BundleFile> {
 /// The `MAX-WIDTH` of an `int64` field with no extent, as
 /// `prodict/dump_inc.p` writes it. An extent keeps its width.
 const INT64_BYTES: u32 = 8;
+
+/// The fields that go from integer to int64, by their names before.
+fn int64_fields(plans: &[TablePlan<'_>]) -> Vec<oxabl_schema::ObjectRef> {
+    let pairs = plans.iter().flat_map(|plan| {
+        let table = &plan.from.display_name;
+        let widened = plan.fields.iter().filter(|p| p.way == FieldWay::Int64);
+        widened.map(move |pair| oxabl_schema::ObjectRef::field(table, &pair.from.display_name))
+    });
+    pairs.collect()
+}
 
 /// The `UPDATE FIELD` lines that widen `integer` fields to `int64` in place.
 fn int64_lines(plans: &[TablePlan<'_>]) -> String {

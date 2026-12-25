@@ -56,6 +56,12 @@ const CASES: &[Case] = &[
     ("int64", &[PreDeploy], &["MG017"], &[]),
     ("int64-extent", &[PreDeploy], &["MG017"], &[]),
     (
+        "int64-drop-index",
+        &[PreDeploy, PostDeploy],
+        &["MG017", "MG013"],
+        &[],
+    ),
+    (
         "date-text",
         &[PreDeploy, Offline],
         &["MG015"],

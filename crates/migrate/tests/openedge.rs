@@ -720,6 +720,7 @@ fn changes_of_data() {
         "type-change-primary",
         "int64",
         "int64-extent",
+        "int64-drop-index",
         "date-text",
         "extent",
         "extent-mandatory",

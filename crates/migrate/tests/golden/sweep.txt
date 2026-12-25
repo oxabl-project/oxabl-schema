@@ -6009,7 +6009,6 @@ integer widens, and drop an index
   risks ["MG017 Item.Id", "MG013 Item.ByCode"]
   scripts []
   steps ["Load the pre-deploy section", "Load the post-deploy section"]
-  no way back
 integer widens, and rename an index
   sections ["PreDeploy", "Offline"]
   risks ["MG017 Item.Id", "MG010 Item.ByCode2"]
@@ -6020,19 +6019,16 @@ integer widens, and an index becomes unique
   risks ["MG017 Item.Id", "MG021 Item.ByCode", "MG029 Item.ByCode"]
   scripts ["check-item-bycode"]
   steps ["Load the pre-deploy section", "Run check-item-bycode", "Load the offline section"]
-  no way back
 integer widens, and an index goes two fields wide
   sections ["PreDeploy", "Offline"]
   risks ["MG017 Item.Id", "MG021 Item.ByCode"]
   scripts []
   steps ["Load the pre-deploy section", "Load the offline section"]
-  no way back
 integer widens, and an index goes down
   sections ["PreDeploy", "Offline"]
   risks ["MG017 Item.Id", "MG021 Item.ByCode"]
   scripts []
   steps ["Load the pre-deploy section", "Load the offline section"]
-  no way back
 integer widens, and the primary index moves
   sections ["PreDeploy", "PostDeploy"]
   risks ["MG017 Item.Id", "MG022 Item.ByCode"]

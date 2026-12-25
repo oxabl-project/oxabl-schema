@@ -150,7 +150,14 @@ fn readme(migration: &Migration, scripts: &[BundleFile]) -> String {
     for (at, step) in steps.iter().enumerate() {
         text.push_str(&format!("{}. {step}\n", at + 1));
     }
-    text.push_str("\n`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.\n");
+    let back = if migration.down.is_some() {
+        "`down.df` goes back; it does not bring data back."
+    } else {
+        "There is no `down.df`: no `.df` that the app can prove takes these changes back."
+    };
+    text.push_str(&format!(
+        "\n`up.df` holds every section in order. {back} `migration.json` lists the same steps under `steps`.\n"
+    ));
     readme_lists(migration, &mut text);
     text
 }
