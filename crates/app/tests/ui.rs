@@ -7,7 +7,9 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, ElementId, Entity, Role, TestAppContext, Window, base::Root,
     px, size,
 };
+use oxabl_schema_api::{AttributeEdit, Command, Edit, ObjectKind, ObjectName};
 use oxabl_schema_app::screens::Screen;
+use oxabl_schema_app::session::Session;
 use oxabl_schema_app::{Options, Shell, theme};
 use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
 use oxabl_schema_engine::{Client, MemoryShelf};
@@ -533,4 +535,112 @@ fn copied_and_removed_together(
         serde_json::from_str(&json).unwrap_or_else(|error| panic!("{error}: {json}"));
     assert_eq!(table["name"], "Customer");
     assert_eq!(table["fields"].as_array().map(Vec::len), Some(20));
+}
+
+fn label_edit(text: &str) -> Vec<Edit> {
+    let object = ObjectName {
+        kind: ObjectKind::Field,
+        table: Some("Customer".into()),
+        name: "Country".into(),
+    };
+    vec![Edit::Set {
+        object,
+        attribute: AttributeEdit {
+            keyword: "LABEL".into(),
+            value: Some(text.into()),
+        },
+    }]
+}
+
+fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, session: &Entity<Session>) {
+    let session = session.clone();
+    wait_until(cx, handle, "the answers", move |_, cx| {
+        !session.read(cx).is_busy()
+    });
+}
+
+fn open_customer(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Session>) {
+    let (handle, shell) = open(cx);
+    wait_label(cx, handle, "Customer");
+    cx.update_window(handle, |_, window, cx| click_label(window, "Customer", cx))
+        .ok();
+    wait_until(cx, handle, "the table", |window, _| {
+        !cell_label(window, 3, 1).is_empty()
+    });
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    (handle, session)
+}
+
+#[gpui_kit::test]
+fn an_undo_right_behind_an_edit_is_not_lost(cx: &mut TestAppContext) {
+    let (handle, session) = open_customer(cx);
+    let before = cx
+        .update_window(handle, |_, window, _| cell_label(window, 3, 1))
+        .unwrap();
+    cx.update(|cx| {
+        session.update(cx, |session, cx| {
+            session.edit(label_edit("Client name"), cx);
+            session.undo(cx);
+        });
+    });
+    settle(cx, handle, &session);
+    let after = cx
+        .update_window(handle, |_, window, _| cell_label(window, 3, 1))
+        .unwrap();
+    assert_eq!(after, before);
+    cx.update(|cx| {
+        let project = session.read(cx).project.clone();
+        assert!(project.is_some_and(|p| p.can_redo && !p.can_undo));
+        session.update(cx, |session, cx| session.redo(cx));
+    });
+    wait_until(cx, handle, "the edit again", |window, _| {
+        cell_label(window, 3, 1).contains("Client name")
+    });
+}
+
+/// The label of `Country` that the window holds.
+fn country_label(session: &Session) -> String {
+    let field = session
+        .table
+        .as_ref()
+        .and_then(|table| table.fields.iter().find(|field| field.name == "Country"));
+    field
+        .and_then(|field| field.label.clone())
+        .unwrap_or_default()
+}
+
+#[gpui_kit::test]
+fn an_older_answer_that_arrives_late_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
+    let (handle, session) = open_customer(cx);
+    settle(cx, handle, &session);
+    let client = cx.update(|cx| session.read(cx).client().clone());
+    let label = |text: &str| Command::Edit {
+        edits: label_edit(text),
+    };
+    let step = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(5));
+        cx.run_until_parked();
+    };
+    // The engine is busy, so both questions wait while the clock moves. The window looks for the
+    // answer to the first one at 0, 10 and 20 ms, and to the second one at 5 and 15 ms.
+    for busy in 0..40 {
+        drop(client.send(label(&format!("Busy {busy}"))));
+    }
+    cx.update(|cx| session.update(cx, |session, cx| session.refresh(cx)));
+    cx.run_until_parked();
+    step(cx);
+    drop(client.send(label("Last")));
+    cx.update(|cx| session.update(cx, |session, cx| session.refresh(cx)));
+    cx.run_until_parked();
+    step(cx);
+    let held = cx.update(|cx| country_label(session.read(cx)));
+    assert_eq!(held, "Country", "no answer came yet");
+    client
+        .call(Command::Project)
+        .unwrap_or_else(|failure| panic!("the engine answers: {failure:?}"));
+    for _ in 0..4 {
+        step(cx);
+    }
+    assert!(!cx.update(|cx| session.read(cx).is_busy()));
+    assert_eq!(cx.update(|cx| country_label(session.read(cx))), "Last");
 }

@@ -96,6 +96,12 @@ impl Ui {
             .unwrap_or_else(|error| panic!("the window is open: {error}"));
     }
 
+    /// Waits until the window has every answer. The buttons of a plan are off while it loads.
+    fn settle(&self, cx: &mut TestAppContext) {
+        let session = self.session(cx);
+        self.wait(cx, "the answers", move |_, cx| !session.read(cx).is_busy());
+    }
+
     fn session(&self, cx: &mut TestAppContext) -> Entity<Session> {
         cx.update(|cx| self.shell.read(cx).session().clone())
     }
@@ -505,11 +511,13 @@ fn edit_and_save(ui: &Ui, cx: &mut TestAppContext, script: &str) {
 }
 
 fn run_and_ask(ui: &Ui, cx: &mut TestAppContext) {
+    ui.settle(cx);
     ui.act(cx, |window, cx| window.click("migration-simulate", cx));
     ui.wait(cx, "the test run", |window, _| {
         Ui::label_of(window, "run-refused") == "Connect to a database first."
     });
 
+    ui.settle(cx);
     ui.act(cx, |window, cx| window.click("migration-ask", cx));
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert!(

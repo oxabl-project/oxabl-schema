@@ -3,8 +3,10 @@
 //! Every command runs off the window's thread; its reply comes back as an
 //! update of the [`Session`] entity.
 
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task};
@@ -38,8 +40,6 @@ const RUNNING_MAX: usize = 64;
 /// How often a command that runs is asked for its reply. Waiting on a timer
 /// holds no thread, so a slow command blocks nothing.
 const REPLY_POLL: Duration = Duration::from_millis(10);
-/// The most polls of one reply: longer than the longest request of the link.
-const REPLY_POLLS_MAX: u32 = 200_000;
 /// The most events that one poll reads.
 const EVENTS_PER_POLL: usize = 64;
 /// The most ended steps of a run that the session keeps.
@@ -125,8 +125,26 @@ pub enum SessionEvent {
     Announce(String),
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+type Done = Box<dyn FnOnce(&mut Session, Result<Reply, Failure>, &mut Context<Session>)>;
+
+/// What runs when the answer to a command comes.
+struct Waiting {
+    notify: Notify,
+    done: Done,
+}
+
+/// The answers that came, in the order in which the engine gave them.
+type Answers = Arc<Mutex<VecDeque<(u64, Result<Reply, Failure>)>>>;
+
 pub struct Session {
     client: Client,
+    answers: Answers,
+    waiting: HashMap<u64, Waiting>,
+    next_answer: u64,
     pub project: Option<Project>,
     pub summary: Option<Rc<SchemaSummary>>,
     pub table: Option<Rc<TableView>>,
@@ -186,6 +204,9 @@ impl Session {
         .detach();
         Session {
             client,
+            answers: Answers::default(),
+            waiting: HashMap::new(),
+            next_answer: 0,
             project: None,
             summary: None,
             table: None,
@@ -381,36 +402,61 @@ impl Session {
     where
         F: FnOnce(&mut Session, Result<Reply, Failure>, &mut Context<Session>) + 'static,
     {
+        self.next_answer = self.next_answer.wrapping_add(1);
+        let id = self.next_answer;
+        let done = Box::new(done);
+        let before = self.waiting.insert(id, Waiting { notify, done });
+        assert!(before.is_none());
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let answers = Arc::clone(&self.answers);
         let cancel = self.client.send_with(command, move |answer| {
-            sender.send(answer).ok();
+            lock(&answers).push_back((id, answer));
+            sender.send(()).ok();
         });
         self.busy_start(cx);
         let timer = cx.background_executor().clone();
-        let reply = cx.background_spawn(async move {
-            for _ in 0..REPLY_POLLS_MAX {
-                match receiver.try_recv() {
-                    Ok(answer) => return answer,
-                    Err(TryRecvError::Disconnected) => break,
-                    Err(TryRecvError::Empty) => timer.timer(REPLY_POLL).await,
-                }
+        // An apply can run for hours, so only the answer or the end of the engine ends the wait.
+        let came = cx.background_spawn(async move {
+            while receiver.try_recv() == Err(TryRecvError::Empty) {
+                timer.timer(REPLY_POLL).await;
             }
-            Err(Failure::new(FailureKind::Cancelled, "The app is closing."))
         });
         cx.spawn(async move |this, cx| {
-            let result = reply.await;
+            came.await;
             this.update(cx, |this, cx| {
-                let shown = this.busy_for().is_some_and(|waited| waited >= SLOW);
-                this.busy_end();
-                done(this, result, cx);
-                if notify == Notify::Always || shown {
-                    cx.notify();
-                }
+                this.deliver(cx);
+                let closing = Failure::new(FailureKind::Cancelled, "The app is closing.");
+                this.finish(id, Err(closing), cx);
             })
             .ok();
         })
         .detach();
         cancel
+    }
+
+    /// Hands out every answer that came. Each command looks for its answer on its own, so only
+    /// this order keeps an older answer from replacing a newer one.
+    fn deliver(&mut self, cx: &mut Context<Self>) {
+        loop {
+            let next = lock(&self.answers).pop_front();
+            let Some((id, answer)) = next else {
+                break;
+            };
+            self.finish(id, answer, cx);
+        }
+    }
+
+    /// Does nothing when the command has its answer already.
+    fn finish(&mut self, id: u64, answer: Result<Reply, Failure>, cx: &mut Context<Self>) {
+        let Some(Waiting { notify, done }) = self.waiting.remove(&id) else {
+            return;
+        };
+        let shown = self.busy_for().is_some_and(|waited| waited >= SLOW);
+        self.busy_end();
+        done(self, answer, cx);
+        if notify == Notify::Always || shown {
+            cx.notify();
+        }
     }
 
     /// Reads the saved connections and the state of the connection.
@@ -446,19 +492,7 @@ impl Session {
     where
         F: FnOnce(&mut Session, Result<Reply, Failure>, &mut Context<Session>) + 'static,
     {
-        let pending = self.client.send(command);
-        self.busy_start(cx);
-        let reply = cx.background_spawn(async move { pending.wait() });
-        cx.spawn(async move |this, cx| {
-            let result = reply.await;
-            this.update(cx, |this, cx| {
-                this.busy_end();
-                done(this, result, cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        self.send_with(command, Notify::Always, cx, done);
     }
 
     pub fn open(&mut self, path: String, cx: &mut Context<Self>) {
@@ -594,25 +628,33 @@ impl Session {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.project.as_ref().is_some_and(|p| p.can_undo) {
-            self.send(Command::Undo, cx, |this, _, cx| {
-                this.announce("Undone.", cx);
-                this.refresh(cx);
-            });
-        } else {
-            self.announce("Nothing to undo.", cx);
-        }
+        self.step(Command::Undo, "Undone.", "Nothing to undo.", cx);
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
-        if self.project.as_ref().is_some_and(|p| p.can_redo) {
-            self.send(Command::Redo, cx, |this, _, cx| {
-                this.announce("Redone.", cx);
-                this.refresh(cx);
-            });
-        } else {
-            self.announce("Nothing to redo.", cx);
+        self.step(Command::Redo, "Redone.", "Nothing to redo.", cx);
+    }
+
+    /// Asks the engine, which knows of an edit before the window does.
+    fn step(
+        &mut self,
+        command: Command,
+        done: &'static str,
+        nothing: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project.is_none() {
+            self.announce(nothing, cx);
+            return;
         }
+        self.try_send(command, cx, move |this, result, cx| match result {
+            Ok(_) => {
+                this.announce(done, cx);
+                this.refresh(cx);
+            }
+            Err(failure) if failure.kind == FailureKind::Invalid => this.announce(nothing, cx),
+            Err(failure) => cx.emit(SessionEvent::Failed(failure)),
+        });
     }
 
     pub fn commit(&mut self, message: String, tag: Option<String>, cx: &mut Context<Self>) {
