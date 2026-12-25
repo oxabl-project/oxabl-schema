@@ -457,11 +457,16 @@ impl DataScreen {
         let session = self.session.read(cx);
         let (title, text, button) = match &session.connection {
             ConnectionState::Failed { message, .. } => {
-                let why = failure_parts(message).0.to_string();
+                let why = failure_parts(message).0;
                 if session.is_lost() {
-                    ("Lost the connection", why, ("Reconnect", true))
+                    let why = why.strip_prefix("The connection was lost.").unwrap_or(why);
+                    (
+                        "Lost the connection",
+                        why.trim().to_string(),
+                        ("Reconnect", true),
+                    )
                 } else {
-                    ("Could not connect", why, ("Retry", true))
+                    ("Could not connect", why.to_string(), ("Retry", true))
                 }
             }
             _ => (

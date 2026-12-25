@@ -186,9 +186,83 @@ fn main() {
         oxabl_schema_app::init(cx);
         cx.set_reduce_motion(true);
     });
+    if std::env::args().any(|a| a == "--connect") {
+        connect_states(&mut run);
+        return;
+    }
     data(&mut run);
     health(&mut run);
     diagram(&mut run);
+    connect_states(&mut run);
+}
+
+/// The connect dialog after a failed test, a lost connection on Data and in
+/// the status bar, and the rows of Settings.
+fn connect_states(run: &mut Run) {
+    let shop = std::fs::read_to_string(fixture("shop.df")).sure();
+    let (handle, shell) = run.open(size(px(1280.), px(800.)), &shop);
+    let printed = "** There is no server active for database shop on -H db1 -S 20599. (704)";
+    let command = fake(&["--fail-with".into(), printed.into()])
+        .iter()
+        .map(|word| format!("'{word}'"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    run.act(handle, |window, cx| window.click("status-connection", cx));
+    run.act(handle, |window, cx| {
+        window.click("connect-name", cx);
+        window.input("shop", cx);
+        window.click("connect-place-command", cx);
+        window.click("connect-command", cx);
+        window.input(&command, cx);
+        window.click("connect-test", cx);
+    });
+    for _ in 0..10 {
+        run.settle();
+    }
+    run.act(handle, |window, cx| window.click("connect-details", cx));
+    run.shot(handle, "connect-failed-light");
+    run.dark(true);
+    run.shot(handle, "connect-failed-dark");
+    run.dark(false);
+    run.act(handle, |window, cx| window.click("connect-cancel", cx));
+
+    let rows = rows_file(&run.directory);
+    let words = vec![
+        "--df".into(),
+        fixture("shop.df").display().to_string(),
+        "--rows".into(),
+        rows.display().to_string(),
+        "--fault".into(),
+        "crash@MEASURE".into(),
+        "-p".into(),
+        "{program}".into(),
+    ];
+    let client = run.client(&shell);
+    let connection = Connection {
+        name: "dev".into(),
+        command: fake(&words),
+        directory: Some(run.directory.display().to_string()),
+        runtime_directory: None,
+        access: Access::ReadOnly,
+        scratch_command: Vec::new(),
+    };
+    client.call(Command::SaveConnection { connection }).sure();
+    client.call(Command::Connect { name: "dev".into() }).sure();
+    run.settle();
+    client.call(Command::Measure).ok();
+    run.act(handle, |window, cx| window.click("go-data", cx));
+    for _ in 0..5 {
+        run.settle();
+    }
+    run.shot(handle, "data-lost-light");
+    run.dark(true);
+    run.shot(handle, "data-lost-dark");
+    run.dark(false);
+    run.act(handle, |window, cx| window.click("go-settings", cx));
+    run.shot(handle, "settings-lost-light");
+    run.dark(true);
+    run.shot(handle, "settings-lost-dark");
+    run.dark(false);
 }
 
 fn data(run: &mut Run) {
