@@ -345,10 +345,13 @@ fn a_file_that_cannot_be_made_or_opened_is_named() {
     let gone = said(FileDisk::open(&directory.path().join("gone.oxs")).err());
     assert!(gone.ends_with("gone.oxs is not there."), "{gone}");
     let opened = said(FileDisk::open(directory.path()).err());
-    assert!(
-        opened.starts_with("Could not open the project file"),
-        "{opened}"
-    );
+    // Windows refuses to open a folder as it refuses a file of another person.
+    let wanted = if cfg!(windows) {
+        "cannot be written. Check that you may change it."
+    } else {
+        "Could not open the project file"
+    };
+    assert!(opened.contains(wanted), "{opened}");
 }
 
 #[test]

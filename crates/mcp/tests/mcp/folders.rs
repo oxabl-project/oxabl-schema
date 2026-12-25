@@ -598,7 +598,14 @@ fn a_path_outside_is_never_looked_at() {
             "schema_summary",
             &json!({ "version": format!("file:{path}") }),
         );
-        assert!(refusal.contains("is outside the folders"), "{refusal}");
+        // A path from the root of no drive is refused before it is placed.
+        let placed = !cfg!(windows) || path.starts_with("//") || !path.starts_with('/');
+        let wanted = if placed {
+            "is outside the folders"
+        } else {
+            "with its drive"
+        };
+        assert!(refusal.contains(wanted), "{refusal}");
     }
     let missing = refused(
         &rig,
