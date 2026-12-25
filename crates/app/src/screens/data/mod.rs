@@ -27,7 +27,8 @@ use oxabl_schema_link::Cancel;
 
 use self::pages::Pages;
 use self::search::Search;
-use crate::session::Session;
+use crate::actions::OpenConnect;
+use crate::session::{Session, failure_parts};
 use crate::theme::Look;
 use crate::widgets::{caption, quiet};
 
@@ -449,6 +450,70 @@ fn subscribe(
     ]
 }
 
+impl DataScreen {
+    /// Why there are no rows, and the one button that brings them.
+    fn not_connected(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let session = self.session.read(cx);
+        let (title, text, button) = match &session.connection {
+            ConnectionState::Failed { message, .. } => {
+                let why = failure_parts(message).0.to_string();
+                if session.is_lost() {
+                    ("Lost the connection", why, ("Reconnect", true))
+                } else {
+                    ("Could not connect", why, ("Retry", true))
+                }
+            }
+            _ => (
+                "Not connected",
+                "Connect to a database to see its rows and search them.".to_string(),
+                ("Connect…", false),
+            ),
+        };
+        let (label, again) = button;
+        div()
+            .id("data-not-connected")
+            .test_support()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(look.grid(2))
+            .px(look.grid(6))
+            .child(
+                div()
+                    .id("data-why")
+                    .test_support()
+                    .role(Role::Heading)
+                    .aria_label(title)
+                    .text_lg()
+                    .child(title),
+            )
+            .child(
+                div()
+                    .max_w(look.grid(140))
+                    .text_center()
+                    .text_sm()
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(SharedString::from(text)),
+            )
+            .child(
+                Button::new("data-connect")
+                    .small()
+                    .outline()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if again {
+                            this.session.update(cx, |s, cx| s.reconnect(cx));
+                        } else {
+                            window.dispatch_action(Box::new(OpenConnect), cx);
+                        }
+                    })),
+            )
+    }
+}
+
 impl Render for DataScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
@@ -467,20 +532,7 @@ impl Render for DataScreen {
             return root.child(quiet("Open a project to see its data.", cx));
         }
         if !self.connected(cx) {
-            return root.child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(look.grid(2))
-                    .child(div().text_lg().child("Not connected"))
-                    .child(quiet(
-                        "Connect to a database to see its rows and search them.",
-                        cx,
-                    )),
-            );
+            return root.child(self.not_connected(cx));
         }
         let menu = self.columns_menu(cx);
         let toolbar = self.toolbar(cx);

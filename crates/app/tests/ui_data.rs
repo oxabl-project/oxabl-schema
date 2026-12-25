@@ -241,8 +241,7 @@ fn data_pages_through_a_table_copies_and_searches(cx: &mut TestAppContext) {
     });
     act(cx, handle, |window, cx| window.click("go-data", cx));
     wait_until(cx, handle, "the empty state", |window, _| {
-        window.try_find_by_label("Not connected").is_some()
-            || label(window, "data").contains("Data")
+        label(window, "data-why") == "Not connected" || label(window, "data").contains("Data")
     });
     connect(cx, &shell, &rows, &[]);
     wait_until(cx, handle, "the toolbar", |window, _| {
@@ -766,6 +765,34 @@ fn assert_named(window: &Window, place: &str) {
         let named = element.label().is_some_and(|l| !l.trim().is_empty());
         assert!(named, "{place}: {:?} has no name", element.path());
     }
+}
+
+#[gpui_kit::test]
+fn data_says_a_connection_is_lost_and_reconnects(cx: &mut TestAppContext) {
+    let world = MemoryWorld::new();
+    world.put("/work/shop.df", &std::fs::read(fixture("shop.df")).sure());
+    let rows = rows_file("ui-data-lost");
+    let (handle, shell) = open(cx, "/work/shop.df", &world);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    act(cx, handle, |window, cx| window.click("go-data", cx));
+    wait_until(cx, handle, "the empty state", |window, _| {
+        label(window, "data-why") == "Not connected"
+    });
+    connect(cx, &shell, &rows, &["--fault", "crash@MEASURE"]);
+    wait_until(cx, handle, "the toolbar", |window, _| {
+        window.try_find("data-table").is_some()
+    });
+    let client = cx.update(|cx| shell.read(cx).session().read(cx).client().clone());
+    assert!(client.call(Command::Measure).is_err());
+    wait_until(cx, handle, "the lost state", |window, _| {
+        label(window, "data-why") == "Lost the connection"
+    });
+    act(cx, handle, |window, cx| window.click("data-connect", cx));
+    wait_until(cx, handle, "the toolbar again", |window, _| {
+        window.try_find("data-table").is_some()
+    });
 }
 
 /// Ends the test with the error when a step fails.

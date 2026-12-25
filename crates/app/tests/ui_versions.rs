@@ -718,3 +718,31 @@ fn person_step(ui: &Ui, cx: &mut TestAppContext, migration: &oxabl_schema_api::M
         Ui::label_of(window, "step-explain").starts_with("Builds index Code of Item.")
     });
 }
+
+#[gpui_kit::test]
+fn a_failed_comparison_says_why_in_a_sentence_and_offers_to_retry(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    let session = ui.session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.show(
+                oxabl_schema_app::session::Show::Compare {
+                    from: VersionRef::Database,
+                    to: VersionRef::Draft,
+                },
+                cx,
+            )
+        })
+    });
+    ui.wait(cx, "the failure", |window, _| {
+        window.try_find("changes-retry").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        let said = Ui::label_of(window, "changes-failed");
+        assert!(!said.is_empty() && !said.contains('\n'), "{said:?}");
+        window.click("changes-retry", cx);
+    });
+    ui.wait(cx, "the failure again", |window, _| {
+        window.try_find("changes-retry").is_some()
+    });
+}

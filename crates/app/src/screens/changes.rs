@@ -22,7 +22,7 @@ use oxabl_schema_api::{
 };
 
 use crate::actions::{CellDown, CellFirst, CellLast, CellUp, GRID};
-use crate::session::{Session, Show};
+use crate::session::{Session, Show, failure_parts};
 use crate::theme::Look;
 use crate::widgets::history::HistoryPanel;
 use crate::widgets::version_pick::{self, OnPick};
@@ -553,6 +553,33 @@ fn newest_name(top: &ObjectChange, member: Option<&ObjectChange>) -> Option<Obje
     }
 }
 
+/// Why the comparison failed, in one sentence, and a button that runs it again.
+fn failed(message: &str, cx: &mut Context<ChangesScreen>) -> impl IntoElement + use<> {
+    let look = *Look::global(cx);
+    let (summary, _) = failure_parts(message);
+    div()
+        .id("changes-failed")
+        .test_support()
+        .role(Role::Alert)
+        .aria_label(SharedString::from(summary.to_string()))
+        .p(look.grid(4))
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(look.grid(2))
+        .text_sm()
+        .text_color(look.c(|p| p.text_muted))
+        .child(SharedString::from(summary.to_string()))
+        .child(
+            Button::new("changes-retry")
+                .small()
+                .outline()
+                .label("Retry")
+                .accessibility_label("Compare again")
+                .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
+        )
+}
+
 /// A rename as words with an arrow drawn between the names, since the arrow
 /// of the text font is too small to read.
 fn rename_words(lead: &str, old: &str, new: &str, look: &Look) -> impl IntoElement + use<> {
@@ -937,7 +964,7 @@ impl ChangesScreen {
         .flex_1()
         .p(look.grid(1));
         let empty = match (&self.failure, &self.changes) {
-            (Some(failure), _) => Some(failure.clone()),
+            (Some(_), _) => None,
             (None, Some(_)) if self.rows.is_empty() && !self.filter_text.is_empty() => {
                 Some("Nothing matches.".to_string())
             }
@@ -972,6 +999,7 @@ impl ChangesScreen {
                 ),
             )
             .children(empty.map(|text| quiet(text, cx)))
+            .children(self.failure.as_deref().map(|message| failed(message, cx)))
             .child(list)
             .into_any_element()
     }
