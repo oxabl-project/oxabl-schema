@@ -19,7 +19,8 @@ pub trait Disk: Send {
     fn truncate(&mut self, len: u64) -> Result<(), StoreError>;
     /// Puts `bytes` in place of the whole file at once, durably.
     fn replace(&mut self, bytes: &[u8]) -> Result<(), StoreError>;
-    /// Keeps other processes out, or fails with [`StoreError::Locked`].
+    /// Keeps other processes out, or fails with [`StoreError::Locked`]. A lock that this disk
+    /// holds already stays: Windows refuses a second one, also to its holder.
     fn lock(&mut self) -> Result<(), StoreError>;
 }
 
@@ -29,6 +30,7 @@ pub struct FileDisk {
     file: File,
     path: PathBuf,
     len: u64,
+    locked: bool,
 }
 
 impl FileDisk {
@@ -52,6 +54,7 @@ impl FileDisk {
             file,
             path: path.to_path_buf(),
             len: 0,
+            locked: false,
         })
     }
 
@@ -79,6 +82,7 @@ impl FileDisk {
             file,
             path: path.to_path_buf(),
             len,
+            locked: false,
         })
     }
 
@@ -143,12 +147,17 @@ impl Disk for FileDisk {
             .map_err(|error| io_error("Could not compact the project file", &error))?;
         sync_directory(&self.path)?;
         self.file = file;
+        self.locked = true;
         self.len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         Ok(())
     }
 
     fn lock(&mut self) -> Result<(), StoreError> {
+        if self.locked {
+            return Ok(());
+        }
         lock(&self.file)?;
+        self.locked = true;
         match std::fs::remove_file(self.temporary_path()) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(io_error(
                 "Could not remove an unfinished compaction",
