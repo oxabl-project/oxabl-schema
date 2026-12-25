@@ -862,7 +862,7 @@ fn serves_many_clients_and_survives_those_that_go_away() {
             });
         }
     });
-    let idle = hold_idle_connections(&host, 16);
+    let idle = hold_idle_connections(&served, &host, 16);
     let deadline = Instant::now() + Duration::from_secs(10);
     while raw_post(&served, &list).status != 503 {
         assert!(
@@ -877,24 +877,25 @@ fn serves_many_clients_and_survives_those_that_go_away() {
 
 /// Opens connections that the server keeps. A connection that the server refuses because
 /// an earlier one still closes is replaced.
-fn hold_idle_connections(host: &str, count: usize) -> Vec<TcpStream> {
+fn hold_idle_connections(served: &Served, host: &str, count: usize) -> Vec<TcpStream> {
     let deadline = Instant::now() + Duration::from_secs(30);
+    let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\nAuthorization: {}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{ping}",
+        bearer(served),
+        ping.len()
+    );
     let mut held = Vec::with_capacity(count);
     while held.len() < count {
         assert!(Instant::now() < deadline, "the server kept too few");
         let mut stream = TcpStream::connect(host).must("an idle connection");
         stream
-            .set_read_timeout(Some(Duration::from_millis(200)))
+            .set_read_timeout(Some(Duration::from_secs(5)))
             .must("a timeout");
-        let mut byte = [0_u8; 1];
-        let refused = match stream.read(&mut byte) {
-            Ok(_) => true,
-            Err(error) => !matches!(
-                error.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-            ),
-        };
-        if !refused {
+        stream.write_all(request.as_bytes()).ok();
+        let mut start = [0_u8; 12];
+        if stream.read_exact(&mut start).is_ok() && start == *b"HTTP/1.1 200" {
             held.push(stream);
         }
     }

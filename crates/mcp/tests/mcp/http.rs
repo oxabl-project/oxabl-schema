@@ -610,22 +610,20 @@ fn a_request_in_pieces_is_put_together() {
 /// earlier one still closes is replaced.
 fn hold_idle_connections(host: &str, count: usize) -> Vec<TcpStream> {
     let deadline = Instant::now() + Duration::from_secs(30);
+    let bearer = format!("Bearer {TOKEN}");
+    let authorized = [("Host", host), JSON, ("Authorization", bearer.as_str())];
+    let request = post_bytes("/mcp", &authorized, PING);
+    let kept = String::from_utf8_lossy(&request).replace("Connection: close\r\n", "");
     let mut held = Vec::with_capacity(count);
     while held.len() < count {
         assert!(Instant::now() < deadline, "the server kept too few");
         let mut stream = TcpStream::connect(host).must("an idle connection");
         stream
-            .set_read_timeout(Some(Duration::from_millis(200)))
+            .set_read_timeout(Some(Duration::from_secs(5)))
             .must("a timeout");
-        let mut byte = [0_u8; 1];
-        let refused = match stream.read(&mut byte) {
-            Ok(_) => true,
-            Err(error) => !matches!(
-                error.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-            ),
-        };
-        if !refused {
+        stream.write_all(kept.as_bytes()).ok();
+        let mut start = [0_u8; 12];
+        if stream.read_exact(&mut start).is_ok() && start == *b"HTTP/1.1 200" {
             held.push(stream);
         }
     }
@@ -671,6 +669,27 @@ fn serves_sixteen_clients_and_turns_the_next_one_away() {
     );
     drop(idle);
     wait_for_service(&rig);
+}
+
+#[test]
+fn clients_without_the_token_keep_no_place_from_one_with_it() {
+    let rig = shop(NONE);
+    let connect = || {
+        let stream = TcpStream::connect(&rig.host).must("a connection");
+        let wait = Some(Duration::from_secs(9));
+        stream.set_read_timeout(wait).must("a timeout");
+        stream
+    };
+    let strangers: Vec<TcpStream> = (0..3 * CONNECTIONS_MAX).map(|_| connect()).collect();
+    for _ in 0..5 {
+        assert_eq!(rig.post(&[], PING).status, 200);
+    }
+    drop(strangers);
+    let mut quiet = connect();
+    let started = Instant::now();
+    let mut byte = [0_u8; 1];
+    assert_eq!(quiet.read(&mut byte).must("an end"), 0);
+    assert!(started.elapsed() < Duration::from_secs(8));
 }
 
 #[test]
