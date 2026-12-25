@@ -29,7 +29,10 @@ type Key = (ObjectKind, String, String);
 /// An attribute is kept when the text of its object in `kept` has its keyword. The value that
 /// a database holds when none is set, `"*"` for a `CAN-` attribute, is not counted.
 pub(crate) fn not_kept(text: &str, kept: &str) -> Vec<NotKept> {
-    if text.len() > DF_BYTES_MAX || scan::all_held(text, kept) == Some(true) {
+    if text.len() > DF_BYTES_MAX {
+        return Vec::new();
+    }
+    if scan::all_held(text, kept) == Some(true) {
         return Vec::new();
     }
     listed(text, kept)

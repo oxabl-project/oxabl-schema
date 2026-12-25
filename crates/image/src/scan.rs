@@ -86,6 +86,8 @@ const KINDS: [ObjectKind; 4] = [
     ObjectKind::Sequence,
 ];
 const NAMES_MAX: usize = 2;
+/// The start of a line where a long text is cut into pieces.
+const CUT: &[u8] = b"\nADD ";
 const PIECES_MAX: usize = 8;
 /// The fewest bytes of a piece that a thread of its own reads.
 const PIECE_BYTES_MIN: usize = 1024 * 1024;
@@ -189,62 +191,65 @@ impl<'t> Tokens<'t> {
     }
 }
 
+impl<'t> Tokens<'t> {
+    /// Reads past one token or one run of what is not a token, and says which token it was.
+    fn step(&mut self, byte: u8) -> Option<Kind> {
+        let start = self.position;
+        match byte {
+            b'\n' => {
+                self.position += 1;
+                self.at_line_start = true;
+                None
+            }
+            b'#' => {
+                self.skip_while(|byte| byte != b'\n');
+                self.comment = true;
+                None
+            }
+            b'/' if self.text.as_bytes().get(start + 1) == Some(&b'*') => {
+                self.block_comment();
+                self.comment = true;
+                None
+            }
+            b'"' => {
+                self.at_line_start = false;
+                self.quoted();
+                Some(Kind::Quoted)
+            }
+            b'@' | b'.' | b'(' | b')' | b'=' | b',' => {
+                self.position += 1;
+                Some(match byte {
+                    b'@' => Kind::Annotation,
+                    b'.' => Kind::Dot,
+                    _ => Kind::Other,
+                })
+            }
+            _ => {
+                self.skip_while(|byte| !b" \t\r\n\"'()=,.#".contains(&byte));
+                if self.position == start {
+                    self.position += 1;
+                    return None;
+                }
+                Some(Kind::Word)
+            }
+        }
+    }
+}
+
 impl<'t> Iterator for Tokens<'t> {
     type Item = Token<'t>;
 
     fn next(&mut self) -> Option<Token<'t>> {
         let bytes = self.text.as_bytes();
-        while let Some(&byte) = bytes.get(self.position) {
+        for _ in 0..bytes.len() {
             let start = self.position;
+            let byte = *bytes.get(start)?;
             let line_start = self.at_line_start;
-            let kind = match byte {
-                b' ' | b'\t' | b'\r' => {
-                    self.skip_while(|byte| matches!(byte, b' ' | b'\t' | b'\r'));
-                    continue;
-                }
-                b'\n' => {
-                    self.position += 1;
-                    self.at_line_start = true;
-                    continue;
-                }
-                b'#' => {
-                    self.skip_while(|byte| byte != b'\n');
-                    self.comment = true;
-                    continue;
-                }
-                b'/' if bytes.get(start + 1) == Some(&b'*') => {
-                    self.block_comment();
-                    self.comment = true;
-                    continue;
-                }
-                b'"' => {
-                    self.at_line_start = false;
-                    self.quoted();
-                    Kind::Quoted
-                }
-                b'@' => {
-                    self.position += 1;
-                    self.skip_while(|byte| byte.is_ascii_alphanumeric() || b"._".contains(&byte));
-                    Kind::Annotation
-                }
-                b'.' => {
-                    self.position += 1;
-                    Kind::Dot
-                }
-                b'(' | b')' | b'=' | b',' => {
-                    self.position += 1;
-                    Kind::Other
-                }
-                _ => {
-                    self.skip_while(|byte| !b" \t\r\n\"'()=,.#".contains(&byte));
-                    if self.position == start {
-                        self.position += 1;
-                        continue;
-                    }
-                    Kind::Word
-                }
+            let kind = self.step(byte);
+            assert!(self.position > start, "each step takes a byte");
+            let Some(kind) = kind else {
+                continue;
             };
-            assert!(self.position > start, "a token takes a byte");
             if kind != Kind::Quoted {
                 self.at_line_start = false;
             }
@@ -297,19 +302,15 @@ struct Attribute {
 }
 
 impl<'t> Directive<'t> {
-    fn start(token: Token<'t>, reading: Reading) -> Directive<'t> {
-        let verb = token.kind == Kind::Word && token.line_start;
-        let verb = verb.then(|| {
-            VERBS
-                .iter()
-                .position(|v| token.text.eq_ignore_ascii_case(v))
-        });
-        let step = match verb.flatten() {
+    /// A directive that starts with the verb `verb` of [`VERBS`], or none when it starts with
+    /// something else.
+    fn start(verb: Option<usize>, reading: Reading) -> Directive<'t> {
+        let step = match verb {
             Some(_) => Step::Modifiers,
             None => Step::Ignored,
         };
         Directive {
-            add_or_update: matches!(verb.flatten(), Some(0 | 1)),
+            add_or_update: matches!(verb, Some(0 | 1)),
             kind: ObjectKind::Unknown,
             step,
             names: [""; NAMES_MAX],
@@ -415,7 +416,7 @@ impl<'t> Directive<'t> {
     /// keywords.
     fn finish(mut self) -> Option<(Key<'t>, Keywords)> {
         self.close();
-        if !self.add_or_update || self.step == Step::Ignored || self.step == Step::Modifiers {
+        if !self.add_or_update {
             return None;
         }
         let owned = matches!(self.kind, ObjectKind::Field | ObjectKind::Index);
@@ -453,22 +454,22 @@ fn objects(text: &str, reading: Reading) -> Option<Piece<'_>> {
     let mut directive: Option<Directive> = None;
     let mut tokens = Tokens::new(text);
     for token in tokens.by_ref() {
-        let starts = match token.kind {
+        match token.kind {
             Kind::Annotation => return None,
             Kind::Dot if token.line_start => {
                 piece.trailer = true;
                 break;
             }
-            Kind::Word => token.line_start && is_verb(token.text),
-            Kind::Dot | Kind::Quoted | Kind::Other => false,
-        };
-        match &mut directive {
-            Some(current) if !starts => current.feed(token),
-            _ => {
+            _ => {}
+        }
+        let verb = (token.kind == Kind::Word && token.line_start).then(|| verb_of(token.text));
+        match (&mut directive, verb.flatten()) {
+            (Some(current), None) => current.feed(token),
+            (_, verb) => {
                 piece
                     .objects
                     .extend(directive.take().and_then(Directive::finish));
-                directive = Some(Directive::start(token, reading));
+                directive = Some(Directive::start(verb, reading));
             }
         }
     }
@@ -477,8 +478,11 @@ fn objects(text: &str, reading: Reading) -> Option<Piece<'_>> {
     Some(piece)
 }
 
-fn is_verb(word: &str) -> bool {
-    VERBS.iter().any(|verb| word.eq_ignore_ascii_case(verb))
+/// The place in [`VERBS`] of a word that starts a directive.
+fn verb_of(word: &str) -> Option<usize> {
+    VERBS
+        .iter()
+        .position(|verb| word.eq_ignore_ascii_case(verb))
 }
 
 /// The text cut before lines that start with a verb, in pieces of about the same size.
@@ -495,10 +499,8 @@ fn pieces(text: &str) -> Vec<&str> {
         let Some(cut) = verb_line_after(text, target) else {
             break;
         };
-        assert!(
-            text.as_bytes().get(cut - 1) == Some(&b'\n') && starts_with_verb(text, cut),
-            "a piece starts a line with a verb"
-        );
+        let line = text.as_bytes().get(cut - 1..cut - 1 + CUT.len());
+        assert!(line == Some(CUT), "a piece starts a line with a verb");
         pieces.push(text.get(start..cut).unwrap_or_default());
         start = cut;
     }
@@ -506,25 +508,11 @@ fn pieces(text: &str) -> Vec<&str> {
     pieces
 }
 
-/// The first position after `from` that follows a line feed and starts with a verb.
+/// The first line after `from` that starts with `ADD `, where a piece of a long text may start.
 fn verb_line_after(text: &str, from: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let feeds = bytes.get(from..)?.iter().enumerate();
-    let mut starts = feeds
-        .filter(|(_, byte)| **byte == b'\n')
-        .map(|(at, _)| from + at + 1);
-    starts.find(|&at| starts_with_verb(text, at))
-}
-
-/// Whether the line at `at` starts with a verb and a space.
-fn starts_with_verb(text: &str, at: usize) -> bool {
-    let rest = text.as_bytes().get(at..).unwrap_or_default();
-    let word = rest
-        .iter()
-        .take_while(|byte| byte.is_ascii_alphabetic())
-        .count();
-    let verb = std::str::from_utf8(&rest[..word]).is_ok_and(is_verb);
-    verb && rest.get(word) == Some(&b' ')
+    let rest = text.as_bytes().get(from..)?;
+    let at = rest.windows(CUT.len()).position(|bytes| bytes == CUT)?;
+    Some(from + at + 1)
 }
 
 /// The objects of `text`, read in pieces at the same time, with the answer of a reading of the
@@ -649,10 +637,11 @@ mod tests {
     const SPORTS: &str = include_str!("../tests/fixtures/sp2k.df");
     const FINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/findings/df");
     const TABLE: &str = "ADD TABLE \"Customer\"\n";
+    const FIELD: &str = "UPDATE FIELD \"Name\" OF \"Customer\"";
 
-    /// Whether the reading of this file says "all held" when the full reading lists nothing.
-    /// With `exact`, it must say so every time; without, it may also send the text to the full
-    /// reading, for a text with an annotation or a value that says nothing.
+    /// Whether the full reading lists nothing, after a check that the reading of this file says
+    /// the same. Without `exact`, it may also send the text to the full reading, as for a text
+    /// with an annotation.
     fn agrees(text: &str, exact: bool) -> bool {
         let Ok(loaded) = Image::from_df(text) else {
             panic!("the text is in the limits")
@@ -672,8 +661,14 @@ mod tests {
         SPORTS.replace("  BUFFER-POOL \"Alternate\"\n", "")
     }
 
+    /// The sample with `insert` among the attributes of the table Customer.
     fn after_table(insert: &str) -> String {
         sports().replacen(TABLE, &format!("{TABLE}{insert}"), 1)
+    }
+
+    /// The sample with directives of `insert` before the sequences.
+    fn before_sequences(insert: &str) -> String {
+        sports().replacen("ADD SEQUENCE", &format!("{insert}ADD SEQUENCE"), 1)
     }
 
     #[test]
@@ -684,10 +679,8 @@ mod tests {
             panic!("the sample loads")
         };
         assert!(agrees(&loaded.image.to_df(), true));
-        assert!(agrees(
-            &sports().replace(TABLE, "\u{feff}ADD TABLE \"Customer\"\n"),
-            true
-        ));
+        let marked = sports().replace(TABLE, "\u{feff}ADD TABLE \"Customer\"\n");
+        assert!(agrees(&marked, true));
     }
 
     #[test]
@@ -700,8 +693,10 @@ mod tests {
             "  /* a\ncomment */ CAN-WRITE \"x\"\n",
             "  # a comment\n  LABEL-SA \"R\"\n",
             "  LABEL \"a \"\"quoted\"\" word\" VALMSG-SA \"R\"\n",
-            "  VALMSG-SA a/b\n",
+            "  LABEL a/b VALMSG-SA \"R\"\n",
             "  LABEL-SA \"*\"\n",
+            "  CAN-READ \"*\" ,\n",
+            "  LABEL \"x\" ADD\n  CAN-WRITE \"y\"\n",
         ] {
             assert!(!agrees(&after_table(insert), true), "{insert}");
         }
@@ -711,33 +706,49 @@ mod tests {
         let index = "ADD INDEX \"Name\" ON \"Customer\" \n";
         let text = sports().replacen(index, &format!("{index}  BUFFER-POOL \"Alternate\"\n"), 1);
         assert!(!agrees(&text, true));
-        for added in [
-            "UPDATE TABLE \"customer\"\n  CAN-READ \"x\"\n\n",
+        for insert in [
+            "UPDATE TABLE \"customer\"\n  CAN-READ \"x\"\n\n".to_string(),
             "ADD UNIQUE INDEX \"ByCity\" ON \"Customer\"\n  AREA \"Schema Area\"\n  \
-             BUFFER-POOL \"Alternate\"\n  INDEX-FIELD \"City\" ASCENDING\n\n",
+             BUFFER-POOL \"Alternate\"\n  INDEX-FIELD \"City\" ASCENDING\n\n"
+                .to_string(),
+            format!("{FIELD} TO \"Other\"\n  NOT-CASE-SENSITIVE\n\n"),
         ] {
-            let text = sports().replacen("ADD SEQUENCE", &format!("{added}ADD SEQUENCE"), 1);
-            assert!(!agrees(&text, true), "{added}");
+            assert!(!agrees(&before_sequences(&insert), true), "{insert}");
         }
+        let later = "UPDATE TABLE \"Customer\"\n  CAN-READ \"x\"\n\n";
+        let dotted = after_table("  LABEL x.y\n").replacen(
+            "ADD SEQUENCE",
+            &format!("{later}ADD SEQUENCE"),
+            1,
+        );
+        assert!(!agrees(&dotted, true));
     }
 
     /// Texts that a load reads in a way of its own, where only the same rules give the same
     /// answer.
     #[test]
     fn odd_texts_agree() {
-        let field = "UPDATE FIELD \"Name\" OF \"Customer\"";
         for insert in [
-            format!("  DESCRIPTION \"a\nb\" {field} LABEL-SA \"x\"\n"),
-            format!("  /* a\nb */ {field} LABEL-SA \"x\"\n"),
-            format!("{field} AS NOT-CASE-SENSITIVE\n\n"),
-            format!("{field} TYPE NOT-CASE-SENSITIVE\n\n"),
-            format!("{field} OF NOT-CASE-SENSITIVE\n\n"),
-            format!("{field}\n  CAN-WRITE \"admin\"\n  CAN-WRITE \"*\"\n\n"),
+            format!("  DESCRIPTION \"a\nb\" {FIELD} LABEL-SA \"x\"\n"),
+            format!("  /* a\nb */ {FIELD} LABEL-SA \"x\"\n"),
+            "  /* @ */ LABEL \"x\"\n".to_string(),
+        ] {
+            agrees(&after_table(&insert), true);
+        }
+        for insert in [
+            format!("{FIELD} AS NOT-CASE-SENSITIVE\n\n"),
+            format!("{FIELD} TYPE NOT-CASE-SENSITIVE\n\n"),
+            format!("{FIELD} OF NOT-CASE-SENSITIVE\n\n"),
+            format!("{FIELD}\n  CAN-WRITE \"admin\"\n  CAN-WRITE \"*\"\n\n"),
+            "UPDATE FIELD \"Name\" OF Customer\n  NOT-CASE-SENSITIVE\n\n".to_string(),
+            "UPDATE TABLE Customer\n  CAN-WRITE \"x\"\n\n".to_string(),
+            "CHANGE TABLE \"Customer\"\n  CAN-WRITE \"x\"\n\n".to_string(),
+            "RENAME FIELD \"Name\" OF \"Customer\" TO \"Other\"\n\n".to_string(),
             "ADD TABLE\n\n".to_string(),
             "ADD FIELD \"Lone\"\n  NOT-CASE-SENSITIVE\n\n".to_string(),
             "ADD\n\n".to_string(),
         ] {
-            agrees(&after_table(&insert), true);
+            agrees(&before_sequences(&insert), true);
         }
     }
 
@@ -763,7 +774,7 @@ mod tests {
             assert!(!agrees(&after_table(insert), true), "{insert}");
         }
         agrees(&after_table("  LABEL 'x'\n"), true);
-        let late = "ADD TABLE \"Late\"\n  CAN-WRITE \"x\"\n";
+        let late = "UPDATE TABLE \"Customer\"\n  CAN-WRITE \"x\"\n";
         let ended = sports().replacen(".\nPSC", &format!(".\n{late}.\nPSC"), 1);
         assert!(agrees(&ended, true));
         let text = sports();
@@ -780,27 +791,46 @@ mod tests {
         assert_eq!(kept.map(|kept| all_held(&text, &kept)), Ok(None));
     }
 
-    /// A text that is read in pieces at the same time: a schema of many tables, with a string of
-    /// many lines across the cuts.
+    /// Tables whose attributes differ from one to the next, so that a key that finds another
+    /// object finds other keywords.
+    fn tables(from: usize, count: usize) -> String {
+        (from..from + count)
+            .map(|number| {
+                let said = if number % 2 == 0 {
+                    "LABEL"
+                } else {
+                    "DESCRIPTION"
+                };
+                let help = if number % 3 == 0 {
+                    "HELP"
+                } else {
+                    "COLUMN-LABEL"
+                };
+                format!(
+                    "ADD TABLE \"t{number}\"\n  AREA \"Schema Area\"\n  {said} \"t\"\n  \
+                     DUMP-NAME \"t{number}\"\n\nADD FIELD \"f\" OF \"t{number}\" AS character\n  \
+                     FORMAT \"x(8)\"\n  INITIAL \"\"\n  POSITION 2\n  {help} \"h\"\n  ORDER 10\n\n"
+                )
+            })
+            .collect()
+    }
+
+    /// A text that is read in pieces at the same time: a schema of many tables, and a string
+    /// and a comment of many lines across the cuts.
     #[test]
     fn a_long_text_read_in_pieces_agrees() {
-        let tables = |from: usize, count: usize| -> String {
-            (from..from + count)
-                .map(|number| {
-                    format!(
-                        "ADD TABLE \"t{number}\"\n  AREA \"Schema Area\"\n  DUMP-NAME \"t{number}\"\n\n\
-                         ADD FIELD \"f\" OF \"t{number}\" AS character\n  FORMAT \"x(8)\"\n  \
-                         INITIAL \"\"\n  POSITION 2\n  ORDER 10\n\n"
-                    )
-                })
-                .collect()
-        };
-        let plain = tables(0, 20_000);
+        let plain = tables(0, 16_000);
         assert!(plain.len() > 2 * super::PIECE_BYTES_MIN);
         assert!(agrees(&plain, true));
-        let late = format!("{plain}UPDATE TABLE \"t19999\"\n  CAN-DUMP \"x\"\n");
+        let late = format!("{plain}UPDATE TABLE \"t15999\"\n  CAN-DUMP \"x\"\n");
         assert!(!agrees(&late, true));
-        let fake = "\nADD TABLE \"\"t5\"\"\n  CAN-WRITE \"\"x\"\"".repeat(60_000);
+        let ended = format!(
+            "{}.\nADD TABLE \"t3\"\n  CAN-DUMP \"x\"\n{}",
+            tables(0, 10),
+            tables(10, 16_000)
+        );
+        assert!(agrees(&ended, true));
+        let fake = "\nADD TABLE \"\"t5\"\"\n  CAN-WRITE \"\"x\"\"".repeat(80_000);
         let across = format!(
             "{}  DESCRIPTION \"{fake}\"\n\n{}",
             tables(0, 10),
@@ -808,8 +838,9 @@ mod tests {
         );
         assert!(across.len() > 2 * super::PIECE_BYTES_MIN);
         assert!(agrees(&across, true));
-        let fake = "\nADD TABLE \"t5\"\n  CAN-WRITE \"x\"".repeat(60_000);
+        let fake = "\nADD TABLE \"t5\"\n  CAN-WRITE \"x\"".repeat(80_000);
         let across = format!("{}/*{fake}\n*/\n{}", tables(0, 10), tables(10, 10));
+        assert!(across.len() > 2 * super::PIECE_BYTES_MIN);
         assert!(agrees(&across, true));
     }
 
