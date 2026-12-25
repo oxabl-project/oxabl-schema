@@ -11,7 +11,7 @@ Here you start a project, open one again, or bring a newer `.df` file into it. A
 1. On the start screen, choose **New from .df**, or press `Ctrl+N`.
 2. Pick the file.
 
-The app makes the project next to the file, with the same name and the ending `.oxs`. If that file is already there, the app says so: open it with **Open** instead.
+The app makes the project next to the file, with the same name and the ending `.oxs`. If that file is already there, the app asks. **Open and load** opens the project and puts the new file in its working copy, so you see what changed. **Only open** leaves the working copy as it is.
 
 The app keeps the code page that the file names, so a file that you export later has the same code page.
 

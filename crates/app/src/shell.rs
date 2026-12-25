@@ -206,6 +206,9 @@ impl Shell {
                 }
                 window.push_notification(note, cx);
             }
+            SessionEvent::Exists { path, df } => {
+                ask_existing(window, cx, self.session.clone(), path.clone(), df.clone());
+            }
             SessionEvent::FailedRetry(failure, command) => {
                 let (summary, _) = failure_parts(&failure.message);
                 self.alert = SharedString::from(summary.to_string());
@@ -1611,6 +1614,62 @@ fn give_up_text(applying: bool, leave: &str) -> &'static str {
             "Your changes could not be saved. Export the working copy as a .df file first, or go on and lose them."
         }
     }
+}
+
+/// Asks what to do with a `.df` file whose project was made before.
+fn ask_existing(
+    window: &mut Window,
+    cx: &mut App,
+    session: Entity<Session>,
+    path: String,
+    df: String,
+) {
+    let name = |path: &str| {
+        let name = Path::new(path).file_name();
+        name.map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
+    };
+    let title = format!("{} is already there", name(&path));
+    let text = SharedString::from(format!("Load {} into its working copy?", name(&df)));
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let look = *Look::global(cx);
+        let (to_open, to_load) = (session.clone(), session.clone());
+        let (open_path, path, df) = (path.clone(), path.clone(), df.clone());
+        let open = Button::new("existing-open").label("Only open").on_click(
+            move |_, window: &mut Window, cx: &mut App| {
+                to_open.update(cx, |session, cx| session.open(open_path.clone(), cx));
+                window.close_dialog(cx);
+            },
+        );
+        dialog
+            .title(title.clone())
+            .w(look.grid(120))
+            .child(
+                div()
+                    .id("existing-text")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .text_sm()
+                    .child(text.clone()),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| b.label("Cancel").ghost()))
+                    .child(open)
+                    .child(
+                        DialogAction::new().child(
+                            Button::new("existing-load")
+                                .label("Open and load")
+                                .primary(),
+                        ),
+                    ),
+            )
+            .on_ok(move |_, _, cx| {
+                to_load.update(cx, |session, cx| {
+                    session.open_with(path.clone(), df.clone(), cx);
+                });
+                true
+            })
+    });
 }
 
 /// Asks before the working copy that could not be saved is lost. **Leave**

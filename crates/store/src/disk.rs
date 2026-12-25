@@ -53,13 +53,14 @@ pub struct FileDisk {
 impl FileDisk {
     /// # Errors
     ///
-    /// [`StoreError::Io`] when the file is there already or cannot be made.
+    /// [`StoreError::Exists`] when the file is there already, and [`StoreError::Io`] when it
+    /// cannot be made.
     pub fn create(path: &Path) -> Result<FileDisk, StoreError> {
         let mut options = options();
         options.create_new(true);
         let file = open_shared(&options, path).map_err(|error| match error {
             Opened::Io(error) if error.kind() == ErrorKind::AlreadyExists => {
-                StoreError::Io(format!("{} is already there.", path.display()))
+                StoreError::Exists(path.display().to_string())
             }
             Opened::Io(error) => io_error("Could not make the project file", &error),
             Opened::Locked => StoreError::Locked,

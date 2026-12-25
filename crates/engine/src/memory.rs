@@ -63,10 +63,7 @@ impl Shelf for MemoryShelf {
     fn create(&self, path: &Path) -> Result<Box<dyn Store>, StoreError> {
         let mut files = lock(&self.files);
         if files.contains_key(path) {
-            return Err(StoreError::Io(format!(
-                "{} is already there.",
-                path.display()
-            )));
+            return Err(StoreError::Exists(path.display().to_string()));
         }
         let file = Arc::new(Mutex::new(File::default()));
         files.insert(path.to_path_buf(), Arc::clone(&file));

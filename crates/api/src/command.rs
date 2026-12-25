@@ -258,6 +258,8 @@ pub enum FailureKind {
     NotConnected,
     /// The connection is read-only, or `confirm` is not the name.
     Refused,
+    /// A file is where a new project would go.
+    Exists,
     Storage,
     Database,
     Cancelled,

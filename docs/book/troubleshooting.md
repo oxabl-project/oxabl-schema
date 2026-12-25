@@ -6,6 +6,14 @@ order: 25
 
 Here you find what to check when something does not work.
 
+## The window stays black
+
+On Ubuntu 22.04 with no graphics card, such as a virtual machine, the graphics driver for software rendering can fail. Start the app with OpenGL instead:
+
+```sh
+VK_ICD_FILENAMES=/nonexistent oxabl-schema
+```
+
 ## A project will not open
 
 - **The project is open in another window.** Close it there, or stop the `oxabl-schema serve` that has it, then open it again.

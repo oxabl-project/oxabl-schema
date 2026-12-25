@@ -120,6 +120,11 @@ pub enum SessionEvent {
     Closed,
     Changed,
     Committed(VersionId),
+    /// A new project from `df` would replace the project file at `path`.
+    Exists {
+        path: String,
+        df: String,
+    },
     Show(Show),
     /// Text for a screen reader, such as the result of a search.
     Announce(String),
@@ -503,8 +508,26 @@ impl Session {
 
     /// Makes a project beside `df`, or at `path` when there is no file to import.
     pub fn create(&mut self, path: String, df: Option<String>, cx: &mut Context<Self>) {
-        self.send(Command::CreateProject { path, df }, cx, |this, _, cx| {
+        let command = Command::CreateProject {
+            path: path.clone(),
+            df: df.clone(),
+        };
+        self.try_send(command, cx, move |this, result, cx| match (result, df) {
+            (Ok(_), _) => this.opened(cx),
+            (Err(failure), Some(df)) if failure.kind == FailureKind::Exists => {
+                cx.emit(SessionEvent::Exists { path, df });
+            }
+            (Err(failure), _) => cx.emit(SessionEvent::Failed(failure)),
+        });
+    }
+
+    /// Opens the project at `path` and puts the schema of `df` in its working copy.
+    pub fn open_with(&mut self, path: String, df: String, cx: &mut Context<Self>) {
+        self.send(Command::OpenProject { path }, cx, |this, _, cx| {
             this.opened(cx);
+            this.send(Command::ImportDf { path: df }, cx, |this, _, cx| {
+                this.refresh(cx);
+            });
         });
     }
 
