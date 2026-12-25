@@ -54,6 +54,14 @@ impl SchemaSide {
         ))
     }
 
+    /// Whether `later` is `earlier` or a version after it.
+    pub fn reaches(&self, earlier: Option<VersionId>, later: Option<VersionId>) -> bool {
+        match later {
+            None => earlier.is_none(),
+            Some(later) => matches!(self.chain(earlier, later), Ok(Some(_))),
+        }
+    }
+
     /// The migration of each version from `from` to `to`, and why they must
     /// not run, if they must not.
     pub fn legs(
@@ -61,7 +69,7 @@ impl SchemaSide {
         from: Option<VersionId>,
         to: VersionId,
     ) -> Result<(Vec<Leg>, Option<String>), Failure> {
-        let steps = self.chain(from, to)?.unwrap_or_else(|| vec![(to, from)]);
+        let steps = self.chain(from, to)?.ok_or_else(|| backward(from, to))?;
         let mut legs = Vec::with_capacity(steps.len());
         let mut problem = None;
         for (version, before) in steps {
@@ -111,14 +119,28 @@ impl SchemaSide {
     }
 }
 
+/// A run from `from` to a version that does not follow it, which would run
+/// a migration backward that nobody reviewed.
+fn backward(from: Option<VersionId>, to: VersionId) -> Failure {
+    let at = from.map_or_else(
+        || "the empty schema".to_string(),
+        |id| format!("version {}", id.0),
+    );
+    Failure::new(
+        FailureKind::Refused,
+        format!(
+            "Version {} does not follow {at}, where the database is. To go back, make a new version with the schema you want, review its migration, and apply it.",
+            to.0
+        ),
+    )
+}
+
 /// Why the migration of a version must not run. A plan that a person did not
 /// save must not lose data.
 fn gate(leg: &Leg, saved: bool) -> Option<String> {
     let version = leg.version.0;
     if let Some(blocker) = leg.migration.blockers.first() {
-        return Some(format!(
-            "Version {version}: a .df file cannot make this change: {blocker}."
-        ));
+        return Some(format!("Version {version} cannot run: {blocker}."));
     }
     let loss = leg
         .migration

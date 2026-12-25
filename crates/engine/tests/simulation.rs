@@ -1,10 +1,12 @@
 //! A seeded run of random commands over a world, a shelf and a database that
-//! fail at random, checked against a simple model.
+//! fail at random, checked against a simple model. The project files lie on a
+//! simulated disk that fills up and fails to sync.
 //!
 //! `OXS_SEED` runs one seed, `OXS_SEEDS` runs that many, `OXS_STEPS` sets the
 //! commands of each run.
 
 mod common;
+mod simulation_disk;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,6 +22,7 @@ use oxabl_schema_engine::{Engine, MemoryShelf, Parts, codepage};
 use oxabl_schema_image::Image;
 use oxabl_schema_link::{Cancel, Dialer, Link, LinkError, Storage};
 use oxabl_schema_store::{NewVersion, Shelf, Store, StoreError, StoredMigration};
+use simulation_disk::DiskShelf;
 
 const SPORTS: &str = include_str!("../../image/tests/fixtures/sp2k.df");
 const PROJECT: &str = "sim.oxs";
@@ -44,7 +47,7 @@ fn roll(dice: &Dice, per_mille: u64) -> bool {
 }
 
 struct FaultyShelf {
-    inner: MemoryShelf,
+    inner: DiskShelf,
     dice: Dice,
 }
 
@@ -378,6 +381,13 @@ struct Model {
     revision: u64,
     /// The version whose apply stopped in the middle.
     stopped: Option<VersionId>,
+    /// The working copy as the project file has it.
+    saved: Vec<u8>,
+    /// The working copy that the person gave up: a close of it goes on even
+    /// when it cannot be saved.
+    agreed: Option<Vec<u8>>,
+    /// Whether the working copy of the closed project may be lost.
+    lost: bool,
 }
 
 struct Sim {
@@ -388,7 +398,7 @@ struct Sim {
     database: Arc<Mutex<Image>>,
     names: Vec<(String, Vec<String>)>,
     dice: Dice,
-    shelf: MemoryShelf,
+    shelf: DiskShelf,
 }
 
 fn sports() -> Image {
@@ -404,7 +414,7 @@ impl Sim {
             armed: false,
         }));
         let database = Arc::new(Mutex::new(sports()));
-        let shelf = MemoryShelf::new();
+        let shelf = DiskShelf::new(&dice);
         let parts = Parts {
             world: Box::new(world.clone()),
             shelf: Box::new(FaultyShelf {
@@ -460,6 +470,7 @@ impl Sim {
         self.run(create).must();
         self.model.open = true;
         self.model.draft = self.draft();
+        self.model.saved = self.model.draft.clone();
         self.model.versions.push(self.model.draft.clone());
         self.refresh_names();
     }
@@ -660,6 +671,8 @@ impl Sim {
                     "a commit of nothing or with a bad tag"
                 );
                 self.model.versions.push(self.model.draft.clone());
+                self.model.saved = self.model.draft.clone();
+                self.model.agreed = None;
                 assert_eq!(id.0 as usize, self.model.versions.len());
             }
             Ok(other) => panic!("commit answered {other:?}"),
@@ -725,14 +738,34 @@ impl Sim {
         assert_eq!(self.draft(), before, "import(export(x)) is not x");
     }
 
+    /// A close that could not save is refused every time, until the person
+    /// gives the working copy up.
     fn close(&mut self) {
-        if self.run(Command::CloseProject).is_ok() {
-            self.model.open = false;
-            self.model.undo.clear();
-            self.model.redo.clear();
+        match self.run(Command::CloseProject) {
+            Ok(_) => self.left(),
+            Err(failure) => {
+                assert_eq!(failure.kind, FailureKind::Storage, "{failure}");
+                if self.rng.below(2) == 0 {
+                    self.run(Command::GiveUpChanges).must();
+                    self.model.agreed = Some(self.model.draft.clone());
+                    self.run(Command::CloseProject).must();
+                    self.left();
+                }
+            }
         }
     }
-
+    /// The project closed: its working copy was saved, or it may be lost when
+    /// the person gave it up.
+    fn left(&mut self) {
+        self.model.open = false;
+        self.model.undo.clear();
+        self.model.redo.clear();
+        if self.model.agreed.take().as_ref() == Some(&self.model.draft) {
+            self.model.lost = true;
+        } else {
+            self.model.saved = self.model.draft.clone();
+        }
+    }
     fn reopen(&mut self) {
         if self
             .run(Command::OpenProject {
@@ -741,7 +774,12 @@ impl Sim {
             .is_ok()
         {
             self.model.open = true;
-            assert_eq!(self.draft(), self.model.draft, "the draft was not kept");
+            let draft = self.draft();
+            let kept = draft == self.model.draft || (self.model.lost && draft == self.model.saved);
+            assert!(kept, "the draft was not kept");
+            self.model.draft = draft;
+            self.model.saved = self.model.draft.clone();
+            self.model.lost = false;
             self.check_project();
         }
     }
@@ -864,6 +902,7 @@ impl Sim {
         let answer = self.run(Command::ApplyMigration {
             version,
             confirm: "dev".into(),
+            script_ran: None,
         });
         let record = self.record();
         match answer {
@@ -946,7 +985,11 @@ impl Sim {
         if self.rng.below(2) == 0 || count < 2 {
             let version = VersionId(u32::try_from(self.pick(count) + 1).must());
             let draft = self.model.draft.clone();
-            let answer = self.run(Command::SimulateMigration { version });
+            let answer = self.run(Command::SimulateMigration {
+                version,
+                run_scripts: false,
+                scripts: None,
+            });
             if let Err(failure) = answer {
                 assert_ne!(failure.kind, FailureKind::Invalid, "{failure}");
             }
@@ -966,6 +1009,7 @@ impl Sim {
         let answer = self.run(Command::ApplyMigration {
             version,
             confirm: "dev".into(),
+            script_ran: None,
         });
         assert!(
             answer.is_err(),
@@ -1005,12 +1049,10 @@ impl Sim {
         if answer.is_ok() {
             self.run(Command::CloseProject).must();
         }
-        self.model.open = false;
-        self.model.undo.clear();
-        self.model.redo.clear();
+        self.left();
     }
 
-    /// With no more faults, a migration that stopped finishes.
+    /// With no more faults, a change is saved, and a migration that stopped finishes.
     fn finish(&mut self) {
         self.dice
             .lock()
@@ -1019,6 +1061,8 @@ impl Sim {
         if !self.model.open {
             self.reopen();
         }
+        assert!(self.model.open, "the project does not open again");
+        self.save_after_faults();
         self.run(Command::Connect { name: "dev".into() }).must();
         let Some(version) = self.model.stopped else {
             return;
@@ -1026,6 +1070,7 @@ impl Sim {
         let answer = self.run(Command::ApplyMigration {
             version,
             confirm: "dev".into(),
+            script_ran: Some(false),
         });
         let Ok(Reply::Simulation(simulation)) = answer else {
             panic!(
@@ -1038,6 +1083,19 @@ impl Sim {
         assert!(self.record().must().done);
     }
 
+    /// A new change closes and opens again: the store is not left broken.
+    fn save_after_faults(&mut self) {
+        let table = "ADD TABLE \"AfterFaults\"\n  AREA \"Data\"\n\n".to_string();
+        self.run(Command::Edit {
+            edits: vec![Edit::Add { df: table }],
+        })
+        .must();
+        self.model.draft = self.draft();
+        self.run(Command::CloseProject).must();
+        self.left();
+        self.reopen();
+        assert!(self.model.open, "the project does not open again");
+    }
     fn check_project(&mut self) {
         let Ok(Reply::Project(project)) = self.run(Command::Project) else {
             panic!("project")
@@ -1122,38 +1180,39 @@ fn a_migration_runs_in_a_test_database_then_in_the_database() {
     })
     .unwrap();
     let version = VersionId(2);
-    let not_connected = sim.run(Command::SimulateMigration { version }).unwrap_err();
+    let simulate = Command::SimulateMigration {
+        version,
+        run_scripts: false,
+        scripts: None,
+    };
+    let not_connected = sim.run(simulate.clone()).unwrap_err();
     assert_eq!(not_connected.kind, FailureKind::NotConnected);
     sim.run(Command::Connect { name: "dev".into() }).unwrap();
-    let Ok(Reply::Simulation(simulation)) = sim.run(Command::SimulateMigration { version }) else {
+    let Ok(Reply::Simulation(simulation)) = sim.run(simulate) else {
         panic!("a simulation")
     };
     assert!(simulation.passed, "{simulation:?}");
-    let wrong = Command::ApplyMigration {
+    let apply = |confirm: &str| Command::ApplyMigration {
         version,
-        confirm: "prod".into(),
+        confirm: confirm.into(),
+        script_ran: None,
     };
-    assert_eq!(sim.run(wrong).unwrap_err().kind, FailureKind::Refused);
-    let apply = Command::ApplyMigration {
-        version,
-        confirm: "dev".into(),
-    };
-    let Ok(Reply::Simulation(applied)) = sim.run(apply.clone()) else {
+    assert_eq!(
+        sim.run(apply("prod")).unwrap_err().kind,
+        FailureKind::Refused
+    );
+    let Ok(Reply::Simulation(applied)) = sim.run(apply("dev")) else {
         panic!("applied")
     };
     assert!(applied.passed, "{applied:?}");
-    let database = sim
-        .database
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let database = sim.database_image();
     let committed = sim.draft();
     let wanted = codepage::encode(&database.to_df(), database.codepage()).unwrap();
     assert!(
         wanted == committed,
         "the database is not at the new version"
     );
-    let drift = sim.run(apply).unwrap_err();
+    let drift = sim.run(apply("dev")).unwrap_err();
     assert_eq!(drift.kind, FailureKind::Refused);
 }
 
@@ -1179,6 +1238,7 @@ fn the_versions_in_between_run_one_after_the_other() {
     let to_two = Command::ApplyMigration {
         version: VersionId(2),
         confirm: "dev".into(),
+        script_ran: None,
     };
     sim.run(to_two).must();
     let fax = ObjectName {
@@ -1192,6 +1252,7 @@ fn the_versions_in_between_run_one_after_the_other() {
     let apply = |confirm: &str| Command::ApplyMigration {
         version: VersionId(4),
         confirm: confirm.into(),
+        script_ran: None,
     };
     let unsaved = sim.run(apply("dev")).unwrap_err();
     assert!(

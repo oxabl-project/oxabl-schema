@@ -20,9 +20,10 @@ use oxabl_schema_api::{
     ChangeKind, Command, ObjectChange, ObjectKind, ObjectName, RenameHint, Reply, SchemaChanges,
     VersionInfo, VersionRef,
 };
+use oxabl_schema_engine::RealWorld;
 
 use crate::actions::{CellDown, CellFirst, CellLast, CellUp, GRID};
-use crate::session::{Session, Show};
+use crate::session::{Session, Show, failure_parts};
 use crate::theme::Look;
 use crate::widgets::history::HistoryPanel;
 use crate::widgets::version_pick::{self, OnPick};
@@ -425,8 +426,11 @@ impl ChangesScreen {
         let page = review::html(&changes, &from, &to);
         let html_path = path.with_extension("html");
         let write = cx.background_spawn(async move {
-            std::fs::write(&path, markdown)
-                .and_then(|()| std::fs::write(&html_path, page))
+            let world = RealWorld::new();
+            oxabl_schema_engine::World::write(&world, &path, markdown.as_bytes())
+                .and_then(|()| {
+                    oxabl_schema_engine::World::write(&world, &html_path, page.as_bytes())
+                })
                 .map(|()| (path, html_path))
                 .map_err(|error| format!("Could not save the review: {error}."))
         });
@@ -551,6 +555,63 @@ fn newest_name(top: &ObjectChange, member: Option<&ObjectChange>) -> Option<Obje
             name: old(member)?,
         }),
     }
+}
+
+/// Why the comparison failed, in one sentence, and a button that runs it again.
+fn failed(message: &str, cx: &mut Context<ChangesScreen>) -> impl IntoElement + use<> {
+    let look = *Look::global(cx);
+    let (summary, _) = failure_parts(message);
+    div()
+        .id("changes-failed")
+        .test_support()
+        .role(Role::Alert)
+        .aria_label(SharedString::from(summary.to_string()))
+        .p(look.grid(4))
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(look.grid(2))
+        .text_sm()
+        .text_color(look.c(|p| p.text_muted))
+        .child(SharedString::from(summary.to_string()))
+        .child(
+            Button::new("changes-retry")
+                .small()
+                .outline()
+                .label("Retry")
+                .accessibility_label("Compare again")
+                .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
+        )
+}
+
+/// A rename as words with an arrow drawn between the names, since the arrow
+/// of the text font is too small to read.
+fn rename_words(lead: &str, old: &str, new: &str, look: &Look) -> impl IntoElement + use<> {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(look.grid(1))
+        .overflow_hidden()
+        .child(
+            div()
+                .flex_none()
+                .child(SharedString::from(lead.to_string())),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(old.to_string())),
+        )
+        .child(gpui_kit::component::Icon::new(IconName::ArrowRight).size(look.grid(3)))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(new.to_string())),
+        )
 }
 
 fn shown_name(object: &ObjectChange) -> String {
@@ -772,13 +833,12 @@ impl ChangesScreen {
             .items_center()
             .gap(look.grid(2))
             .text_sm()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(SharedString::from(text.clone())),
-            )
+            .child(rename_words(
+                question,
+                &hint.object.name,
+                &hint.new_name,
+                &look,
+            ))
             .child(
                 Button::new(ElementId::NamedInteger("rename-yes".into(), at as u64))
                     .small()
@@ -810,13 +870,12 @@ impl ChangesScreen {
             .gap(look.grid(2))
             .text_sm()
             .text_color(look.c(|p| p.text_muted))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(SharedString::from(text.clone())),
-            )
+            .child(rename_words(
+                "Renamed:",
+                &hint.object.name,
+                &hint.new_name,
+                &look,
+            ))
             .child(
                 Button::new(ElementId::NamedInteger("rename-undo".into(), at as u64))
                     .small()
@@ -909,7 +968,7 @@ impl ChangesScreen {
         .flex_1()
         .p(look.grid(1));
         let empty = match (&self.failure, &self.changes) {
-            (Some(failure), _) => Some(failure.clone()),
+            (Some(_), _) => None,
             (None, Some(_)) if self.rows.is_empty() && !self.filter_text.is_empty() => {
                 Some("Nothing matches.".to_string())
             }
@@ -944,6 +1003,7 @@ impl ChangesScreen {
                 ),
             )
             .children(empty.map(|text| quiet(text, cx)))
+            .children(self.failure.as_deref().map(|message| failed(message, cx)))
             .child(list)
             .into_any_element()
     }
@@ -1258,6 +1318,23 @@ impl Render for ChangesScreen {
                     .text_color(look.c(|p| p.text_muted))
                     .child(SharedString::from(text))
             }))
+            .children(
+                self.changes
+                    .as_ref()
+                    .and_then(|c| c.not_kept.clone())
+                    .map(|text| {
+                        div()
+                            .id("changes-not-kept")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(SharedString::from(text.clone()))
+                            .px(look.grid(4))
+                            .py(look.grid(1))
+                            .text_sm()
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(SharedString::from(text))
+                    }),
+            )
             .child(
                 div()
                     .flex_1()

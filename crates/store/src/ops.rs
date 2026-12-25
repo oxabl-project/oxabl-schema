@@ -121,7 +121,8 @@ impl Store for FileStore {
         let spans = self.write(&[record])?;
         let added = self.state.add_tag(version.0, tag, spans[0]);
         assert!(added.is_ok(), "the version is there");
-        self.compact_if_due()
+        self.compact_if_due();
+        Ok(())
     }
 
     fn draft(&mut self) -> Result<Option<Image>, StoreError> {
@@ -152,7 +153,8 @@ impl Store for FileStore {
             let spans = self.write(&[record])?;
             let cleared = self.state.set_draft(None, spans[0]);
             assert!(cleared.is_ok());
-            return self.compact_if_due();
+            self.compact_if_due();
+            return Ok(());
         };
         let base = self.state.head();
         let plan = self.plan(&self.state.head_map, image)?;
@@ -167,7 +169,8 @@ impl Store for FileStore {
         };
         let saved = self.state.set_draft(Some((base, delta)), *span);
         assert!(saved.is_ok(), "a new draft is over the head");
-        self.compact_if_due()
+        self.compact_if_due();
+        Ok(())
     }
 
     fn migration(&mut self, version: VersionId) -> Result<Option<StoredMigration>, StoreError> {
@@ -194,7 +197,8 @@ impl Store for FileStore {
         let spans = self.write(&[record])?;
         let added = self.state.add_migration(version.0, spans[0]);
         assert!(added.is_ok(), "the version is there");
-        self.compact_if_due()
+        self.compact_if_due();
+        Ok(())
     }
 
     fn record(&mut self, telemetry: &Telemetry) -> Result<(), StoreError> {
@@ -204,7 +208,8 @@ impl Store for FileStore {
         let record = frame::encode(Kind::Telemetry, 0, &body)?;
         let spans = self.write(&[record])?;
         self.state.add_telemetry(spans[0], &self.limits);
-        self.compact_if_due()
+        self.compact_if_due();
+        Ok(())
     }
 
     fn history(&mut self, limit: u32) -> Result<Vec<Telemetry>, StoreError> {
@@ -238,7 +243,8 @@ impl Store for FileStore {
         let spans = self.write(&[record])?;
         let added = self.state.add_applied(&applied.connection, spans[0]);
         assert!(added.is_ok(), "the connection was checked");
-        self.compact_if_due()
+        self.compact_if_due();
+        Ok(())
     }
 
     fn object_history(
@@ -248,6 +254,10 @@ impl Store for FileStore {
         limit: usize,
     ) -> Result<Touches, StoreError> {
         self.history_of(key, at, limit)
+    }
+
+    fn repaired(&self) -> Option<String> {
+        self.state.set_aside.clone()
     }
 
     fn applied(&mut self) -> Result<Vec<AppliedMigration>, StoreError> {

@@ -18,7 +18,7 @@ Here you see what changed between two schemas, decide which changes are renames,
 - An empty database.
 - A `.df` file.
 
-The swap button between them switches the sides. The comparison runs again on its own when the project changes.
+A file that holds [attributes the app does not keep](open-a-schema.md#what-the-app-does-not-keep) says so above the list, and a difference in those is not shown. The swap button between them switches the sides. The comparison runs again on its own when the project changes.
 
 ## Read the result
 
@@ -66,7 +66,7 @@ Choose **Plan migration** to open the [migration](migrations.md) between the sam
 
 ## Compare with the database
 
-Pick **Database** as one side to see how a database differs from a version. This is how you check that a database is what you think it is before you apply a migration. You need a [connection](database.md).
+Pick **Database** as one side to see how a database differs from a version. This is how you check that a database is what you think it is before you apply a migration. You need a [connection](database.md). When the comparison fails, the list says why; **Retry** compares again.
 
 ## History of one object
 

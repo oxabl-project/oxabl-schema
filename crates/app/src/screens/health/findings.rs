@@ -16,7 +16,7 @@ use super::{Filter, HealthScreen};
 use crate::actions::GoSchema;
 use crate::session::Selected;
 use crate::theme::Look;
-use crate::widgets::{caption, choice, count, quiet};
+use crate::widgets::{caption, choice, count, level_mark, quiet};
 
 const LEVELS: [FindingLevel; 3] = [
     FindingLevel::Problem,
@@ -35,30 +35,6 @@ fn level_name(level: FindingLevel) -> &'static str {
         FindingLevel::Warning => "Warnings",
         FindingLevel::Hint => "Hints",
     }
-}
-
-/// A mark of a level: a letter in a shape, so it reads without color.
-fn level_mark(level: FindingLevel, cx: &App) -> Div {
-    let look = Look::global(cx);
-    let (letter, color) = match level {
-        FindingLevel::Problem => ("!", look.c(|p| p.problem)),
-        FindingLevel::Warning => ("W", look.c(|p| p.changed)),
-        FindingLevel::Hint => ("i", look.c(|p| p.text_muted)),
-    };
-    div()
-        .flex_none()
-        .w(look.grid(4))
-        .h(look.grid(4))
-        .rounded(look.grid(1))
-        .border_1()
-        .border_color(color)
-        .text_color(color)
-        .text_size(gpui_kit::rems(0.625))
-        .font_weight(gpui_kit::FontWeight::BOLD)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(letter)
 }
 
 fn object_text(object: &ObjectName) -> String {

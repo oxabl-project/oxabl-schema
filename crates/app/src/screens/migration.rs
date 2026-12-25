@@ -17,8 +17,9 @@ use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, ElementId, Entity, Focusable as _, PathPromptOptions,
-    Role, ScrollHandle, SharedString, Subscription, Window, div, px,
+    Role, ScrollHandle, SharedString, Subscription, WeakEntity, Window, div, px,
 };
+use oxabl_schema_api::{ASK_RUN_SCRIPTS, ASK_SCRIPT_RAN};
 use oxabl_schema_api::{
     Access, AppliedMigration, Command, ConnectionState, Failure, FailureKind, Migration,
     MigrationScript, RenameHint, Reply, Risk, RiskLevel, ScriptPhase, SectionKind, Simulation,
@@ -27,7 +28,7 @@ use oxabl_schema_api::{
 use oxabl_schema_link::Cancel;
 
 use crate::actions::{CellDown, CellEdit, CellFirst, CellLast, CellToggle, CellUp, GRID};
-use crate::session::{Running, Session};
+use crate::session::{Running, Session, Show};
 use crate::theme::Look;
 use crate::widgets::format::now_ms;
 use crate::widgets::run_panel::{self, RunKind};
@@ -77,7 +78,24 @@ enum Run {
     Failed {
         kind: RunKind,
         message: String,
+        question: Option<Question>,
+        /// The connection of the run, which the refusal is about.
+        connection: Option<String>,
     },
+}
+
+/// What a refused run waits for a person to say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Question {
+    /// Whether the scripts that the app did not write may run: the
+    /// consent that the engine gave with the list of them.
+    RunScripts(Option<String>),
+    /// Whether a script that started before the app stopped ran, in the
+    /// database whose name the person typed.
+    ScriptRan(String),
+    /// Whether the stopped apply of this connection ends with the database
+    /// as it is.
+    End(String),
 }
 
 /// How often a run looks for its answer and shows the time of its step again.
@@ -101,7 +119,14 @@ pub struct MigrationScreen {
     editor: Entity<EditorState>,
     editor_for: Option<Step>,
     versions: Rc<Vec<VersionInfo>>,
-    revision: Option<u64>,
+    /// What the scripts in view belong to.
+    shown: Option<Target>,
+    /// How many times the person changed a script.
+    edits: u64,
+    /// The path and the revision of the project that the screen shows.
+    revision: Option<(String, u64)>,
+    /// The path of the project that the edited scripts belong to.
+    edits_of: Option<String>,
     request: u64,
     records: Vec<AppliedMigration>,
     /// The scroll of the steps, so that the end of a run comes into view.
@@ -145,7 +170,10 @@ impl MigrationScreen {
             editor_for: None,
             versions: Rc::new(Vec::new()),
             revision: None,
+            edits_of: None,
             request: 0,
+            shown: None,
+            edits: 0,
             records: Vec::new(),
             steps_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -169,6 +197,51 @@ impl MigrationScreen {
     /// Shows the migration that leads to `version`.
     pub fn open_version(&mut self, version: VersionId, cx: &mut Context<Self>) {
         self.set_target(Target::Version(version), cx);
+    }
+
+    /// Whether edited scripts are not saved yet.
+    #[must_use]
+    pub fn unsaved(&self) -> bool {
+        self.dirty
+    }
+
+    /// Whether the edited scripts have a version to be saved with.
+    #[must_use]
+    pub fn saveable(&self) -> bool {
+        self.version().is_some()
+    }
+
+    /// Whether showing `show` replaces edited scripts that are not saved.
+    #[must_use]
+    pub fn would_lose(&self, show: &Show) -> bool {
+        let target = match show {
+            Show::Plan { from, to, renames } => Target::Pair {
+                from: from.clone(),
+                to: to.clone(),
+                renames: renames.clone(),
+            },
+            Show::Migration(version) => Target::Version(*version),
+            Show::Compare { .. } => return false,
+        };
+        self.dirty && self.target.as_ref() != Some(&target)
+    }
+
+    /// Lets go of the edited scripts that are not saved.
+    pub fn forget_edits(&mut self, cx: &mut Context<Self>) {
+        self.dirty = false;
+        cx.notify();
+    }
+
+    /// Whether a simulation that this screen started runs now.
+    #[must_use]
+    pub fn simulating(&self) -> bool {
+        matches!(
+            self.run,
+            Run::Running {
+                kind: RunKind::Simulate,
+                ..
+            }
+        )
     }
 
     #[must_use]
@@ -223,19 +296,31 @@ impl MigrationScreen {
     }
 
     fn session_changed(&mut self, cx: &mut Context<Self>) {
+        self.forget_other_connection(cx);
         let project = self.session.read(cx).project.clone();
-        let revision = project.as_ref().map(|p| p.revision);
+        let revision = project.as_ref().map(|p| (p.path.clone(), p.revision));
         if revision == self.revision {
             return;
         }
+        let path = project.as_ref().map(|p| p.path.clone());
+        let other = self.revision.as_ref().map(|(path, _)| path) != path.as_ref();
         self.revision = revision;
         let Some(project) = project else {
             self.target = None;
+            self.dirty = false;
             self.migration = None;
             self.steps.clear();
             cx.notify();
             return;
         };
+        if other && self.target.is_some() {
+            if self.dirty {
+                self.notice = Some(EDITS_LEFT.to_string());
+            }
+            self.target = None;
+            self.shown = None;
+            self.dirty = false;
+        }
         if self.target.is_none() {
             let from = project.head.map_or(VersionRef::Empty, |_| VersionRef::Head);
             self.target = Some(Target::Pair {
@@ -304,6 +389,12 @@ impl MigrationScreen {
             return;
         }
         self.loading = false;
+        // The person typed after the request: the text stays until it is saved or let go.
+        if self.dirty && self.shown == self.target {
+            cx.notify();
+            return;
+        }
+        self.shown = self.target.clone();
         match reply {
             Ok(Reply::Migration(migration)) if self.migration.as_deref() == Some(&*migration) => {}
             Ok(Reply::Migration(migration)) => {
@@ -339,7 +430,11 @@ impl MigrationScreen {
         }
         script.abl = text;
         script.generated = false;
+        if !self.dirty {
+            self.edits_of = self.revision.as_ref().map(|(path, _)| path.clone());
+        }
         self.dirty = true;
+        self.edits = self.edits.wrapping_add(1);
         cx.notify();
     }
 
@@ -382,9 +477,20 @@ impl MigrationScreen {
 
     /// Keeps the edited scripts with the version.
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        self.save_then(cx, |_| {});
+    }
+
+    /// Keeps the edited scripts with the version, and runs `then` when that worked.
+    pub fn save_then(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut App) + 'static) {
         let Some(version) = self.version() else {
             return;
         };
+        let open = self.session.read(cx).project.as_ref().map(|p| &p.path);
+        if self.dirty && open != self.edits_of.as_ref() {
+            self.failure = Some(EDITS_ELSEWHERE.to_string());
+            cx.notify();
+            return;
+        }
         let scripts: Vec<MigrationScript> = (self.scripts.iter())
             .filter(|s| !s.generated)
             .cloned()
@@ -395,14 +501,16 @@ impl MigrationScreen {
             renames: self.renames(),
         };
         let this = cx.entity().downgrade();
+        let saved = self.edits;
         self.session.update(cx, |session, cx| {
             session.send(command, cx, move |_, _, cx| {
                 this.update(cx, |screen, cx| {
-                    screen.dirty = false;
+                    screen.dirty &= screen.edits != saved;
                     screen.notice = Some(format!("Saved with version {}.", version.0));
                     cx.notify();
                 })
                 .ok();
+                cx.defer(then);
             });
         });
     }
@@ -462,16 +570,193 @@ impl MigrationScreen {
 
     /// Runs the migration in a database that the app makes and removes.
     pub fn simulate(&mut self, cx: &mut Context<Self>) {
+        self.simulate_with(None, cx);
+    }
+
+    /// Simulates, and lets the scripts that the app did not write run when
+    /// the person said so: `consent` names the ones they were shown.
+    fn simulate_with(&mut self, consent: Option<Option<String>>, cx: &mut Context<Self>) {
         if let Some(version) = self.version() {
-            let command = Command::SimulateMigration { version };
+            let command = Command::SimulateMigration {
+                version,
+                run_scripts: consent.is_some(),
+                scripts: consent.flatten(),
+            };
             self.start_run(RunKind::Simulate, command, cx);
         }
     }
 
     fn apply(&mut self, confirm: String, cx: &mut Context<Self>) {
+        self.apply_with(confirm, None, cx);
+    }
+
+    fn apply_with(&mut self, confirm: String, script_ran: Option<bool>, cx: &mut Context<Self>) {
         if let Some(version) = self.version() {
-            let command = Command::ApplyMigration { version, confirm };
+            let command = Command::ApplyMigration {
+                version,
+                confirm,
+                script_ran,
+            };
             self.start_run(RunKind::Apply, command, cx);
+        }
+    }
+
+    /// Applies again with what the person says of the script that started,
+    /// to the database whose name they typed.
+    fn answer_script(&mut self, ran: bool, cx: &mut Context<Self>) {
+        let Run::Failed {
+            question: Some(Question::ScriptRan(typed)),
+            ..
+        } = &self.run
+        else {
+            return;
+        };
+        let typed = typed.clone();
+        if self.develop_connection(cx).as_ref() != Some(&typed) {
+            self.run = Run::Failed {
+                kind: RunKind::Apply,
+                message: format!("{typed} is not connected now. Connect to {typed} to answer."),
+                question: None,
+                connection: Some(typed),
+            };
+            cx.notify();
+            return;
+        }
+        self.apply_with(typed, Some(ran), cx);
+    }
+
+    /// Whether the connected database stopped in the version on screen.
+    fn stopped_here(&self, cx: &App) -> bool {
+        let (Some(name), Some(version)) = (self.develop_connection(cx), self.version()) else {
+            return false;
+        };
+        (self.records.iter()).any(|r| r.connection == name && !r.done && r.to == version)
+    }
+
+    /// Asks the engine what differs before a stopped apply ends.
+    fn ask_end(&mut self, cx: &mut Context<Self>) {
+        let (Some(name), Some(version)) = (self.develop_connection(cx), self.version()) else {
+            return;
+        };
+        self.end_with(version, name, String::new(), cx);
+    }
+
+    /// Ends the stopped apply of `version` in `name` when `confirm` is the
+    /// name, or shows what differs.
+    fn end_with(
+        &mut self,
+        version: VersionId,
+        name: String,
+        confirm: String,
+        cx: &mut Context<Self>,
+    ) {
+        let command = Command::EndApply { version, confirm };
+        let this = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.try_send(command, cx, move |_, reply, cx| {
+                this.update(cx, |screen, cx| screen.ended_apply(name, reply, cx))
+                    .ok();
+            });
+        });
+    }
+
+    fn ended_apply(&mut self, name: String, reply: Result<Reply, Failure>, cx: &mut Context<Self>) {
+        match reply {
+            Ok(_) => {
+                self.run = Run::Idle;
+                self.notice = Some(format!(
+                    "The apply in {name} ended. The database stays as it is."
+                ));
+            }
+            Err(failure) => {
+                let ask = failure.kind == FailureKind::Refused && failure.message.contains("Type ");
+                self.run = Run::Failed {
+                    kind: RunKind::Apply,
+                    message: failure.message,
+                    question: ask.then(|| Question::End(name.clone())),
+                    connection: Some(name),
+                };
+            }
+        }
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            this.update(cx, |screen, cx| screen.load_records(cx)).ok();
+        });
+        cx.notify();
+    }
+
+    fn end_dialog(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(version) = self.version() else {
+            return;
+        };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(name.clone()));
+        let first = Cell::new(true);
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                input.focus_handle(cx).focus(window, cx);
+            }
+            let look = *Look::global(cx);
+            let input_ok = input.clone();
+            let this = this.clone();
+            let name = name.clone();
+            dialog
+                .title("End the apply")
+                .w(look.grid(120))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(look.grid(2))
+                        .child(div().text_sm().child(SharedString::from(format!(
+                            "The app records {name} at version {} as it is now, and runs nothing. Type its name to go on.",
+                            version.0
+                        ))))
+                        .child(
+                            Input::new(&input)
+                                .id("end-confirm")
+                                .aria_label("Connection name"),
+                        ),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(DialogClose::new().trigger(|b| b.label("Cancel").ghost()))
+                        .child(
+                            DialogAction::new()
+                                .child(Button::new("end-ok").label("End it").danger()),
+                        ),
+                )
+                .on_ok(move |_, _, cx| {
+                    let typed = input_ok.read(cx).value().trim().to_string();
+                    if typed != name {
+                        return false;
+                    }
+                    let name = name.clone();
+                    this.update(cx, |screen, cx| screen.end_with(version, name, typed, cx))
+                        .ok();
+                    true
+                })
+        });
+    }
+
+    /// Drops a refusal about another connection than the one now.
+    fn forget_other_connection(&mut self, cx: &mut Context<Self>) {
+        let Run::Failed {
+            connection: Some(of),
+            ..
+        } = &self.run
+        else {
+            return;
+        };
+        let now = match &self.session.read(cx).connection {
+            ConnectionState::Connected { name, .. } | ConnectionState::Connecting { name } => {
+                Some(name)
+            }
+            _ => None,
+        };
+        if now.is_some_and(|now| now != of) {
+            self.run = Run::Idle;
+            cx.notify();
         }
     }
 
@@ -483,10 +768,38 @@ impl MigrationScreen {
         cx.notify();
     }
 
+    /// Whether an apply changes a database now.
+    #[must_use]
+    pub fn applying(&self) -> bool {
+        matches!(
+            self.run,
+            Run::Running {
+                kind: RunKind::Apply,
+                ..
+            }
+        )
+    }
+
+    /// Stops a simulation at once, and an apply when the person says so.
+    fn ask_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.applying() {
+            self.stop(cx);
+            return;
+        }
+        let this = cx.entity().downgrade();
+        ask_during_apply(window, cx, "Stop the apply?", "Stop", move |cx| {
+            this.update(cx, |screen, cx| screen.stop(cx)).ok();
+        });
+    }
+
     fn start_run(&mut self, kind: RunKind, command: Command, cx: &mut Context<Self>) {
         if matches!(self.run, Run::Running { .. }) {
             return;
         }
+        let connection = match &command {
+            Command::ApplyMigration { confirm, .. } => Some(confirm.clone()),
+            _ => self.connected_name(cx),
+        };
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let cancel = self.session.update(cx, |session, _| {
             session.running = Running::default();
@@ -507,7 +820,7 @@ impl MigrationScreen {
                 this.update(cx, |_, cx| cx.notify()).ok();
             };
             session.update(cx, |session, cx| session.refresh(cx));
-            this.update(cx, |screen, cx| screen.ran(kind, reply, cx))
+            this.update(cx, |screen, cx| screen.ran((kind, connection), reply, cx))
                 .ok();
         })
         .detach();
@@ -515,13 +828,20 @@ impl MigrationScreen {
         cx.notify();
     }
 
-    fn ran(&mut self, kind: RunKind, reply: Result<Reply, Failure>, cx: &mut Context<Self>) {
+    fn ran(
+        &mut self,
+        (kind, connection): (RunKind, Option<String>),
+        reply: Result<Reply, Failure>,
+        cx: &mut Context<Self>,
+    ) {
         self.run = match reply {
             Ok(Reply::Simulation(simulation)) => Run::Done { kind, simulation },
             Ok(_) => Run::Idle,
             Err(failure) => Run::Failed {
                 kind,
+                question: question_of(kind, &failure, connection.as_deref()),
                 message: failure.message,
+                connection,
             },
         };
         self.steps_scroll.scroll_to_bottom();
@@ -548,6 +868,14 @@ impl MigrationScreen {
         if let Some(step @ Step::Other(_)) = self.steps.get(at).copied() {
             self.cursor = Some(at);
             self.editor_for = Some(step);
+        }
+    }
+
+    /// The name of the connected database.
+    fn connected_name(&self, cx: &App) -> Option<String> {
+        match &self.session.read(cx).connection {
+            ConnectionState::Connected { name, .. } => Some(name.clone()),
+            _ => None,
         }
     }
 
@@ -814,14 +1142,22 @@ impl MigrationScreen {
         let this = cx.entity().downgrade();
         let pick_from: OnPick = {
             let (this, renames) = (this.clone(), renames.clone());
-            Rc::new(move |side, _, cx| {
-                this.update(cx, |s, cx| s.plan(side, to.clone(), renames.clone(), cx))
-                    .ok();
+            Rc::new(move |side, window, cx| {
+                let target = Target::Pair {
+                    from: side,
+                    to: to.clone(),
+                    renames: renames.clone(),
+                };
+                pick(&this, target, window, cx);
             })
         };
-        let pick_to: OnPick = Rc::new(move |side, _, cx| {
-            this.update(cx, |s, cx| s.plan(from.clone(), side, renames.clone(), cx))
-                .ok();
+        let pick_to: OnPick = Rc::new(move |side, window, cx| {
+            let target = Target::Pair {
+                from: from.clone(),
+                to: side,
+                renames: renames.clone(),
+            };
+            pick(&this, target, window, cx);
         });
         (pick_from, pick_to)
     }
@@ -1044,24 +1380,32 @@ fn risk_row(at: usize, risk: &Risk, cx: &App) -> impl IntoElement {
         .role(Role::ListItem)
         .aria_label(SharedString::from(label))
         .tooltip(tip(format!("{}: {}", risk.object.name, risk.title)))
+        .py(look.grid(1))
         .flex()
-        .items_center()
-        .gap(look.grid(2))
+        .flex_col()
+        .gap(look.grid(1))
         .text_sm()
-        .child(risk_mark(risk.level, cx))
-        .child(div().flex_1().min_w_0().child(SharedString::from(format!(
-            "{}: {}",
-            risk.object.name, risk.title
-        ))))
-        .child(tag(if risk.online { "Online" } else { "Offline" }, cx))
-        .when(risk.recompile, |this| this.child(tag("Recompile", cx)))
         .child(
             div()
-                .flex_none()
-                .text_xs()
-                .text_color(look.c(|p| p.text_faint))
-                .child(SharedString::from(risk.code.clone())),
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(look.grid(2))
+                .child(risk_mark(risk.level, cx))
+                .child(tag(if risk.online { "Online" } else { "Offline" }, cx))
+                .when(risk.recompile, |this| this.child(tag("Recompile", cx)))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(look.c(|p| p.text_faint))
+                        .child(SharedString::from(risk.code.clone())),
+                ),
         )
+        .child(SharedString::from(format!(
+            "{}: {}",
+            risk.object.name, risk.title
+        )))
 }
 
 impl MigrationScreen {
@@ -1237,16 +1581,32 @@ impl MigrationScreen {
                                 .small()
                                 .outline()
                                 .label("Stop")
-                                .tooltip("Stop after the step that runs gives up")
-                                .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+                                .tooltip("Stop the run, in the middle of its step")
+                                .on_click(cx.listener(|this, _, w, cx| this.ask_stop(w, cx))),
                         ),
                     )
                     .into_any_element()
             }
-            Run::Done { kind, simulation } => {
-                run_panel::ended(*kind, simulation, self.did_it(cx), cx)
-            }
-            Run::Failed { kind, message } => run_panel::refused(*kind, message, cx),
+            Run::Done { kind, simulation } => div()
+                .flex()
+                .flex_col()
+                .gap(look.grid(2))
+                .child(run_panel::ended(*kind, simulation, self.did_it(cx), cx))
+                .children(self.end_button(cx))
+                .into_any_element(),
+            Run::Failed {
+                kind,
+                message,
+                question,
+                ..
+            } => div()
+                .flex()
+                .flex_col()
+                .gap(look.grid(2))
+                .child(run_panel::refused(*kind, message, cx))
+                .children(question.clone().map(|q| answers(q, cx)))
+                .children(self.end_button(cx).filter(|_| question.is_none()))
+                .into_any_element(),
         };
         let title = match &self.run {
             Run::Running { kind, .. } | Run::Done { kind, .. } | Run::Failed { kind, .. } => *kind,
@@ -1267,6 +1627,20 @@ impl MigrationScreen {
                 .child(body)
                 .into_any_element(),
         )
+    }
+
+    /// "End it" for a stopped apply that cannot go on.
+    fn end_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.stopped_here(cx) {
+            return None;
+        }
+        let button = Button::new("apply-end")
+            .small()
+            .outline()
+            .label("End it as it is")
+            .tooltip("Show what differs, then record the database as it is")
+            .on_click(cx.listener(|this, _, _, cx| this.ask_end(cx)));
+        Some(div().flex().child(button).into_any_element())
     }
 
     /// What "I did it" does: Apply again, so that the app checks the step and
@@ -1396,5 +1770,199 @@ impl Render for MigrationScreen {
                     )
                     .child(div().flex_1().min_w_0().min_h_0().child(editor)),
             )
+    }
+}
+
+/// What a stop in the middle of an apply leaves.
+pub const STOP_LEAVES: &str = "OpenEdge stops in the middle of the step. A load may stay in part in the database, and a database that proutil was working on is repaired when it opens next. Apply again to go on.";
+
+/// Asks before something ends an apply; `then` runs when the person agrees.
+pub fn ask_during_apply<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    title: &'static str,
+    action: &'static str,
+    then: impl Fn(&mut App) + 'static,
+) {
+    let then = std::rc::Rc::new(then);
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let look = *Look::global(cx);
+        let then = then.clone();
+        dialog
+            .title(title)
+            .w(look.grid(120))
+            .child(
+                div()
+                    .id("apply-stop-text")
+                    .test_support()
+                    .aria_label(STOP_LEAVES)
+                    .text_sm()
+                    .child(STOP_LEAVES),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| b.label("Keep running").ghost()))
+                    .child(
+                        DialogAction::new().child(Button::new("apply-stop").label(action).danger()),
+                    ),
+            )
+            .on_ok(move |_, _, cx| {
+                then(cx);
+                true
+            })
+    });
+}
+
+/// Shows the migration to `target` on the screen, after the question when that loses edited
+/// scripts.
+fn pick(screen: &WeakEntity<MigrationScreen>, target: Target, window: &mut Window, cx: &mut App) {
+    let Some(screen) = screen.upgrade() else {
+        return;
+    };
+    let shown = screen.read(cx);
+    if !shown.dirty || shown.target.as_ref() == Some(&target) {
+        screen.update(cx, |s, cx| s.set_target(target, cx));
+        return;
+    }
+    let words = ("Leave the scripts not saved?", "Stay", "Leave");
+    let to = screen.clone();
+    ask_scripts_unsaved(window, cx, screen, words, move |_, cx| {
+        let target = target.clone();
+        to.update(cx, |s, cx| s.set_target(target, cx));
+    });
+}
+
+/// Asks before edited scripts that are not saved are lost. **Save** keeps them
+/// with the version first, **Leave** lets them go; `then` runs after either.
+/// The words are the title, the way to stay, and the way to leave.
+pub fn ask_scripts_unsaved(
+    window: &mut Window,
+    cx: &mut App,
+    screen: Entity<MigrationScreen>,
+    words: (&'static str, &'static str, &'static str),
+    then: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let (title, keep, leave) = words;
+    let then = Rc::new(then);
+    let handle = window.window_handle();
+    let saveable = screen.read(cx).saveable();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let look = *Look::global(cx);
+        let (after_save, after_leave) = (then.clone(), then.clone());
+        let (to_save, to_forget) = (screen.clone(), screen.clone());
+        let save = Button::new("scripts-save")
+            .label("Save")
+            .primary()
+            .on_click(move |_, window, cx| {
+                let then = after_save.clone();
+                to_save.update(cx, |screen, cx| {
+                    screen.save_then(cx, move |cx| {
+                        handle.update(cx, |_, window, cx| then(window, cx)).ok();
+                    });
+                });
+                window.close_dialog(cx);
+            });
+        dialog
+            .title(title)
+            .w(look.grid(120))
+            .child(
+                div()
+                    .id("scripts-unsaved-text")
+                    .test_support()
+                    .aria_label(SCRIPTS_UNSAVED)
+                    .text_sm()
+                    .child(SCRIPTS_UNSAVED),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(move |b| b.label(keep).ghost()))
+                    .children(saveable.then_some(save))
+                    .child(
+                        DialogAction::new()
+                            .child(Button::new("scripts-leave").label(leave).danger()),
+                    ),
+            )
+            .on_ok(move |_, window, cx| {
+                to_forget.update(cx, |screen, cx| screen.forget_edits(cx));
+                after_leave(window, cx);
+                true
+            })
+    });
+}
+
+/// What the screen says when another project opened over edited scripts.
+const EDITS_LEFT: &str = "Another project opened. The scripts that you edited were not saved.";
+
+/// Why the screen does not save edited scripts into the project that is open now.
+const EDITS_ELSEWHERE: &str = "These scripts belong to another project. They were not saved.";
+
+/// What the question about edited scripts says.
+const SCRIPTS_UNSAVED: &str =
+    "The scripts that you edited are not saved. Save them with the version, or lose them.";
+
+/// The question that a refusal asks a person, if it asks one. `typed` is
+/// the name that the person typed to apply.
+fn question_of(kind: RunKind, failure: &Failure, typed: Option<&str>) -> Option<Question> {
+    if failure.kind != FailureKind::Refused {
+        return None;
+    }
+    match (kind, typed) {
+        (RunKind::Simulate, _) if failure.message.starts_with(ASK_RUN_SCRIPTS) => {
+            Some(Question::RunScripts(failure.consent.clone()))
+        }
+        (RunKind::Apply, Some(typed)) if failure.message.contains(ASK_SCRIPT_RAN) => {
+            Some(Question::ScriptRan(typed.to_string()))
+        }
+        _ => None,
+    }
+}
+
+/// The buttons that answer a question of a refused run.
+fn answers(question: Question, cx: &mut Context<MigrationScreen>) -> AnyElement {
+    let look = *Look::global(cx);
+    let row = div().flex().gap(look.grid(2));
+    match question {
+        Question::RunScripts(consent) => row
+            .child(
+                Button::new("run-scripts")
+                    .small()
+                    .danger()
+                    .label("Run the scripts")
+                    .tooltip("They run as programs on this computer")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.simulate_with(Some(consent.clone()), cx);
+                    })),
+            )
+            .into_any_element(),
+        Question::End(name) => row
+            .child(
+                Button::new("end-type")
+                    .small()
+                    .danger()
+                    .label("End it")
+                    .tooltip("Type the name of the connection to end it")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.end_dialog(name.clone(), window, cx);
+                    })),
+            )
+            .into_any_element(),
+        Question::ScriptRan(_) => row
+            .child(
+                Button::new("run-it-ran")
+                    .small()
+                    .outline()
+                    .label("It ran")
+                    .tooltip("Go on after the script")
+                    .on_click(cx.listener(|this, _, _, cx| this.answer_script(true, cx))),
+            )
+            .child(
+                Button::new("run-again")
+                    .small()
+                    .outline()
+                    .label("Run it again")
+                    .tooltip("Run the script once more, then go on")
+                    .on_click(cx.listener(|this, _, _, cx| this.answer_script(false, cx))),
+            )
+            .into_any_element(),
     }
 }

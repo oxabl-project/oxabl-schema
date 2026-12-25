@@ -1,0 +1,20 @@
+# Changelog
+
+## 0.1.0
+
+The first release: a desktop app for OpenEdge schema on Linux and Windows.
+
+- **Open** a `.df` file, or load the schema of a database that you connect to. Every version is kept in one small `.oxs` project file.
+- **Browse and edit** tables, fields, indexes, triggers and sequences, with undo, Find, an entity diagram and keyboard use of every screen.
+- **Compare** any two versions, a `.df` file or a database, and export an HTML report.
+- **Migrate** between versions: ordered steps, risks, generated ABL scripts, a way back where there is one, a simulation on a scratch copy, and an apply that records what ran.
+- **Look at the data** of a connected database with pages, filters and search.
+- **Check the health** of the schema and of a running database, with measurements over time.
+- **Connect an assistant** over a local MCP server. It can only read until you turn on Edit, Database, Rows or Programs.
+- **Command line** for the same work, and a guide inside the app.
+
+Known limits:
+
+- An export does not keep `CAN-*`, `LABEL-SA` and `VALMSG-SA` of a table or `BUFFER-POOL` of an index. The app says so when a file has them. Keep the original `.df`.
+- Try a migration on a copy first. FIND triggers still fire in generated scripts.
+- On Windows, a database password with a backslash is refused. The app was tested there by its automatic tests, not yet with a real OpenEdge.

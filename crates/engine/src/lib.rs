@@ -8,9 +8,11 @@ mod apply;
 mod catalog;
 mod client;
 pub mod codepage;
+mod connections;
 mod database;
 mod discard;
 mod edits;
+mod exports;
 mod find;
 mod history;
 mod legs;
@@ -19,6 +21,7 @@ mod migration;
 mod project;
 mod reads;
 mod real;
+mod report;
 mod schema;
 #[cfg(feature = "test-support")]
 pub mod synthetic;
@@ -68,6 +71,31 @@ pub trait World: Send {
     /// The connections that the person saved.
     fn connections(&self) -> Result<Vec<Connection>, String>;
     fn save_connections(&self, connections: &[Connection]) -> Result<(), String>;
+    /// The connections with the names that they had before. A world that does
+    /// not keep earlier names gives none.
+    fn saved(&self) -> Result<Vec<Saved>, String> {
+        Ok(self
+            .connections()?
+            .into_iter()
+            .map(|connection| Saved {
+                connection,
+                earlier_names: Vec::new(),
+            })
+            .collect())
+    }
+    /// Saves the connections with their earlier names, all or nothing.
+    fn keep_saved(&self, saved: &[Saved]) -> Result<(), String> {
+        let list: Vec<Connection> = saved.iter().map(|s| s.connection.clone()).collect();
+        self.save_connections(&list)
+    }
+}
+
+/// A saved connection and the names that it had before. A project that
+/// recorded an apply under an earlier name finds the record by it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Saved {
+    pub connection: Connection,
+    pub earlier_names: Vec<String>,
 }
 
 pub struct Parts {
@@ -186,6 +214,9 @@ pub(crate) struct Record {
     pub connection: String,
     /// The record of the connection before this apply.
     pub previous: Option<AppliedMigration>,
+    /// What a person says of a script that started before the app stopped:
+    /// whether it ran.
+    pub script_ran: Option<bool>,
 }
 
 pub(crate) enum DatabaseJob {
@@ -198,7 +229,8 @@ pub(crate) enum DatabaseJob {
 
 pub(crate) enum SchemaJob {
     Command(Command),
-    WithDatabase(Command, Box<Image>),
+    /// The schema of the database, and what the image does not keep of its dump.
+    WithDatabase(Command, Box<(Image, Option<String>)>),
     Measured(Box<Telemetry>),
 }
 

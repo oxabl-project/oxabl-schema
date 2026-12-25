@@ -1,4 +1,5 @@
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -9,8 +10,9 @@ use oxabl_schema_engine::Client;
 use crate::http::{
     Connection, HEAD_BYTES_MAX, Head, ReadError, Response, find_head_end, parse_head, refuse,
 };
-use crate::protocol::{self, Call};
-use crate::{CONNECTIONS_MAX, Permissions, Server, ServerOptions, token};
+use crate::protocol::{self, Call, Running};
+use crate::scope::{Disk, RealDisk};
+use crate::{CONNECTIONS_MAX, Develop, Permissions, Server, ServerOptions, token};
 
 /// The most requests on one kept connection.
 const REQUESTS_PER_CONNECTION_MAX: usize = 10_000;
@@ -21,8 +23,12 @@ pub struct Shared {
     pub stop: AtomicBool,
     token: Mutex<String>,
     permissions: Mutex<Permissions>,
+    folders: Mutex<Vec<PathBuf>>,
+    develop: Mutex<Develop>,
     active: AtomicUsize,
     port: u16,
+    disk: Box<dyn Disk>,
+    pub running: Arc<Running>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -45,6 +51,22 @@ impl Shared {
     pub fn set_permissions(&self, permissions: Permissions) {
         *lock(&self.permissions) = permissions;
     }
+
+    pub fn folders(&self) -> Vec<PathBuf> {
+        lock(&self.folders).clone()
+    }
+
+    pub fn set_folders(&self, folders: Vec<PathBuf>) {
+        *lock(&self.folders) = folders;
+    }
+
+    pub fn develop(&self) -> Develop {
+        lock(&self.develop).clone()
+    }
+
+    pub fn set_develop(&self, develop: Develop) {
+        *lock(&self.develop) = develop;
+    }
 }
 
 pub fn shared(client: Client, options: ServerOptions, port: u16) -> std::io::Result<Shared> {
@@ -59,12 +81,20 @@ pub fn shared(client: Client, options: ServerOptions, port: u16) -> std::io::Res
         stop: AtomicBool::new(false),
         token: Mutex::new(options.token),
         permissions: Mutex::new(options.permissions),
+        folders: Mutex::new(Vec::new()),
+        develop: Mutex::new(Develop::default()),
         active: AtomicUsize::new(0),
         port,
+        disk: Box::new(RealDisk),
+        running: Arc::new(Running::default()),
     })
 }
 
-pub fn start(client: Client, options: ServerOptions) -> std::io::Result<Server> {
+pub fn start(
+    client: Client,
+    options: ServerOptions,
+    disk: Box<dyn Disk>,
+) -> std::io::Result<Server> {
     if !token::is_valid(&options.token) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -74,7 +104,9 @@ pub fn start(client: Client, options: ServerOptions) -> std::io::Result<Server> 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.port))?;
     let address = listener.local_addr()?;
     assert!(address.ip().is_loopback());
-    let shared = Arc::new(shared(client, options, address.port())?);
+    let mut shared = shared(client, options, address.port())?;
+    shared.disk = disk;
+    let shared = Arc::new(shared);
     let (sender, receiver) = sync_channel::<TcpStream>(CONNECTIONS_MAX);
     let receiver = Arc::new(Mutex::new(receiver));
     let mut threads = Vec::with_capacity(CONNECTIONS_MAX + 1);
@@ -95,6 +127,7 @@ pub fn start(client: Client, options: ServerOptions) -> std::io::Result<Server> 
         address,
         shared,
         threads,
+        address_file: None,
     })
 }
 
@@ -163,11 +196,20 @@ fn serve(shared: &Shared, mut connection: Connection) {
         let call = Call {
             client: &shared.client,
             permissions: shared.permissions(),
+            folders: shared.folders(),
+            develop: shared.develop(),
             stop: &shared.stop,
             gone: &|| connection.client_gone(),
             head: &head,
+            disk: shared.disk.as_ref(),
+            running: &shared.running,
         };
-        let Some(response) = protocol::handle(&call, &body) else {
+        let answered = if head.path == PROVE_PATH {
+            Some(prove(shared, &body))
+        } else {
+            protocol::handle(&call, &body)
+        };
+        let Some(response) = answered else {
             return;
         };
         if connection.write(&response, head.keep_alive).is_err() || !head.keep_alive {
@@ -210,11 +252,19 @@ fn answer_whole(shared: &Shared, bytes: &[u8]) -> Result<Option<Response>, ReadE
     let call = Call {
         client: &shared.client,
         permissions: shared.permissions(),
+        folders: shared.folders(),
+        develop: shared.develop(),
         stop: &shared.stop,
         gone: &|| false,
         head: &head,
+        disk: shared.disk.as_ref(),
+        running: &shared.running,
     };
-    Ok(protocol::handle(&call, &body[..head.content_length]))
+    let body = &body[..head.content_length];
+    if head.path == PROVE_PATH {
+        return Ok(Some(prove(shared, body)));
+    }
+    Ok(protocol::handle(&call, body))
 }
 
 /// Answers one JSON-RPC message with no HTTP around it, as a client of the earlier
@@ -230,9 +280,13 @@ pub fn answer_message(shared: &Shared, body: &[u8]) -> Option<Vec<u8>> {
     let call = Call {
         client: &shared.client,
         permissions: shared.permissions(),
+        folders: shared.folders(),
+        develop: shared.develop(),
         stop: &shared.stop,
         gone: &|| false,
         head: &head,
+        disk: shared.disk.as_ref(),
+        running: &shared.running,
     };
     protocol::handle(&call, body)
         .map(|response| response.body)
@@ -263,6 +317,9 @@ fn admit(shared: &Shared, head: &Head) -> Result<(), Response> {
         if !is_local_origin(origin, shared.port) {
             return Err(Response::text(403, "Requests from web pages are refused."));
         }
+    }
+    if head.path == PROVE_PATH {
+        return admit_proof(head);
     }
     let path_token = match head.path.as_str() {
         "/mcp" => None,
@@ -295,6 +352,28 @@ fn admit(shared: &Shared, head: &Head) -> Result<(), Response> {
         return Err(Response::text(415, "Send JSON."));
     }
     Ok(())
+}
+
+/// The path where a client checks that the server holds the token, before it sends it.
+pub const PROVE_PATH: &str = "/prove";
+
+fn admit_proof(head: &Head) -> Result<(), Response> {
+    if head.method != "POST" {
+        let mut response = Response::text(405, "Send the challenge with POST.");
+        response.headers.push(("Allow", "POST".into()));
+        return Err(response);
+    }
+    Ok(())
+}
+
+/// Answers a challenge: the body is a nonce, the answer is the proof that this server holds
+/// the token.
+fn prove(shared: &Shared, body: &[u8]) -> Response {
+    let nonce = std::str::from_utf8(body).unwrap_or_default().trim();
+    match token::proof(&shared.token(), shared.port, nonce) {
+        Some(proof) => Response::text(200, &proof),
+        None => Response::text(400, "Send a nonce of 64 hexadecimal characters."),
+    }
 }
 
 fn is_local_host(host: Option<&str>, port: u16) -> bool {

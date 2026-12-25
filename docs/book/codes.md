@@ -109,4 +109,6 @@ A risk belongs to one change in a [migration](migrations.md). **Online** says th
 | `MG027` | Safe | Yes | No | Attributes of a table change. This takes a short schema lock. |
 | `MG028` | Safe | Yes | No | Attributes of a sequence change. This takes a short schema lock. |
 | `MG029` | Caution | Yes | No | An index is new and unique, or becomes unique. A script lists the duplicate values first. |
+| `MG030` | Caution | Yes | No | A decimal field gets fewer decimal places. Values are rounded the next time they are written. |
+| `MG031` | Caution | Yes | No | The range of a sequence gets narrower, or its cycling changes. The next value can fail or repeat. |
 

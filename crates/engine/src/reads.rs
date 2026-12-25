@@ -176,16 +176,17 @@ impl SchemaSide {
         to: &VersionRef,
         renames: &[RenameHint],
     ) -> Answer {
+        self.notes.file = None;
         let from = self.resolve(from)?;
         let to = self.resolve(to)?;
-        Ok(Reply::Changes(oxabl_schema_migrate::changes(
-            &from, &to, renames,
-        )))
+        let mut changes = oxabl_schema_migrate::changes(&from, &to, renames);
+        changes.not_kept = self.notes.file.take();
+        Ok(Reply::Changes(changes))
     }
 
     pub fn export_df(&mut self, version: &VersionRef, path: &str) -> Answer {
         let image = self.resolve(version)?;
-        let bytes = crate::codepage::encode(&image.to_df(), image.codepage())?;
+        let bytes = crate::codepage::encode_df(&image.to_df())?;
         self.shared
             .world()
             .write(std::path::Path::new(path), &bytes)

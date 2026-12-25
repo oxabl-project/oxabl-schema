@@ -63,7 +63,8 @@ fn plain_value(data_type: &SchemaType) -> Option<&'static str> {
     })
 }
 
-/// A program that changes the rows of `table` in small transactions.
+/// A program that changes the rows of `table` in small transactions, with
+/// the schema triggers of the table off.
 pub(crate) struct Batch<'s> {
     pub purpose: &'s str,
     pub table: &'s str,
@@ -92,6 +93,10 @@ pub(crate) fn batch(batch: &Batch<'_>) -> String {
     put(
         &mut out,
         &format!("DEFINE BUFFER bWrite FOR {}.\n", batch.table),
+    );
+    put(
+        &mut out,
+        &format!("DISABLE TRIGGERS FOR LOAD OF {}.\n", batch.table),
     );
     put(&mut out, &format!("FOR EACH bRead NO-LOCK{filter}:"));
     out.push_str("  CREATE ttBatch.\n  ttBatch.rRow = ROWID(bRead).\n  iSeen = iSeen + 1.\n");

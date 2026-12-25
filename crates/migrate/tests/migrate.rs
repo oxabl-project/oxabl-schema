@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use common::{check_down, check_scripts, check_sections, load, plan_of, rename};
 use oxabl_schema::{AttrText, DfEdit, Field, ObjectRef, SchemaType, Table};
 use oxabl_schema_api::{
-    Migration, MigrationStep, ObjectKind, RenameHint, ScriptPhase, SectionKind, StepAction,
+    Migration, MigrationScript, MigrationStep, ObjectKind, RenameHint, ScriptPhase, SectionKind,
+    StepAction,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_migrate::{bundle, changes, likely_renames};
@@ -55,6 +56,12 @@ const CASES: &[Case] = &[
     ("int64", &[PreDeploy], &["MG017"], &[]),
     ("int64-extent", &[PreDeploy], &["MG017"], &[]),
     (
+        "int64-drop-index",
+        &[PreDeploy, PostDeploy],
+        &["MG017", "MG013"],
+        &[],
+    ),
+    (
         "date-text",
         &[PreDeploy, Offline],
         &["MG015"],
@@ -84,6 +91,8 @@ const CASES: &[Case] = &[
     ("trigger", &[Trigger], &["MG008"], &[]),
     ("sequences", &[PreDeploy], &["MG002", "MG028"], &[]),
     ("label", &[PreDeploy], &["MG006"], &[]),
+    ("fewer-decimals", &[PreDeploy], &["MG030"], &[]),
+    ("narrower-sequence", &[PreDeploy], &["MG031"], &[]),
     (
         "new-primary",
         &[Offline],
@@ -337,6 +346,74 @@ fn an_old_saved_copy_script_runs_after_the_pre_deploy_section() {
     assert_eq!(names[2], "Run copy-item-price", "{names:?}");
 }
 
+/// A script is generated when its text is the one the app writes, whatever a client says.
+#[test]
+fn a_script_is_generated_only_with_the_text_that_the_app_wrote() {
+    let base = load(&read("base.df").expect("the base is there"));
+    let to = load(&read("type-change.df").expect("the case is there"));
+    let planned = |given: &[MigrationScript]| {
+        oxabl_schema_migrate::plan(
+            oxabl_schema_migrate::Side {
+                name: &oxabl_schema_api::VersionRef::Empty,
+                image: &base,
+            },
+            oxabl_schema_migrate::Side {
+                name: &oxabl_schema_api::VersionRef::Empty,
+                image: &to,
+            },
+            &[],
+            given,
+        )
+        .scripts
+    };
+    let written = planned(&[]);
+    let copy = written
+        .iter()
+        .find(|s| s.name == "copy-item-price")
+        .expect("the copy");
+    assert!(copy.generated);
+    let mut edited = copy.clone();
+    edited.abl.push_str("/* changed */\n");
+    let mut same = copy.clone();
+    same.generated = false;
+    let mut late = copy.clone();
+    late.phase = ScriptPhase::After;
+    let mut early = copy.clone();
+    early.phase = ScriptPhase::Before;
+    assert_eq!(copy.phase, ScriptPhase::During);
+    let stranger = MigrationScript {
+        name: "check-orders".to_string(),
+        phase: ScriptPhase::Before,
+        abl: "/* Safe to run again. */".to_string(),
+        generated: true,
+    };
+    let flags = |scripts: Vec<MigrationScript>| -> Vec<(String, bool)> {
+        scripts.into_iter().map(|s| (s.name, s.generated)).collect()
+    };
+    assert_eq!(
+        flags(planned(&[edited, stranger.clone()])),
+        vec![
+            ("copy-item-price".to_string(), false),
+            ("check-orders".to_string(), false)
+        ]
+    );
+    assert_eq!(
+        flags(planned(&[late])),
+        vec![("copy-item-price".to_string(), false)]
+    );
+    assert_eq!(
+        flags(planned(&[early])),
+        vec![("copy-item-price".to_string(), true)]
+    );
+    assert_eq!(
+        flags(planned(&[same, stranger])),
+        vec![
+            ("copy-item-price".to_string(), true),
+            ("check-orders".to_string(), false)
+        ]
+    );
+}
+
 #[test]
 fn changes_name_objects_and_suggest_renames() {
     let base = load(&read("base.df").expect("the base is there"));
@@ -552,4 +629,80 @@ fn every_bundle_is_what_a_person_read() {
         differ.is_empty(),
         "these bundles differ from tests/golden: {differ:?}; read the change, then OXS_BLESS=1"
     );
+}
+
+fn table_text(name: &str, dump_name: &str) -> String {
+    format!(
+        "ADD TABLE \"{name}\"\n  AREA \"Data\"\n  DUMP-NAME \"{dump_name}\"\n\nADD FIELD \"Id\" OF \"{name}\" AS integer\n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  POSITION 2\n  ORDER 10\n\nADD INDEX \"Id\" ON \"{name}\"\n  AREA \"Index\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"Id\" ASCENDING\n\n"
+    )
+}
+
+#[test]
+fn exports_of_dropped_tables_never_share_or_leave_the_folder() {
+    let from = [
+        table_text("Alpha", "same"),
+        table_text("Beta", "SAME"),
+        table_text("Gamma", "../../escape"),
+        table_text("Delta", "C:\\data\\out"),
+    ]
+    .concat();
+    let migration = plan_of(&load(&from), &load(""), &[]);
+    let files: Vec<String> = (migration.scripts.iter())
+        .filter(|script| script.name.starts_with("export-"))
+        .filter_map(|script| {
+            let line = script.abl.lines().find(|l| l.contains("TO VALUE("))?;
+            let start = line.find("VALUE(\"")? + 7;
+            Some(line[start..line.rfind("\")")?].to_string())
+        })
+        .collect();
+    assert_eq!(files.len(), 4, "{files:?}");
+    let folded: std::collections::BTreeSet<String> =
+        files.iter().map(|f| f.to_lowercase()).collect();
+    assert_eq!(folded.len(), 4, "two exports write one file: {files:?}");
+    for file in &files {
+        let stem = file.strip_suffix(".d").unwrap_or(file);
+        assert!(
+            !stem.is_empty()
+                && stem
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            "{file} could name a folder"
+        );
+    }
+}
+
+#[test]
+fn a_script_that_writes_rows_turns_the_schema_triggers_off() {
+    let base = read("base.df").expect("the base is there");
+    let mut writers = 0;
+    for &(name, ..) in CASES {
+        let from_text = read(&format!("{name}.from.df")).unwrap_or_else(|| base.clone());
+        let to_text = read(&format!("{name}.df")).expect("the case is there");
+        let migration = plan_of(&load(&from_text), &load(&to_text), &renames_of(name));
+        for script in &migration.scripts {
+            let buffer = script.abl.lines().find_map(|line| {
+                line.strip_prefix("DEFINE BUFFER bWrite FOR ")
+                    .map(|rest| rest.trim_end_matches('.'))
+            });
+            let Some(table) = buffer else {
+                assert!(
+                    !script.abl.contains("EXCLUSIVE-LOCK"),
+                    "{name}: {}",
+                    script.name
+                );
+                continue;
+            };
+            writers += 1;
+            let off = format!("DISABLE TRIGGERS FOR LOAD OF {table}.\n");
+            assert!(
+                script.abl.contains(&off),
+                "{name}: {}\n{}",
+                script.name,
+                script.abl
+            );
+            let first_write = script.abl.find("EXCLUSIVE-LOCK").expect("a write");
+            assert!(script.abl.find(&off) < Some(first_write));
+        }
+    }
+    assert!(writers >= 5, "{writers} scripts write rows");
 }

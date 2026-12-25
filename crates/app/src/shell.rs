@@ -4,15 +4,17 @@ use std::rc::Rc;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::live_region::LiveRegion;
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, PathPromptOptions,
-    Role, SharedString, Subscription, Window, div, px,
+    AnyElement, AnyView, App, Context, Entity, ExternalPaths, FocusHandle, Focusable,
+    PathPromptOptions, Role, SharedString, StyleRefinement, Subscription, Window, div, px,
 };
-use oxabl_schema_api::{Command, ConnectionState};
+use oxabl_schema_api::{Command, ConnectionState, VersionRef};
 use oxabl_schema_engine::Client;
 
 use crate::Options;
@@ -26,8 +28,8 @@ use crate::screens::migration::MigrationScreen;
 use crate::screens::schema::SchemaScreen;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::versions::VersionsScreen;
-use crate::screens::{Screen, connect, start};
-use crate::session::{SLOW, Session, SessionEvent, Show};
+use crate::screens::{Screen, connect, report, start};
+use crate::session::{SLOW, Session, SessionEvent, Show, failure_parts};
 use crate::settings::Prefs;
 use crate::theme::{self, Appearance, Look, SCALE_MAX, SCALE_MIN, SCALE_STEP};
 use crate::widgets::palette::{Palette, PaletteEvent};
@@ -53,6 +55,11 @@ pub struct Shell {
     connection_seen: Option<String>,
     /// The project that the window title names.
     titled: Option<String>,
+    /// What the last load did not keep, as the banner last showed it.
+    not_kept_seen: Option<String>,
+    not_kept_hidden: bool,
+    /// A close that the quit sent has not answered yet.
+    closing: bool,
     focus: FocusHandle,
     /// The screen's own region, where the focus rests after a change of screen.
     screen_focus: FocusHandle,
@@ -102,7 +109,9 @@ impl Shell {
                     theme::apply(Appearance::System, scale, Some(window), cx);
                 }
             }),
+            cx.observe_global_in::<theme::Look>(window, |_, window, _| window.refresh()),
         ];
+        Self::ask_before_close(window, cx);
         let focus = cx.focus_handle();
         let screen_focus = cx.focus_handle();
         window.focus(&screen_focus, cx);
@@ -145,6 +154,9 @@ impl Shell {
             said: 0,
             connection_seen: None,
             titled: None,
+            not_kept_seen: None,
+            not_kept_hidden: false,
+            closing: false,
             focus,
             screen_focus,
             before_palette: None,
@@ -176,8 +188,45 @@ impl Shell {
     ) {
         match event {
             SessionEvent::Failed(failure) => {
-                self.alert = failure.message.clone().into();
-                window.push_notification(Notification::error(failure.message.clone()), cx);
+                let (summary, details) = failure_parts(&failure.message);
+                self.alert = SharedString::from(summary.to_string());
+                let mut note = Notification::error(summary.to_string());
+                if let Some(details) = details.map(str::to_string) {
+                    note = note.action(move |_, _, _| {
+                        let details = details.clone();
+                        Button::new("copy-details")
+                            .label("Copy details")
+                            .small()
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                    details.clone(),
+                                ));
+                            })
+                    });
+                }
+                window.push_notification(note, cx);
+            }
+            SessionEvent::FailedRetry(failure, command) => {
+                let (summary, _) = failure_parts(&failure.message);
+                self.alert = SharedString::from(summary.to_string());
+                let session = self.session.downgrade();
+                let command = command.clone();
+                let note = Notification::error(summary.to_string()).action(move |_, _, _| {
+                    let session = session.clone();
+                    let command = command.clone();
+                    Button::new("retry")
+                        .label("Retry")
+                        .small()
+                        .on_click(move |_, _, cx| {
+                            let command = command.clone();
+                            session
+                                .update(cx, |s, cx| {
+                                    s.send_retry(command, cx, |s, _, cx| s.refresh(cx))
+                                })
+                                .ok();
+                        })
+                });
+                window.push_notification(note, cx);
             }
             SessionEvent::Opened => {
                 self.screen = Screen::Schema;
@@ -190,7 +239,7 @@ impl Shell {
                 self.say(&text);
                 window.push_notification(Notification::success(text), cx);
             }
-            SessionEvent::Changed => {}
+            SessionEvent::Changed => self.watch_not_kept(cx),
             SessionEvent::Show(show) => self.show(show.clone(), window, cx),
         }
         cx.notify();
@@ -199,7 +248,9 @@ impl Shell {
     fn announce_connection(&mut self, cx: &App) {
         let text = match &self.session.read(cx).connection {
             ConnectionState::Connected { name, .. } => Some(format!("Connected to {name}.")),
-            ConnectionState::Failed { name, message } => Some(format!("{name} failed: {message}")),
+            ConnectionState::Failed { name, message } => {
+                Some(format!("{name} failed: {}", failure_parts(message).0))
+            }
             ConnectionState::Disconnected | ConnectionState::Connecting { .. } => None,
         };
         if text != self.connection_seen {
@@ -307,8 +358,34 @@ impl Shell {
         cx.notify();
     }
 
-    /// Opens a project, or makes one beside a `.df` file.
-    pub fn open_path(&mut self, path: &Path, _: &mut Window, cx: &mut Context<Self>) {
+    /// Opens a project, or makes one beside a `.df` file. A working copy that
+    /// could not be saved is given up first, when the person agrees.
+    pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let replaces = self.session.read(cx).project.is_some()
+            && !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("df"));
+        let words = ("Open with the scripts not saved?", "Stay", "Open");
+        let again = path.to_path_buf();
+        if let Some(screen) = self.losing(|m| replaces && m.unsaved(), cx) {
+            Self::ask_scripts_then(screen, words, window, cx, move |shell, window, cx| {
+                shell.open_path(&again, window, cx);
+            });
+            return;
+        }
+        if !(replaces && self.save_failed(cx).is_some()) {
+            self.open_path_now(path, cx);
+            return;
+        }
+        let (shell, path) = (cx.entity().downgrade(), path.to_path_buf());
+        self.ask_give_up(window, cx, "Open", move |_, cx| {
+            shell
+                .update(cx, |shell, cx| shell.open_path_now(&path, cx))
+                .ok();
+        });
+    }
+
+    fn open_path_now(&mut self, path: &Path, cx: &mut Context<Self>) {
         let text = path.to_string_lossy().into_owned();
         let is_df = path
             .extension()
@@ -370,6 +447,25 @@ impl Shell {
     }
 
     fn prompt_new_from_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = ("Start with the scripts not saved?", "Stay", "Start");
+        if let Some(screen) = self.losing(MigrationScreen::unsaved, cx) {
+            let again = Self::prompt_new_from_database;
+            Self::ask_scripts_then(screen, words, window, cx, again);
+            return;
+        }
+        if self.session.read(cx).project.is_some() && self.save_failed(cx).is_some() {
+            let shell = cx.entity().downgrade();
+            self.ask_give_up(window, cx, "Start", move |window, cx| {
+                shell
+                    .update(cx, |shell, cx| shell.new_from_database(window, cx))
+                    .ok();
+            });
+            return;
+        }
+        self.new_from_database(window, cx);
+    }
+
+    fn new_from_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(
             self.session.read(cx).connection,
             ConnectionState::Connected { .. }
@@ -393,7 +489,7 @@ impl Shell {
                         },
                         cx,
                         |s, _, cx| {
-                            s.send(Command::ImportDatabase, cx, |s, _, cx| s.refresh(cx));
+                            s.send_retry(Command::ImportDatabase, cx, |s, _, cx| s.refresh(cx));
                             s.refresh(cx);
                         },
                     );
@@ -488,6 +584,13 @@ impl Shell {
     }
 
     fn show(&mut self, show: Show, window: &mut Window, cx: &mut Context<Self>) {
+        let words = ("Leave the scripts not saved?", "Stay", "Leave");
+        if let Some(screen) = self.losing(|m| m.would_lose(&show), cx) {
+            Self::ask_scripts_then(screen, words, window, cx, move |shell, window, cx| {
+                shell.show(show.clone(), window, cx);
+            });
+            return;
+        }
         match show {
             Show::Compare { from, to } => {
                 self.go(Screen::Changes, window, cx);
@@ -518,6 +621,275 @@ impl Shell {
         if let Some(changes) = self.screens.changes.clone() {
             changes.update(cx, |changes, cx| changes.step(delta, window, cx));
         }
+    }
+
+    /// Quits, after a question when an apply changes a database now.
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ask_before_quit(window, cx) {
+            cx.quit();
+        }
+    }
+
+    /// Asks before a quit ends an apply or loses changes that could not be
+    /// saved, or closes the project first so that a save that fails now is
+    /// asked about too. `true` when the quit goes on later, after the question
+    /// or the close.
+    fn ask_before_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let applying = self.applies(cx);
+        if self.closing {
+            return true;
+        }
+        if self.save_failed(cx).is_some() {
+            self.ask_give_up(window, cx, "Quit", |_, cx| cx.quit());
+            return true;
+        }
+        if applying {
+            crate::screens::migration::ask_during_apply(
+                window,
+                cx,
+                "Quit during the apply?",
+                "Quit",
+                |cx: &mut App| cx.quit(),
+            );
+            return true;
+        }
+        let words = ("Quit with the scripts not saved?", "Keep open", "Quit");
+        if let Some(screen) = self.losing(MigrationScreen::unsaved, cx) {
+            Self::ask_scripts_then(screen, words, window, cx, Self::quit);
+            return true;
+        }
+        if self.session.read(cx).project.is_none() {
+            return false;
+        }
+        let handle = window.window_handle();
+        let shell = cx.entity().downgrade();
+        self.closing = true;
+        self.session.update(cx, |session, cx| {
+            session.try_send(Command::CloseProject, cx, move |_, closed, cx| {
+                if closed.is_ok() {
+                    cx.quit();
+                    return;
+                }
+                cx.defer(move |cx| {
+                    let asked = handle.update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| {
+                            shell.closing = false;
+                            shell.ask_give_up(window, cx, "Quit", |_, cx| cx.quit());
+                        })
+                    });
+                    if !matches!(asked, Ok(Ok(()))) {
+                        cx.quit();
+                    }
+                });
+            });
+        });
+        true
+    }
+
+    /// Asks the same as a quit when the window manager closes the window.
+    fn ask_before_close(window: &mut Window, cx: &mut Context<Self>) {
+        let shell = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let asked = shell.update(cx, |shell, cx| shell.ask_before_quit(window, cx));
+            !asked.unwrap_or(false)
+        });
+    }
+
+    /// Whether an apply changes a database now, whoever started it: the
+    /// Migration screen, or an assistant through the server of the window.
+    fn applies(&self, cx: &App) -> bool {
+        let screen = self.screens.migration.as_ref().map(|m| m.read(cx));
+        if screen.is_some_and(|m| m.applying()) {
+            return true;
+        }
+        if !self.session.read(cx).mcp.read(cx).busy.is_empty() {
+            return true;
+        }
+        let simulating = screen.is_some_and(|m| m.simulating());
+        !simulating && self.session.read(cx).running.current.is_some()
+    }
+
+    /// Closes the project, after a question when its working copy could not be saved.
+    fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = ("Close with the scripts not saved?", "Keep open", "Close");
+        if let Some(screen) = self.losing(MigrationScreen::unsaved, cx) {
+            Self::ask_scripts_then(screen, words, window, cx, Self::close_project);
+            return;
+        }
+        if self.save_failed(cx).is_none() {
+            self.session.update(cx, |s, cx| s.close(cx));
+            return;
+        }
+        let shell = cx.entity().downgrade();
+        self.ask_give_up(window, cx, "Close", move |_, cx| {
+            let closed = shell.update(cx, |shell, cx| {
+                shell.session.update(cx, |s, cx| s.close(cx));
+            });
+            closed.ok();
+        });
+    }
+
+    /// The Migration screen, when `lost` says that a step loses its edited scripts: a quit, a
+    /// close, another project or another migration.
+    fn losing(
+        &self,
+        lost: impl Fn(&MigrationScreen) -> bool,
+        cx: &App,
+    ) -> Option<Entity<MigrationScreen>> {
+        let screen = self.screens.migration.clone();
+        screen.filter(|m| lost(m.read(cx)))
+    }
+
+    /// Asks about the edited scripts of `screen` that are not saved; `again` runs after the
+    /// answer.
+    fn ask_scripts_then(
+        screen: Entity<MigrationScreen>,
+        words: (&'static str, &'static str, &'static str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        again: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let shell = cx.entity().downgrade();
+        let then = move |window: &mut Window, cx: &mut App| {
+            shell.update(cx, |shell, cx| again(shell, window, cx)).ok();
+        };
+        crate::screens::migration::ask_scripts_unsaved(window, cx, screen, words, then);
+    }
+
+    /// Asks whether to leave the working copy that could not be saved. When the
+    /// person agrees, the engine hears it before `then` runs.
+    fn ask_give_up(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        leave: &'static str,
+        then: impl Fn(&mut Window, &mut App) + 'static,
+    ) {
+        let applying = self.applies(cx);
+        ask_give_up(
+            window,
+            cx,
+            self.session.clone(),
+            (give_up_text(applying, leave), leave),
+            Rc::new(then),
+        );
+    }
+
+    /// Why the working copy could not be saved, while that lasts.
+    fn save_failed(&self, cx: &App) -> Option<String> {
+        self.session.read(cx).project.as_ref()?.save_failed.clone()
+    }
+
+    /// Asks for a place and writes the working copy there as a `.df` file.
+    fn export_working_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = std::env::current_dir().unwrap_or_default();
+        let path = cx.prompt_for_new_path(&directory, Some("working-copy.df"));
+        let session = self.session.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let path = path.to_string_lossy().into_owned();
+            let command = Command::ExportDf {
+                version: VersionRef::Draft,
+                path: path.clone(),
+            };
+            session.update(cx, |session, cx| {
+                session.send(command, cx, move |session, _, cx| {
+                    session.announce(format!("Saved {path}."), cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// What the last load did not keep, while that lasts.
+    fn not_kept(&self, cx: &App) -> Option<String> {
+        self.session.read(cx).project.as_ref()?.not_kept.clone()
+    }
+
+    /// Shows the banner again and tells a screen reader when a load leaves something out.
+    fn watch_not_kept(&mut self, cx: &App) {
+        let note = self.not_kept(cx);
+        if note == self.not_kept_seen {
+            return;
+        }
+        self.not_kept_hidden = false;
+        if let Some(text) = &note {
+            self.say(text);
+        }
+        self.not_kept_seen = note;
+    }
+
+    fn not_kept_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.not_kept_hidden {
+            return None;
+        }
+        let look = *Look::global(cx);
+        let text = SharedString::from(self.not_kept(cx)?);
+        Some(
+            div()
+                .id("not-kept")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(look.grid(3))
+                .px(look.grid(3))
+                .py(look.grid(1))
+                .text_sm()
+                .text_color(look.c(|p| p.text))
+                .bg(look.c(|p| p.surface))
+                .border_b_1()
+                .border_color(look.c(|p| p.changed))
+                .child(div().flex_1().min_w_0().child(text))
+                .child(
+                    div().flex_none().child(
+                        Button::new("not-kept-hide")
+                            .label("Hide")
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.not_kept_hidden = true;
+                                cx.notify();
+                            })),
+                    ),
+                ),
+        )
+    }
+
+    fn save_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let failed = self.save_failed(cx)?;
+        let look = *Look::global(cx);
+        let text = SharedString::from(format!(
+            "Your changes are not saved. {failed} The app keeps trying."
+        ));
+        Some(
+            div()
+                .id("save-failed")
+                .test_support()
+                .role(Role::Alert)
+                .aria_label(text.clone())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(look.grid(3))
+                .px(look.grid(3))
+                .py(look.grid(1))
+                .text_sm()
+                .text_color(look.c(|p| p.removed))
+                .bg(look.c(|p| p.surface))
+                .border_b_1()
+                .border_color(look.c(|p| p.removed))
+                .child(div().flex_1().child(text))
+                .child(
+                    Button::new("save-failed-export")
+                        .label("Export .df")
+                        .small()
+                        .on_click(cx.listener(|this, _, w, cx| this.export_working_copy(w, cx))),
+                ),
+        )
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -609,18 +981,26 @@ impl Shell {
         }
         self.ensure_screen(window, cx);
         let s = &self.screens;
-        let view = match self.screen {
-            Screen::Schema => s.schema.clone().map(|v| v.into_any_element()),
-            Screen::Changes => s.changes.clone().map(|v| v.into_any_element()),
-            Screen::Versions => s.versions.clone().map(|v| v.into_any_element()),
-            Screen::Migration => s.migration.clone().map(|v| v.into_any_element()),
-            Screen::Diagram => s.diagram.clone().map(|v| v.into_any_element()),
-            Screen::Data => s.data.clone().map(|v| v.into_any_element()),
-            Screen::Health => s.health.clone().map(|v| v.into_any_element()),
-            Screen::Guide => s.guide.clone().map(|v| v.into_any_element()),
-            Screen::Settings => s.settings.clone().map(|v| v.into_any_element()),
+        let view: Option<AnyView> = match self.screen {
+            Screen::Schema => s.schema.clone().map(AnyView::from),
+            Screen::Changes => s.changes.clone().map(AnyView::from),
+            Screen::Versions => s.versions.clone().map(AnyView::from),
+            Screen::Migration => s.migration.clone().map(AnyView::from),
+            Screen::Diagram => s.diagram.clone().map(AnyView::from),
+            Screen::Data => s.data.clone().map(AnyView::from),
+            Screen::Health => s.health.clone().map(AnyView::from),
+            Screen::Guide => s.guide.clone().map(AnyView::from),
+            Screen::Settings => s.settings.clone().map(AnyView::from),
         };
-        view.unwrap_or_else(|| div().into_any_element())
+        let Some(view) = view else {
+            return div().into_any_element();
+        };
+        if self.palette_open {
+            view.cached(StyleRefinement::default().size_full())
+                .into_any_element()
+        } else {
+            view.into_any_element()
+        }
     }
 }
 
@@ -640,8 +1020,8 @@ impl Shell {
                     this.prompt_new_from_database(w, cx)
                 }),
             )
-            .on_action(cx.listener(|this, _: &CloseProject, _, cx| {
-                this.session.update(cx, |s, cx| s.close(cx));
+            .on_action(cx.listener(|this, _: &CloseProject, window, cx| {
+                this.close_project(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Commit, w, cx| {
                 if this
@@ -719,6 +1099,35 @@ impl Shell {
         }))
     }
 
+    fn register_table_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
+        root.on_action(
+            cx.listener(|this, _: &GoBack, w, cx| this.with_schema(w, cx, SchemaScreen::go_back)),
+        )
+        .on_action(cx.listener(|this, _: &GoForward, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::go_forward)
+        }))
+        .on_action(cx.listener(|this, _: &GoOverview, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::go_overview)
+        }))
+        .on_action(
+            cx.listener(|this, _: &CopyFind, w, cx| {
+                this.with_schema(w, cx, SchemaScreen::copy_find)
+            }),
+        )
+        .on_action(cx.listener(|this, _: &CopyForEach, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::copy_for_each)
+        }))
+        .on_action(cx.listener(|this, _: &TogglePin, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::toggle_pin)
+        }))
+        .on_action(cx.listener(|this, _: &ExportReport, w, cx| {
+            report::export(&this.session, false, w, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ExportReportFindings, w, cx| {
+            report::export(&this.session, true, w, cx);
+        }))
+    }
+
     fn register_view_actions<E: InteractiveElement>(&self, root: E, cx: &mut Context<Self>) -> E {
         root.on_action(cx.listener(|this, _: &ZoomIn, w, cx| {
             this.set_look(
@@ -760,15 +1169,28 @@ impl Shell {
         .on_action(cx.listener(|this, _: &GoHealth, w, cx| this.go(Screen::Health, w, cx)))
         .on_action(cx.listener(|this, _: &GoGuide, w, cx| this.go(Screen::Guide, w, cx)))
         .on_action(cx.listener(|this, _: &GoSettings, w, cx| this.go(Screen::Settings, w, cx)))
-        .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+        .on_action(cx.listener(|this, _: &Quit, w, cx| this.quit(w, cx)))
         .on_action(cx.listener(|this, _: &Dismiss, w, cx| this.dismiss(w, cx)))
-        .on_action(cx.listener(|this, _: &OpenConnect, w, cx| {
-            connect::open(this.session.clone(), None, w, cx);
-        }))
+        .on_action(cx.listener(|this, _: &OpenConnect, w, cx| this.open_connect(w, cx)))
         .on_action(cx.listener(|this, _: &ToggleGuide, w, cx| this.toggle_guide(w, cx)))
         .on_action(cx.listener(|this, _: &DisconnectDatabase, _, cx| {
             this.session.update(cx, |s, cx| s.disconnect(cx));
         }))
+    }
+
+    /// Opens the connection dialog: for the connection that failed, so that
+    /// its failure shows, or for a new one.
+    fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let failed = match &session.connection {
+            ConnectionState::Failed { name, .. } => session
+                .connections
+                .iter()
+                .find(|c| c.name == *name)
+                .cloned(),
+            _ => None,
+        };
+        connect::open(self.session.clone(), failed, window, cx);
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -824,6 +1246,7 @@ impl Shell {
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(Redo), cx)),
                 )
             })
+            .when(project.is_some(), |this| this.child(export_menu()))
             .child(
                 icon_button("help", Icons::CircleQuestionMark, "Help")
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(Help), cx)),
@@ -913,12 +1336,6 @@ impl Shell {
                 count(s.index_count)
             )
         });
-        let connection = match &session.connection {
-            ConnectionState::Disconnected => "Not connected".to_string(),
-            ConnectionState::Connecting { name } => format!("Connecting to {name}"),
-            ConnectionState::Connected { name, .. } => format!("Connected to {name}"),
-            ConnectionState::Failed { name, .. } => format!("{name} failed"),
-        };
         let mcp = session.mcp_url.as_ref().map_or("MCP off", |_| "MCP on");
         let busy = session.busy_for().is_some_and(|waited| waited >= SLOW);
         div()
@@ -940,17 +1357,26 @@ impl Shell {
             .children(counts.map(SharedString::from))
             .child(div().flex_1())
             .when(busy, |this| this.child(working(cx)))
-            .child(
-                div()
-                    .id("status-connection")
-                    .test_support()
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(connection.clone()))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(look.c(|p| p.text)))
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenConnect), cx))
-                    .child(SharedString::from(connection)),
+            .when(
+                self.not_kept_hidden && self.not_kept(cx).is_some(),
+                |this| {
+                    this.child(
+                        div()
+                            .id("status-not-kept")
+                            .test_support()
+                            .role(Role::Button)
+                            .aria_label("Show what was not kept")
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(look.c(|p| p.text)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.not_kept_hidden = false;
+                                cx.notify();
+                            }))
+                            .child("Not kept"),
+                    )
+                },
             )
+            .child(self.connection_status(cx))
             .child(
                 div()
                     .id("status-mcp")
@@ -962,6 +1388,60 @@ impl Shell {
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(GoSettings), cx))
                     .child(mcp),
             )
+    }
+}
+
+impl Shell {
+    /// The state of the connection, and a button that connects again after a failure.
+    fn connection_status(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = *Look::global(cx);
+        let session = self.session.read(cx);
+        let connection = match &session.connection {
+            ConnectionState::Disconnected => "Not connected".to_string(),
+            ConnectionState::Connecting { name } => format!("Connecting to {name}…"),
+            ConnectionState::Connected { name, .. } => format!("Connected to {name}"),
+            ConnectionState::Failed { name, .. } if session.is_lost() => format!("Lost {name}"),
+            ConnectionState::Failed { name, .. } => format!("Could not connect to {name}"),
+        };
+        let failed = match &session.connection {
+            ConnectionState::Failed { message, .. } => Some(failure_parts(message).0.to_string()),
+            _ => None,
+        };
+        let again = if session.is_lost() {
+            "Reconnect"
+        } else {
+            "Retry"
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .child(
+                div()
+                    .id("status-connection")
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(connection.clone()))
+                    .aria_description(SharedString::from(failed.clone().unwrap_or_default()))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(look.c(|p| p.text)))
+                    .when(failed.is_some(), |this| {
+                        this.text_color(look.c(|p| p.removed))
+                    })
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenConnect), cx))
+                    .child(SharedString::from(connection)),
+            )
+            .when(failed.is_some(), |this| {
+                this.child(
+                    Button::new("status-reconnect")
+                        .label(again)
+                        .xsmall()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.session.update(cx, |s, cx| s.reconnect(cx));
+                        })),
+                )
+            })
     }
 }
 
@@ -1003,6 +1483,13 @@ fn changed_badge(changed: u32, cx: &App) -> impl IntoElement {
         .cursor_pointer()
         .on_click(|_, w, cx| w.dispatch_action(Box::new(GoChanges), cx))
         .child(text)
+}
+
+fn export_menu() -> impl IntoElement {
+    icon_button("export", Icons::Download, "Export").dropdown_menu(|menu, _, _| {
+        menu.menu("Report of the schema…", Box::new(ExportReport))
+            .menu("Report with the findings…", Box::new(ExportReportFindings))
+    })
 }
 
 fn find_button(stop: &FocusHandle, cx: &App) -> impl IntoElement {
@@ -1057,12 +1544,15 @@ impl Render for Shell {
         let root = self.register_actions(root, cx);
         let root = self.register_field_actions(root, cx);
         let root = self.register_view_actions(root, cx);
+        let root = self.register_table_actions(root, cx);
         root.on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
             if let Some(path) = paths.paths().first() {
                 this.open_path(path, window, cx);
             }
         }))
         .child(self.title_bar(cx))
+        .children(self.save_banner(cx))
+        .children(self.not_kept_banner(cx))
         .child(
             div()
                 .flex_1()
@@ -1103,4 +1593,65 @@ impl Render for Shell {
             )
         })
     }
+}
+
+/// What runs after the person agrees to leave.
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What the question about a working copy that could not be saved says.
+fn give_up_text(applying: bool, leave: &str) -> &'static str {
+    match (applying, leave) {
+        (true, "Quit") => {
+            "Your changes could not be saved, and an apply runs: quitting ends it in the middle of a step. Export the working copy as a .df file first, or quit and lose the changes."
+        }
+        (false, "Quit") => {
+            "Your changes could not be saved. Export the working copy as a .df file first, or quit and lose them."
+        }
+        (_, _) => {
+            "Your changes could not be saved. Export the working copy as a .df file first, or go on and lose them."
+        }
+    }
+}
+
+/// Asks before the working copy that could not be saved is lost. **Leave**
+/// tells the engine that the person gave it up, and then runs `then`.
+fn ask_give_up(
+    window: &mut Window,
+    cx: &mut App,
+    session: Entity<Session>,
+    (text, leave): (&'static str, &'static str),
+    then: Then,
+) {
+    let handle = window.window_handle();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let look = *Look::global(cx);
+        let (session, then) = (session.clone(), then.clone());
+        dialog
+            .title("Leave without your changes?")
+            .w(look.grid(120))
+            .child(
+                div()
+                    .id("give-up-text")
+                    .test_support()
+                    .aria_label(text)
+                    .text_sm()
+                    .child(text),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| b.label("Keep open").ghost()))
+                    .child(DialogAction::new().child(Button::new("give-up").label(leave).danger())),
+            )
+            .on_ok(move |_, _, cx| {
+                let (then, handle) = (then.clone(), handle);
+                session.update(cx, |session, cx| {
+                    session.send(Command::GiveUpChanges, cx, move |_, _, cx| {
+                        cx.defer(move |cx| {
+                            handle.update(cx, |_, window, cx| then(window, cx)).ok();
+                        });
+                    });
+                });
+                true
+            })
+    });
 }

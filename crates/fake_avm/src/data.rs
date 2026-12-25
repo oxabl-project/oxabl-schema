@@ -39,6 +39,9 @@ pub struct Database {
     pub commits: u64,
     pub counts: BTreeMap<String, Counts>,
     pub started: Instant,
+    /// Whether a page with filters and no order is read by the index of a
+    /// filtered field, as the runtime does, and not by the primary index.
+    pub index_by_filter: bool,
 }
 
 /// One column: a field, or one element of an array field.
@@ -148,6 +151,7 @@ impl Database {
             commits: 0,
             counts: BTreeMap::new(),
             started: Instant::now(),
+            index_by_filter: false,
         }
     }
 

@@ -1,9 +1,14 @@
-use oxabl_schema_api::{Command, PageDirection, RowQuery, SearchQuery, VersionId, VersionRef};
+use oxabl_schema_api::{
+    Access, Command, Failure, FailureKind, FilterOp, MigrationScript, PageDirection, Reply,
+    RowFilter, RowQuery, SearchQuery, VersionId, VersionRef,
+};
+use oxabl_schema_link::{FILTER_CHARS_MAX, FILTERS_MAX};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::protocol::{self, Call, RpcError};
-use crate::{Permissions, answer, shape};
+use crate::{Permissions, answer, scope, shape};
 
 /// The switch that a tool needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +18,7 @@ enum Switch {
     Database,
     EditAndDatabase,
     Rows,
+    DatabaseAndPrograms,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +44,7 @@ enum Kind {
     Direction,
     Flag,
     Level,
+    Filters,
 }
 
 struct Param {
@@ -60,8 +67,9 @@ struct Tool {
     build: Option<Build>,
     /// The list in the answer that pages, as a JSON pointer.
     list: Option<&'static str>,
-    /// Whether the answer holds text from a database.
-    database_text: bool,
+    /// Whether the answer can hold text that the app did not write: from a schema, a
+    /// project, a script or a database.
+    outside_text: bool,
 }
 
 pub(crate) struct Args<'a>(&'a Map<String, Value>);
@@ -85,7 +93,8 @@ const fn optional(name: &'static str, kind: Kind, description: &'static str) -> 
 }
 
 const VERSION_TEXT: &str = "draft (the working copy), head (the newest version), empty, \
-database (the connected database), a version number, a tag, or file:PATH for a .df file.";
+database (the connected database, with the database switch), a version number, a tag, or file:PATH \
+for a .df file.";
 const OFFSET: Param = optional(
     "offset",
     Kind::Integer,
@@ -113,7 +122,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
         params: &[],
         build: None,
         list: None,
-        database_text: false,
+        outside_text: true,
     }
 }
 
@@ -134,8 +143,8 @@ const fn pages(mut tool: Tool, list: &'static str) -> Tool {
     tool
 }
 
-const fn database_text(mut tool: Tool) -> Tool {
-    tool.database_text = true;
+const fn own_text(mut tool: Tool) -> Tool {
+    tool.outside_text = false;
     tool
 }
 
@@ -268,7 +277,8 @@ const READ_TOOLS: [Tool; 17] = [
                 "compare",
                 "Compare",
                 "The changes from one version to another: tables, fields, indexes and sequences \
-                 that were added, removed, renamed or changed, attribute by attribute.",
+                 that were added, removed, renamed or changed, attribute by attribute. The \
+                 answer has not_kept when something was not kept.",
             ),
             &[
                 param("from", Kind::Version, VERSION_TEXT),
@@ -409,7 +419,7 @@ const READ_TOOLS: [Tool; 17] = [
         &[],
         |_| Ok(Command::Forecasts),
     ),
-    database_text(pages(
+    pages(
         reads(
             tool(
                 "history",
@@ -441,7 +451,7 @@ const READ_TOOLS: [Tool; 17] = [
             },
         ),
         "",
-    )),
+    ),
     reads(
         tool(
             "connection_state",
@@ -452,7 +462,7 @@ const READ_TOOLS: [Tool; 17] = [
         &[],
         |_| Ok(Command::ConnectionState),
     ),
-    reads(
+    own_text(reads(
         tool(
             "store_stats",
             "Project file size",
@@ -460,7 +470,7 @@ const READ_TOOLS: [Tool; 17] = [
         ),
         &[],
         |_| Ok(Command::StoreStats),
-    ),
+    )),
     tool(
         "guide",
         "User guide",
@@ -468,7 +478,7 @@ const READ_TOOLS: [Tool; 17] = [
     ),
 ];
 
-const EDIT_TOOLS: [Tool; 16] = [
+const EDIT_TOOLS: [Tool; 17] = [
     needs(
         reads(
             tool(
@@ -613,7 +623,8 @@ const EDIT_TOOLS: [Tool; 16] = [
             tool(
                 "import_df",
                 "Import a .df file",
-                "Replaces the working copy by a full .df file, or applies a delta .df file to it.",
+                "Replaces the working copy by a full .df file, or applies a delta .df file to it. \
+                 The answer has not_kept when something was not kept.",
             ),
             &[param("path", Kind::Text, "The path of the .df file.")],
             |args| {
@@ -649,6 +660,30 @@ const EDIT_TOOLS: [Tool; 16] = [
     needs(
         reads(
             tool(
+                "export_report",
+                "Export a report",
+                "Writes a version as one HTML page with its tables, fields, indexes and joins. \
+                 Replaces the file if it is there, but never a project.",
+            ),
+            &[
+                param("path", Kind::Text, "The path of the file to write."),
+                optional("version", Kind::Version, "Default: draft."),
+                optional("findings", Kind::Flag, "Add the findings. Default: false."),
+            ],
+            |args| {
+                Ok(Command::ExportReport {
+                    version: args.version("version", VersionRef::Draft)?,
+                    path: args.text("path")?,
+                    findings: args.parsed::<bool>("findings")?,
+                })
+            },
+        ),
+        Switch::Edit,
+        Effect::Destructive,
+    ),
+    needs(
+        reads(
+            tool(
                 "save_migration",
                 "Save a migration",
                 "Keeps the migration that leads to a version, with its data scripts. Plan it \
@@ -662,7 +697,7 @@ const EDIT_TOOLS: [Tool; 16] = [
             |args| {
                 Ok(Command::SaveMigration {
                     version: args.version_id("version")?,
-                    scripts: args.parsed("scripts")?,
+                    scripts: args.scripts("scripts")?,
                     renames: args.parsed("renames")?,
                 })
             },
@@ -791,7 +826,7 @@ const EDIT_TOOLS: [Tool; 16] = [
     ),
 ];
 
-const DATABASE_TOOLS: [Tool; 10] = [
+const DATABASE_TOOLS: [Tool; 12] = [
     needs(
         reads(
             tool(
@@ -831,7 +866,7 @@ const DATABASE_TOOLS: [Tool; 10] = [
         Switch::Database,
         Effect::Write,
     ),
-    database_text(needs(
+    needs(
         reads(
             tool(
                 "measure",
@@ -846,13 +881,14 @@ const DATABASE_TOOLS: [Tool; 10] = [
         ),
         Switch::Database,
         Effect::Write,
-    )),
+    ),
     needs(
         reads(
             tool(
                 "import_database",
                 "Import the database schema",
-                "Replaces the working copy by the schema of the connected database.",
+                "Replaces the working copy by the schema of the connected database. The answer \
+                 has not_kept when something was not kept.",
             ),
             &[],
             |_| Ok(Command::ImportDatabase),
@@ -860,7 +896,7 @@ const DATABASE_TOOLS: [Tool; 10] = [
         Switch::EditAndDatabase,
         Effect::Destructive,
     ),
-    database_text(needs(
+    needs(
         reads(
             tool(
                 "simulate_migration",
@@ -872,13 +908,15 @@ const DATABASE_TOOLS: [Tool; 10] = [
             |args| {
                 Ok(Command::SimulateMigration {
                     version: args.version_id("version")?,
+                    run_scripts: false,
+                    scripts: None,
                 })
             },
         ),
         Switch::Database,
         Effect::Write,
-    )),
-    database_text(needs(
+    ),
+    needs(
         reads(
             tool(
                 "apply_migration",
@@ -886,26 +924,49 @@ const DATABASE_TOOLS: [Tool; 10] = [
                 "Runs the steps of the migration of a version in the connected database, in \
                  the order of the plan: sections, scripts, index builds and area moves. A step \
                  that the app cannot run says what to do; apply again when it is done. Needs a \
-                 Develop connection. Simulate it first.",
+                 Develop connection. Simulate it first. It runs to its end even when the client \
+                 stops waiting; applied_migrations shows how it ended.",
             ),
             &[VERSION_NUMBER, CONFIRM],
             |args| {
                 Ok(Command::ApplyMigration {
                     version: args.version_id("version")?,
                     confirm: args.text("confirm")?,
+                    script_ran: None,
                 })
             },
         ),
         Switch::Database,
         Effect::Destructive,
-    )),
-    database_text(needs(
+    ),
+    needs(
+        reads(
+            tool(
+                "end_apply",
+                "End a stopped apply",
+                "Ends a migration that stopped in the connected database, and records the \
+                 database at the version as it is now. Without the right confirm, it is refused \
+                 and says what differs from the version. Needs a Develop connection.",
+            ),
+            &[VERSION_NUMBER, CONFIRM],
+            |args| {
+                Ok(Command::EndApply {
+                    version: args.version_id("version")?,
+                    confirm: args.text("confirm")?,
+                })
+            },
+        ),
+        Switch::EditAndDatabase,
+        Effect::Destructive,
+    ),
+    needs(
         reads(
             tool(
                 "run_abl",
                 "Run ABL",
                 "Runs an ABL program in the connected database and returns its output. Needs a \
-                 Develop connection.",
+                 Develop connection. It runs to its end even when the client stops waiting; \
+                 last_abl_run gives its answer then.",
             ),
             &[param("abl", Kind::Text, "The ABL source."), CONFIRM],
             |args| {
@@ -915,16 +976,28 @@ const DATABASE_TOOLS: [Tool; 10] = [
                 })
             },
         ),
-        Switch::Database,
+        Switch::DatabaseAndPrograms,
         Effect::Destructive,
-    )),
-    database_text(needs(
+    ),
+    needs(
+        tool(
+            "last_abl_run",
+            "Last ABL run",
+            "The answer of the last run_abl since the server started, also when the client \
+             stopped waiting for it. A program runs to its end once it started.",
+        ),
+        Switch::DatabaseAndPrograms,
+        Effect::Read,
+    ),
+    needs(
         reads(
             tool(
                 "rows",
                 "Rows",
                 "Reads a page of rows of a table of the connected database, in the order of an \
-                 index. Pass next or previous of the answer as cursor to turn the page.",
+                 index. Give filters to keep the rows that match every one; when no index \
+                 answers them, the rows are read one by one and the answer says scan. Pass \
+                 next or previous of the answer as cursor to turn the page.",
             ),
             &[
                 param("table", Kind::Text, "The name of the table."),
@@ -938,6 +1011,11 @@ const DATABASE_TOOLS: [Tool; 10] = [
                     Kind::Text,
                     "The index that orders the rows. Default: primary.",
                 ),
+                optional(
+                    "filters",
+                    Kind::Filters,
+                    "Conditions that every row must meet, up to 8.",
+                ),
                 optional("cursor", Kind::Text, "The cursor of the page before."),
                 optional(
                     "direction",
@@ -950,8 +1028,8 @@ const DATABASE_TOOLS: [Tool; 10] = [
         ),
         Switch::Rows,
         Effect::Read,
-    )),
-    database_text(needs(
+    ),
+    needs(
         reads(
             tool(
                 "search_rows",
@@ -980,7 +1058,7 @@ const DATABASE_TOOLS: [Tool; 10] = [
         ),
         Switch::Rows,
         Effect::Read,
-    )),
+    ),
 ];
 
 fn rows_command(args: &Args<'_>) -> Result<Command, String> {
@@ -997,9 +1075,51 @@ fn rows_command(args: &Args<'_>) -> Result<Command, String> {
             cursor: args.optional_text("cursor")?,
             direction,
             limit: args.integer("limit", 50)?,
+            filters: row_filters(args)?,
             ..RowQuery::default()
         },
     })
+}
+
+#[derive(Deserialize)]
+struct FilterArgument {
+    field: String,
+    #[serde(default)]
+    op: FilterOp,
+    value: Option<String>,
+}
+
+fn row_filters(args: &Args<'_>) -> Result<Vec<RowFilter>, String> {
+    let given: Vec<FilterArgument> = args.parsed("filters")?;
+    if given.len() > FILTERS_MAX {
+        return Err(format!("filters holds at most {FILTERS_MAX} conditions."));
+    }
+    let filters: Vec<RowFilter> = given
+        .into_iter()
+        .map(|filter| RowFilter {
+            field: filter.field,
+            op: filter.op,
+            value: filter.value,
+        })
+        .collect();
+    for filter in &filters {
+        let field = &filter.field;
+        if field.trim().is_empty() {
+            return Err("Every filter needs a field.".into());
+        }
+        match (&filter.value, filter.op) {
+            (None, op) if op != FilterOp::Unknown => {
+                return Err(format!("The filter on {field} needs a value."));
+            }
+            (Some(value), _) if value.chars().count() > FILTER_CHARS_MAX => {
+                return Err(format!(
+                    "The value of the filter on {field} has more than {FILTER_CHARS_MAX} characters."
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(filters)
 }
 
 fn every_tool() -> impl Iterator<Item = &'static Tool> {
@@ -1008,20 +1128,30 @@ fn every_tool() -> impl Iterator<Item = &'static Tool> {
 }
 
 /// The commands that no tool sends: a saved connection is a command line that the app runs,
-/// testing one is a step of the window's dialog for it, and closing the project would stop
-/// the window's work.
-pub const LEFT_OUT: [&str; 4] = [
+/// testing one is a step of the window's dialog for it, closing the project would stop
+/// the window's work, and only a person gives up a working copy that cannot be saved.
+pub const LEFT_OUT: [&str; 7] = [
     "close_project",
+    "give_up_changes",
     "save_connection",
+    "add_connection",
+    "replace_connection",
     "remove_connection",
     "test_connection",
 ];
+
+/// The commands that a tool sends in place of its own when a switch is off:
+/// `apply_migration` with no programs switch.
+pub const SHARED_TOOLS: [&str; 1] = ["apply_generated_migration"];
 
 /// The tool that sends a command, or `None` for a command in [`LEFT_OUT`].
 fn tool_of(command: &Command) -> Option<&'static str> {
     let name = match command {
         Command::CloseProject
+        | Command::GiveUpChanges
         | Command::SaveConnection { .. }
+        | Command::AddConnection { .. }
+        | Command::ReplaceConnection { .. }
         | Command::RemoveConnection { .. } => {
             return None;
         }
@@ -1040,6 +1170,7 @@ fn tool_of(command: &Command) -> Option<&'static str> {
         Command::ImportDf { .. } => "import_df",
         Command::ImportDatabase => "import_database",
         Command::ExportDf { .. } => "export_df",
+        Command::ExportReport { .. } => "export_report",
         Command::Commit { .. } => "commit_version",
         Command::Versions => "versions",
         Command::ObjectHistory { .. } => "object_history",
@@ -1052,7 +1183,10 @@ fn tool_of(command: &Command) -> Option<&'static str> {
         Command::ExportPlan { .. } => "export_plan",
         Command::ExportMigration { .. } => "export_migration",
         Command::SimulateMigration { .. } => "simulate_migration",
-        Command::ApplyMigration { .. } => "apply_migration",
+        Command::ApplyMigration { .. } | Command::ApplyGeneratedMigration { .. } => {
+            "apply_migration"
+        }
+        Command::EndApply { .. } => "end_apply",
         Command::Applied => "applied_migrations",
         Command::Findings => "findings",
         Command::Fix { .. } => "fix_finding",
@@ -1111,22 +1245,37 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
         Err(message) => return Ok(Some(answer::error("invalid", &message))),
     };
     let Some(build) = tool.build else {
-        return Ok(Some(guide(&args)));
+        return Ok(Some(match tool.name {
+            "last_abl_run" => last_run(call),
+            _ => guide(&args),
+        }));
     };
     if tool.name == "table" && args.present("names").is_some() {
         return Ok(shape::tables(call, &args, offset));
     }
-    let command = match build(&args) {
+    let mut command = match build(&args) {
         Ok(command) => command,
         Err(message) => return Ok(Some(answer::error("invalid", &message))),
     };
     assert_eq!(tool_of(&command), Some(tool.name));
+    let Some(checked) = scope::check(call, &mut command) else {
+        return Ok(None);
+    };
+    if let Err(message) = checked {
+        return Ok(Some(answer::error("not_allowed", &message)));
+    }
+    let Some(checked) = check_database(call, &mut command) else {
+        return Ok(None);
+    };
+    if let Err(message) = checked {
+        return Ok(Some(answer::error("not_allowed", &message)));
+    }
     let Some(result) = protocol::run(call, command) else {
         return Ok(None);
     };
     let reply = match result {
         Ok(reply) => reply,
-        Err(failure) => return Ok(Some(answer::failure(&failure))),
+        Err(failure) => return Ok(Some(answer::failure(&failure, hint(tool.name, &failure)))),
     };
     let mut data = match answer::data(&reply) {
         Ok(data) => data,
@@ -1136,7 +1285,70 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
         return Ok(Some(answer::error("invalid", &message)));
     }
     let list = tool.list;
-    Ok(Some(answer::shaped(data, list, offset, tool.database_text)))
+    Ok(Some(answer::shaped(data, list, offset, tool.outside_text)))
+}
+
+/// Keeps an assistant to the Develop connections that the person allowed, and to the scripts
+/// that the app wrote unless the programs switch is on. `None` when the client went away.
+fn check_database(call: &Call<'_>, command: &mut Command) -> Option<Result<(), String>> {
+    match command {
+        Command::ApplyMigration {
+            version,
+            confirm,
+            script_ran,
+        } if !call.permissions.programs => {
+            *command = Command::ApplyGeneratedMigration {
+                version: *version,
+                confirm: std::mem::take(confirm),
+                script_ran: *script_ran,
+            };
+            Some(Ok(()))
+        }
+        Command::Connect { name } => {
+            let Ok(Reply::Connections(connections)) = protocol::run(call, Command::Connections)?
+            else {
+                return Some(Err("The list of connections could not be read.".into()));
+            };
+            let develop = connections
+                .iter()
+                .any(|known| known.name == *name && known.access == Access::Develop);
+            if develop && !call.develop.allows(name) {
+                return Some(Err(format!(
+                    "{name} is a Develop connection. Ask the person to connect to it in the \
+                     window first, or to start the server with --connection {name}."
+                )));
+            }
+            Some(Ok(()))
+        }
+        _ => Some(Ok(())),
+    }
+}
+
+/// What the model can do about a failure.
+fn hint(tool: &str, failure: &Failure) -> Option<&'static str> {
+    let message = failure.message.as_str();
+    match (tool, failure.kind) {
+        (_, FailureKind::NoProject) => {
+            Some("Ask the person to open a project, or use open_project or create_project.")
+        }
+        (_, FailureKind::NotConnected) => {
+            Some("Use connections to see the saved names, then connect.")
+        }
+        ("edit_schema", _) => Some("No edit was applied."),
+        ("apply_migration", FailureKind::Refused)
+            if message.contains("scripts that the app did not write") =>
+        {
+            Some("They run only with the programs switch, which the person turns on.")
+        }
+        ("table", FailureKind::NotFound) => Some("Use schema_summary or find to see the names."),
+        (_, FailureKind::NotFound)
+            if message.starts_with("There is no version")
+                || message.starts_with("There is no tag") =>
+        {
+            Some("Use versions to see the numbers and tags.")
+        }
+        _ => None,
+    }
 }
 
 fn refusal(switch: Switch, permissions: Permissions) -> Option<String> {
@@ -1146,22 +1358,39 @@ fn refusal(switch: Switch, permissions: Permissions) -> Option<String> {
         Switch::Database => vec!["database"],
         Switch::EditAndDatabase => vec!["edit", "database"],
         Switch::Rows => vec!["rows"],
+        Switch::DatabaseAndPrograms => vec!["database", "programs"],
     };
     let allowed = |word: &&str| match *word {
         "edit" => permissions.edit,
         "database" => permissions.database,
+        "programs" => permissions.programs,
         _ => permissions.rows,
     };
     let missing: Vec<&str> = missing.into_iter().filter(|word| !allowed(word)).collect();
     if missing.is_empty() {
         return None;
     }
-    let words = missing.join(" and ");
-    let list = missing.join(",");
-    Some(format!(
+    Some(refusal_of(&missing.join(",")))
+}
+
+/// The answer to a call that needs the switches of `list`, such as `edit,database`.
+pub(crate) fn refusal_of(list: &str) -> String {
+    let words = list.replace(',', " and ");
+    format!(
         "Not allowed. This needs the {words} switch. The person can turn it on in the \
          settings of the app, or start the server with --allow {list}."
-    ))
+    )
+}
+
+fn last_run(call: &Call<'_>) -> Value {
+    match call.running.last_run() {
+        None => answer::error("not_found", "No ABL program ran since the server started."),
+        Some(Ok(reply)) => match answer::data(&reply) {
+            Ok(data) => answer::shaped(data, None, 0, true),
+            Err(error) => error,
+        },
+        Some(Err(failure)) => answer::failure(&failure, None),
+    }
 }
 
 /// The most places of the guide that a search gives.
@@ -1212,7 +1441,7 @@ fn guide(args: &Args<'_>) -> Value {
 fn describe(tool: &Tool) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
-    let params: &[Param] = if tool.build.is_none() {
+    let params: &[Param] = if tool.name == "guide" {
         &[
             optional("search", Kind::Text, "Words to find in the guide."),
             optional("page", Kind::Text, "The page to read, such as migrations."),
@@ -1246,6 +1475,10 @@ fn describe(tool: &Tool) -> Value {
             format!("{} Needs the edit and database switches.", tool.description)
         }
         Switch::Rows => format!("{} Needs the rows switch.", tool.description),
+        Switch::DatabaseAndPrograms => format!(
+            "{} Needs the database and programs switches.",
+            tool.description
+        ),
     };
     json!({
         "name": tool.name,
@@ -1349,9 +1582,12 @@ fn schema_of(kind: Kind) -> Value {
                             migration list the order.",
                     },
                     "abl": { "type": "string" },
-                    "generated": { "type": "boolean" },
+                    "generated": {
+                        "type": "boolean",
+                        "description": "Ignored: the app works out whether it wrote a script.",
+                    },
                 },
-                "required": ["name", "phase", "abl", "generated"],
+                "required": ["name", "phase", "abl"],
             },
         }),
         Kind::Object => object_schema(),
@@ -1359,6 +1595,32 @@ fn schema_of(kind: Kind) -> Value {
         Kind::Direction => json!({ "enum": ["next", "previous"] }),
         Kind::Flag => json!({ "type": "boolean" }),
         Kind::Level => json!({ "enum": ["hint", "warning", "problem"] }),
+        Kind::Filters => json!({
+            "type": "array",
+            "maxItems": FILTERS_MAX,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "field": {
+                        "type": "string",
+                        "description": "The field. An element of an array is Score[2].",
+                    },
+                    "op": {
+                        "enum": ["equals", "begins", "contains", "greater", "less", "unknown"],
+                        "description": "Default: equals. begins and contains are for text; \
+                            contains finds words. unknown keeps the rows where the field is \
+                            the unknown value.",
+                    },
+                    "value": {
+                        "type": "string",
+                        "description": "The value as a person types it, such as 2024-03-01, \
+                            1.50 or yes. Not for unknown.",
+                    },
+                },
+                "required": ["field"],
+                "additionalProperties": false,
+            },
+        }),
     }
 }
 
@@ -1400,7 +1662,9 @@ impl Args<'_> {
         };
         number
             .map(VersionId)
-            .ok_or_else(|| format!("{name} must be the number of a version."))
+            .ok_or_else(|| {
+                format!("{name} must be the number of a version, such as 3. Use versions to see the numbers.")
+            })
     }
 
     pub(crate) fn version(&self, name: &str, default: VersionRef) -> Result<VersionRef, String> {
@@ -1421,6 +1685,22 @@ impl Args<'_> {
             Some(value) => serde_json::from_value(value.clone())
                 .map_err(|error| format!("{name} is not valid: {error}.")),
         }
+    }
+
+    /// Scripts as a client sends them. Whether the app wrote one is the engine's to say.
+    fn scripts(&self, name: &str) -> Result<Vec<MigrationScript>, String> {
+        let Some(value) = self.present(name) else {
+            return Ok(Vec::new());
+        };
+        let mut value = value.clone();
+        if let Value::Array(items) = &mut value {
+            for item in items.iter_mut() {
+                if let Value::Object(fields) = item {
+                    fields.insert("generated".to_string(), Value::Bool(false));
+                }
+            }
+        }
+        serde_json::from_value(value).map_err(|error| format!("{name} is not valid: {error}."))
     }
 
     fn parsed_required<T: DeserializeOwned>(&self, name: &str) -> Result<T, String> {

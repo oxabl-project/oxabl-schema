@@ -6,21 +6,33 @@ NM001 Problem Names.desc: OpenEdge refuses this name
     Rename it, as the Data Dictionary does not load an ABL reserved word as a name.
     fix: Rename { object: ObjectName { kind: Field, table: Some("Names"), name: "desc" }, new_name: "desc1" }
 AR001 Warning Names: Object is in the Schema Area
-    The table and 1 indexes are there. Move it to an area of its own.
+    The table and 1 index are there. Move it to an area of its own.
 NM003 Warning Names: Name is longer than 32 characters
     Over 32: AVeryLongWordThatHasNoMeaningAtAll, AVeryLongWordThatHasNoMeaningAtAllN. Shorten it, as the dictionary and SQL refuse it.
 FD005 Hint Names: Text field has no useful width
-    Default width: OrderDate, dt_ship, DateTime2 and 57 more. Set a format that fits the data.
+    Default width: OrderDate, dt_ship, DateTime2 and 65 more. Set a format that fits the data.
 FD007 Hint : Fields have no label
-    120 of 120 fields have none. Labels name fields in screens and reports.
+    136 of 136 fields have none. Labels name fields in screens and reports.
 FD008 Hint : Fields have no description
-    120 of 120 fields have none. Descriptions help the next person who reads the schema.
+    136 of 136 fields have none. Descriptions help the next person who reads the schema.
 FD009 Hint : Tables have no description
     1 of 1 tables have none. Descriptions help the next person who reads the schema.
 FD012 Hint Names: Dates or numbers may be kept as text
     Names suggest dates or numbers: OrderDate, dt_ship, DateTime2 and 11 more. Check the types, as typed fields sort and compare correctly.
 NM004 Hint : Field name starts another field name
     1 of 1 tables, such as Names. Abbreviated names in code may pick the wrong field.
+SC001 Hint Names.1Password: Field may hold a secret
+    1Password looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.1PasswordN: Field may hold a secret
+    1PasswordN looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.9Token: Field may hold a secret
+    9Token looks like a token or key. Check that it is hashed or encrypted.
+SC001 Hint Names.9TokenN: Field may hold a secret
+    9TokenN looks like a token or key. Check that it is hashed or encrypted.
+SC001 Hint Names.APIToken: Field may hold a secret
+    APIToken looks like a token or key. Check that it is hashed or encrypted.
+SC001 Hint Names.APITokenN: Field may hold a secret
+    APITokenN looks like a token or key. Check that it is hashed or encrypted.
 SC001 Hint Names.API_KEY: Field may hold a secret
     API_KEY looks like a token or key. Check that it is hashed or encrypted.
 SC001 Hint Names.ApiKey: Field may hold a secret
@@ -47,8 +59,16 @@ SC001 Hint Names.CreditCard: Field may hold a secret
     CreditCard looks like a card number. Check that it is hashed or encrypted.
 SC001 Hint Names.CreditCardN: Field may hold a secret
     CreditCardN looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.Credit_Card: Field may hold a secret
+    Credit_Card looks like a card number. Check that it is hashed or encrypted.
+SC001 Hint Names.Credit_CardN: Field may hold a secret
+    Credit_CardN looks like a card number. Check that it is hashed or encrypted.
 SC001 Hint Names.PWD: Field may hold a secret
     PWD looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.PWDHash: Field may hold a secret
+    PWDHash looks like a password. Check that it is hashed or encrypted.
+SC001 Hint Names.PWDHashN: Field may hold a secret
+    PWDHashN looks like a password. Check that it is hashed or encrypted.
 SC001 Hint Names.Password: Field may hold a secret
     Password looks like a password. Check that it is hashed or encrypted.
 SC001 Hint Names.PasswordN: Field may hold a secret

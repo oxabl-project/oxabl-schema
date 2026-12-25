@@ -2,7 +2,7 @@
 //! of the image crate includes this file too.
 
 use oxabl_schema::{AttrText, DfEdit, ObjectRef, RenameHints};
-use oxabl_schema_image::Image;
+use oxabl_schema_image::{Image, NAMES_SHOWN_MAX, not_kept_sentence};
 
 const EDIT_COUNT_MAX: usize = 8;
 const ATTRIBUTES: [&str; 5] = ["LABEL", "DESCRIPTION", "FORMAT", "HELP", "COLUMN-LABEL"];
@@ -37,6 +37,23 @@ pub fn df(data: &[u8]) {
         return;
     };
     canonical(&loaded.image);
+    not_kept(&loaded.image, text);
+}
+
+/// What a load does not keep is told with names, and the written text keeps all of it.
+fn not_kept(image: &Image, text: &str) {
+    let list = image.not_kept(text);
+    for entry in &list {
+        assert!(entry.objects > 0 && !entry.names.is_empty());
+        assert!(entry.names.len() <= NAMES_SHOWN_MAX && entry.names.len() <= entry.objects);
+    }
+    assert_eq!(not_kept_sentence(&list).is_some(), !list.is_empty());
+    let written = image.to_df();
+    let again = image.not_kept(&written);
+    assert!(
+        again.is_empty(),
+        "the written text leaves out {again:?}:\n{written}"
+    );
 }
 
 /// The text of the image loads to the same image.

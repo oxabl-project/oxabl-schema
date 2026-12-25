@@ -1,0 +1,45 @@
+## dial
+   (started)
+   > OXS1\tHELLO\tT1\tread_only
+   > OXS1\tFACTS
+
+
+## load
+Err(ReadOnly)
+
+## run
+Err(ReadOnly)
+
+## activate
+Err(ReadOnly)
+
+## move
+Err(ReadOnly)
+
+## drop
+   > OXS1\tQUIT
+
+
+## dial a scratch database
+   (started)
+   > OXS1\tHELLO\tT1\tdevelop
+   > OXS1\tSCRATCH\t/runtime\toxs-scratch-T1
+   > OXS1\tFACTS
+
+
+## load
+   > OXS1\tLOAD
+   > OXS1\tTEXT\tADD TABLE "T"
+   > OXS1\tTEXT\t
+   > OXS1\tEND
+   > OXS1\tQUIT\tkeep
+   (started)
+   > OXS1\tHELLO\tT2\tdevelop
+   > OXS1\tSCRATCH\t/runtime\toxs-scratch-T1
+   > OXS1\tFACTS
+Ok(())
+
+## drop
+   > OXS1\tQUIT
+
+

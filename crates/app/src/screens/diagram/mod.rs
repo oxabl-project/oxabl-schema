@@ -21,6 +21,7 @@ use gpui_kit::{
     Task, Window, div, point, px,
 };
 use oxabl_schema_api::{Command, Relation, Reply, SchemaSummary, TableView, VersionRef};
+use oxabl_schema_engine::RealWorld;
 
 use self::layout::Layout;
 use crate::actions::GoSchema;
@@ -398,7 +399,7 @@ impl DiagramScreen {
                     export::dbml(&tables, &relations)
                 }
             };
-            std::fs::write(&path, text)
+            oxabl_schema_engine::World::write(&RealWorld::new(), &path, text.as_bytes())
                 .map(|()| path)
                 .map_err(|error| format!("Could not save the file: {error}"))
         });
@@ -448,6 +449,17 @@ impl DiagramScreen {
         };
         choice(id, label, self.mode == mode)
             .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
+    }
+
+    fn note_line(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let note = self.note.clone()?;
+        Some(
+            caption(note.clone(), cx)
+                .id("diagram-note")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(SharedString::from(note)),
+        )
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -500,7 +512,7 @@ impl DiagramScreen {
                 ),
             )
             .child(div().flex_1())
-            .children(self.note.clone().map(|n| caption(n, cx)))
+            .children(self.note_line(cx))
             .child(
                 Button::new("diagram-svg")
                     .small()

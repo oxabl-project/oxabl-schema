@@ -75,14 +75,21 @@ fn quoted(word: &str) -> String {
 }
 
 fn docker(suggestion: &Suggestion, container: &str, database: bool) -> Vec<String> {
-    let mut script = String::from(
-        "cd /tmp && F={program}; head -c {program_bytes} > \"$F\" && \"$DLC/bin/_progres\" -b",
-    );
+    let mut script = String::from("cd /tmp && F={program}; head -c {program_bytes} > \"$F\"");
+    let password = variable(suggestion).filter(|_| database);
+    if let Some(name) = password {
+        script.push_str(&format!(
+            " && (umask 077; printf '%s \"%s\"\\n' -P \"$(printf '%s' \"${name}\" | sed 's/[\\\\\"]/\\\\&/g')\" > \"$F.pf\")"
+        ));
+    }
+    script.push_str(" && \"$DLC/bin/_progres\" -b");
     if database {
-        let password = variable(suggestion)
-            .map(|name| format!("\"${name}\""))
-            .unwrap_or_default();
-        for word in database_words(suggestion, &password) {
+        let mut words = database_words(suggestion, "");
+        if password.is_some() {
+            words.truncate(words.len() - 2);
+            words.extend(["-pf".to_string(), "\"$F.pf\"".to_string()]);
+        }
+        for word in words {
             script.push(' ');
             script.push_str(&if word.starts_with('"') {
                 word
@@ -91,7 +98,7 @@ fn docker(suggestion: &Suggestion, container: &str, database: bool) -> Vec<Strin
             });
         }
     }
-    script.push_str(" -p \"$F\"; rm -f \"$F\"");
+    script.push_str(" -p \"$F\"; rm -f \"$F\" \"$F.pf\"");
     let mut words = vec![
         "docker".to_string(),
         "exec".into(),

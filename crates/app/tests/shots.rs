@@ -168,15 +168,33 @@ fn main() {
         cx.set_reduce_motion(true);
     });
     let started = Instant::now();
+    if std::env::args().any(|a| a == "--screens") {
+        screens_part(&mut run);
+        println!("done in {} ms", started.elapsed().as_millis());
+        return;
+    }
+    if std::env::args().any(|a| a == "--folders") {
+        folders_part(&mut run);
+        println!("done in {} ms", started.elapsed().as_millis());
+        return;
+    }
+    if std::env::args().any(|a| a == "--overview") {
+        overview_part(&mut run);
+        println!("done in {} ms", started.elapsed().as_millis());
+        return;
+    }
     if std::env::args().any(|a| a == "--choose") {
         choose_part(&mut run);
         println!("done in {} ms", started.elapsed().as_millis());
         return;
     }
     states(&mut run);
+    overview_part(&mut run);
+    screens_part(&mut run);
     second_part(&mut run);
     third_part(&mut run);
     choose_part(&mut run);
+    folders_part(&mut run);
     println!("done in {} ms", started.elapsed().as_millis());
 }
 
@@ -326,6 +344,54 @@ fn third_part(run: &mut Run) {
     run.shot(handle, "focus-light");
 }
 
+/// Settings, scrolled to the folders that an assistant may use, with one folder there and one gone.
+fn folders_part(run: &mut Run) {
+    let file = run.directory.join("config").join("settings.json");
+    std::fs::create_dir_all(file.parent().unwrap_or(&file))
+        .unwrap_or_else(|error| panic!("the settings folder is made: {error}"));
+    for (width, tag) in [(1280., "1280"), (800., "800")] {
+        std::fs::write(
+            &file,
+            r#"{"mcp_folders": ["/tmp", "/home/you/old-schemas"]}"#,
+        )
+        .unwrap_or_else(|error| panic!("the settings are written: {error}"));
+        let (handle, _) = run.open(size(px(width), px(800.)), SP2K);
+        run.act(handle, |window, cx| window.click("go-settings", cx));
+        run.act(handle, |window, cx| window.click("mcp-on", cx));
+        for _ in 0..50 {
+            run.settle();
+        }
+        run.act(handle, |window, cx| {
+            for _ in 0..40 {
+                window.render_frame(cx);
+                let input = window.find("mcp-folder-input");
+                if input.bounds().origin.y + input.bounds().size.height < px(720.) {
+                    break;
+                }
+                window.scroll(
+                    "settings",
+                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-100.))),
+                    cx,
+                );
+            }
+        });
+        run.shot(handle, &format!("settings-folders-light-{tag}"));
+        run.dark(true);
+        run.shot(handle, &format!("settings-folders-dark-{tag}"));
+        run.dark(false);
+        run.act(handle, |window, cx| {
+            window.scroll(
+                "settings",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(4000.))),
+                cx,
+            );
+            window.render_frame(cx);
+            window.click("mcp-on", cx);
+        });
+        run.settle();
+    }
+}
+
 fn choose_fields(run: &mut Run, handle: AnyWindowHandle) {
     run.act(handle, |window, cx| {
         window.click(gpui_kit::ElementId::NamedInteger("cell-3".into(), 3), cx);
@@ -355,4 +421,113 @@ fn choose_part(run: &mut Run) {
     run.select(&shell, "Customer");
     choose_fields(run, handle);
     run.shot(handle, "choose-narrow-light");
+}
+
+fn overview_part(run: &mut Run) {
+    let (handle, shell) = run.open(size(px(1440.), px(900.)), SP2K);
+    run.create(&shell);
+    run.shot(handle, "overview-light");
+    run.dark(true);
+    run.shot(handle, "overview-dark");
+    run.dark(false);
+    run.select(&shell, "Order");
+    run.shot(handle, "joins-light");
+    run.dark(true);
+    run.shot(handle, "joins-dark");
+    run.dark(false);
+    run.act(handle, |window, cx| window.click("table-more", cx));
+    run.shot(handle, "more-menu-snippets-light");
+    run.act(handle, |window, cx| window.press("escape", cx));
+    run.act(handle, |window, cx| window.press("ctrl-shift-t", cx));
+    run.settle();
+    run.act(handle, |window, cx| window.click("go-overview", cx));
+    run.shot(handle, "overview-changes-light");
+    run.dark(true);
+    run.shot(handle, "overview-changes-dark");
+    run.dark(false);
+
+    let (handle, shell) = run.open(size(px(800.), px(600.)), SP2K);
+    run.create(&shell);
+    run.shot(handle, "overview-800");
+    run.look(false, 200, theme::Contrast::Normal);
+    run.shot(handle, "overview-800-big");
+    run.look(false, 100, theme::Contrast::Normal);
+    run.select(&shell, "Order");
+    run.act(handle, |window, cx| window.click("table-more", cx));
+    run.shot(handle, "narrow-more-menu");
+    run.act(handle, |window, cx| window.press("escape", cx));
+
+    let (handle, shell) = run.open(size(px(2560.), px(1440.)), &schema_df(2_000, 40, 7));
+    run.create(&shell);
+    for _ in 0..30 {
+        run.settle();
+    }
+    run.shot(handle, "overview-2000-wide");
+
+    let (handle, shell) = run.open(size(px(1100.), px(700.)), &long_names());
+    run.create(&shell);
+    run.shot(handle, "overview-long-names");
+    run.select(&shell, "customer-shipping-address-history-archive-03");
+    run.shot(handle, "long-names-light");
+}
+
+fn edit(run: &mut Run, shell: &Entity<Shell>, edits: Vec<oxabl_schema_api::Edit>) {
+    run.cx.update(|cx| {
+        let session = shell.read(cx).session().clone();
+        session.update(cx, |s, cx| s.edit(edits, cx));
+    });
+    run.settle();
+}
+
+fn field(table: &str, name: &str) -> oxabl_schema_api::ObjectName {
+    oxabl_schema_api::ObjectName {
+        kind: oxabl_schema_api::ObjectKind::Field,
+        table: Some(table.into()),
+        name: name.into(),
+    }
+}
+
+fn screens_part(run: &mut Run) {
+    use oxabl_schema_api::Edit;
+    for (width, height, tag) in [(1280., 800., "1280"), (800., 600., "800")] {
+        let (handle, shell) = run.open(size(px(width), px(height)), SP2K);
+        run.create(&shell);
+        edit(
+            run,
+            &shell,
+            vec![Edit::Remove {
+                object: field("Customer", "Address2"),
+            }],
+        );
+        run.cx.update(|cx| {
+            let session = shell.read(cx).session().clone();
+            session.update(cx, |s, cx| {
+                s.commit("Drop the second address".into(), None, cx)
+            });
+        });
+        run.settle();
+        edit(
+            run,
+            &shell,
+            vec![Edit::Rename {
+                object: field("Customer", "Phone"),
+                new_name: "PhoneNumber".into(),
+            }],
+        );
+        run.act(handle, |window, cx| window.click("go-changes", cx));
+        run.shot(handle, &format!("changes-{tag}-light"));
+        run.dark(true);
+        run.shot(handle, &format!("changes-{tag}-dark"));
+        run.dark(false);
+        run.act(handle, |window, cx| window.click("go-versions", cx));
+        run.shot(handle, &format!("versions-{tag}-light"));
+        run.act(handle, |window, cx| window.click("go-migration", cx));
+        for _ in 0..10 {
+            run.settle();
+        }
+        run.shot(handle, &format!("migration-{tag}-light"));
+        run.dark(true);
+        run.shot(handle, &format!("migration-{tag}-dark"));
+        run.dark(false);
+    }
 }

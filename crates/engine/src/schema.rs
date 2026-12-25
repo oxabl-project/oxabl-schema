@@ -7,16 +7,20 @@ use oxabl_schema_advise::Reading;
 use oxabl_schema_api::{
     Command, Event, Failure, FailureKind, Finding, Origin, Reply, Telemetry, VersionId, VersionRef,
 };
-use oxabl_schema_image::{Digest, Image};
+use oxabl_schema_image::{Digest, Image, not_kept_sentence};
 use oxabl_schema_link::Cancel;
 use oxabl_schema_store::{Shelf, Store, StoreError};
 
 use crate::catalog::Catalog;
+use crate::connections;
 use crate::find::Finder;
 use crate::{DatabaseJob, SchemaJob, Shared, Step, StoreHandle, lock};
 
 /// The most stored images that the engine keeps besides the head.
 const VERSIONS_CACHED_MAX: usize = 16;
+
+/// The most problems of a file that a refusal names.
+const PROBLEMS_SHOWN_MAX: usize = 8;
 
 /// The most measurements that findings and forecasts read.
 pub const HISTORY_READ_MAX: u32 = 1_000;
@@ -83,6 +87,8 @@ pub struct SchemaSide {
     pub caches: Caches,
     /// The schema of the database, while a command that needs it runs.
     pub database: Option<Image>,
+    pub saving: crate::project::Saving,
+    pub notes: crate::edits::Notes,
 }
 
 pub fn storage(error: StoreError) -> Failure {
@@ -128,6 +134,8 @@ impl SchemaSide {
             measures: 0,
             caches: Caches::default(),
             database: None,
+            saving: crate::project::Saving::default(),
+            notes: crate::edits::Notes::default(),
         }
     }
 
@@ -140,10 +148,13 @@ impl SchemaSide {
                 let answer = self.command(&command, events);
                 (command, answer)
             }
-            SchemaJob::WithDatabase(command, image) => {
-                self.database = Some(*image);
+            SchemaJob::WithDatabase(command, dumped) => {
+                let (image, note) = *dumped;
+                self.database = Some(image);
+                self.notes.database = note;
                 let answer = self.command(&command, events);
                 self.database = None;
+                self.notes.database = None;
                 (command, answer)
             }
             SchemaJob::Measured(telemetry) => {
@@ -163,6 +174,7 @@ impl SchemaSide {
             Command::CreateProject { path, df } => self.create(path, df.as_deref(), events),
             Command::OpenProject { path } => self.open(path, events),
             Command::CloseProject => self.close(events),
+            Command::GiveUpChanges => Ok(self.give_up()),
             Command::Project => Ok(Reply::Project(self.project())),
             Command::Summary { version } => self.summary(version),
             Command::Table { version, name } => self.table(version, name),
@@ -178,6 +190,11 @@ impl SchemaSide {
             Command::ImportDf { path } => self.import_df(path, events),
             Command::ImportDatabase => self.import_database(events),
             Command::ExportDf { version, path } => self.export_df(version, path),
+            Command::ExportReport {
+                version,
+                path,
+                findings,
+            } => self.export_report(version, path, *findings),
             Command::Commit { message, tag } => self.commit(message, tag.as_deref(), events),
             Command::Versions => Ok(Reply::Versions(self.work()?.store().versions())),
             Command::ObjectHistory {
@@ -211,8 +228,25 @@ impl SchemaSide {
                 renames,
                 directory,
             } => self.export_plan(from, to, renames, directory),
-            Command::SimulateMigration { version } => self.simulate(*version),
-            Command::ApplyMigration { version, confirm } => self.apply(*version, confirm),
+            Command::SimulateMigration {
+                version,
+                run_scripts,
+                scripts,
+            } => self.simulate(*version, run_scripts.then_some(scripts.as_deref())),
+            Command::ApplyMigration {
+                version,
+                confirm,
+                script_ran,
+            } => self.apply(*version, confirm, *script_ran, true),
+            Command::ApplyGeneratedMigration {
+                version,
+                confirm,
+                script_ran,
+            } => self.apply(*version, confirm, *script_ran, false),
+            Command::EndApply { version, confirm } => self.end_apply(*version, confirm),
+            Command::ReplaceConnection { name, connection } => {
+                connections::replace(&self.shared, name, connection.clone()).map_err(Into::into)
+            }
             Command::Findings => Ok(Reply::Findings(self.findings()?.to_vec())),
             Command::Fix { code, object } => self.fix(code, object, events),
             Command::Forecasts => self.forecasts(),
@@ -220,7 +254,10 @@ impl SchemaSide {
             Command::StoreStats => Ok(Reply::StoreStats(self.work()?.store().stats())),
             Command::Applied => {
                 let applied = self.work()?.store().applied().map_err(storage)?;
-                Ok(Reply::Applied(applied))
+                let saved = self.shared.world().saved().map_err(connections::world)?;
+                Ok(Reply::Applied(crate::connections::by_connection(
+                    &saved, applied,
+                )))
             }
             _ => Err(Failure::new(FailureKind::Invalid, "This command is not ready.").into()),
         }
@@ -261,7 +298,11 @@ impl SchemaSide {
                 Ok(self.version_image(id)?)
             }
             VersionRef::Database => self.database.clone().ok_or(Miss::Database),
-            VersionRef::File(path) => Ok(self.read_df(path)?.0),
+            VersionRef::File(path) => {
+                let (image, note) = self.read_df(path)?;
+                self.notes.add_file(note);
+                Ok(image)
+            }
         }
     }
 
@@ -291,12 +332,35 @@ impl SchemaSide {
         Ok(image)
     }
 
-    /// Reads a `.df` file and its problems.
-    pub fn read_df(&self, path: &str) -> Result<(Image, Vec<String>), Failure> {
+    /// Reads a whole `.df` file, and says what the image does not keep of it. A
+    /// file that the app cannot read whole is refused, so that no object is left
+    /// out without a word.
+    pub fn read_df(&self, path: &str) -> Result<(Image, Option<String>), Failure> {
+        let (image, text) = self.load_df(path)?;
+        let note = not_kept_sentence(&image.not_kept(&text));
+        Ok((image, note))
+    }
+
+    /// Reads a whole `.df` file, with its text. A file that the app cannot read whole is refused.
+    pub fn load_df(&self, path: &str) -> Result<(Image, String), Failure> {
         let text = self.read_text(path)?;
         let loaded = Image::from_df(&text)
             .map_err(|error| Failure::new(FailureKind::Invalid, error.to_string()))?;
-        Ok((loaded.image, loaded.problems))
+        if loaded.problems.is_empty() {
+            return Ok((loaded.image, text));
+        }
+        let shown: Vec<&str> = loaded
+            .problems
+            .iter()
+            .take(PROBLEMS_SHOWN_MAX)
+            .map(String::as_str)
+            .collect();
+        let more = loaded.problems.len() - shown.len();
+        let mut message = format!("The file has an error: {}", shown.join(" "));
+        if more > 0 {
+            message.push_str(&format!(" And {more} more."));
+        }
+        Err(Failure::new(FailureKind::Invalid, message))
     }
 
     pub fn read_text(&self, path: &str) -> Result<String, Failure> {

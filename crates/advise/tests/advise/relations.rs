@@ -1,6 +1,6 @@
 use oxabl_schema_advise::{RELATIONS_MAX, relations};
 
-use crate::common::load;
+use crate::common::{Df, load};
 
 #[test]
 fn joins_of_a_real_schema_are_found_by_key_names() {
@@ -44,4 +44,99 @@ fn one_reading_answers_like_the_functions() {
         history: &[],
     };
     assert_eq!(reading.findings(None, &[]), findings(evidence));
+}
+
+fn keyed(df: &mut Df, table: &str, fields: &[(&str, &str)], indexes: &[(&str, &str, &[&str])]) {
+    df.table(table, "  AREA \"Data\"");
+    for (name, kind) in fields {
+        let format = if *kind == "character" {
+            "x(8)"
+        } else {
+            "->,>>>,>>9"
+        };
+        df.field(
+            table,
+            name,
+            kind,
+            &format!("  FORMAT \"{format}\"\n  MAX-WIDTH 8"),
+        );
+    }
+    for (name, attributes, parts) in indexes {
+        df.index(table, name, &format!("  AREA \"Idx\"{attributes}"), parts);
+    }
+}
+
+fn lines(df: &Df) -> Vec<String> {
+    relations(&df.image())
+        .iter()
+        .map(|r| {
+            let fields = r.fields.join(",");
+            format!("{} -> {} by {fields}: {}", r.parent, r.child, r.confidence)
+        })
+        .collect()
+}
+
+#[test]
+fn a_join_is_scored_by_its_parts_its_index_its_names_and_the_of_join() {
+    const UNIQUE: &str = "\n  UNIQUE\n  PRIMARY";
+    let mut df = Df::default();
+    keyed(
+        &mut df,
+        "Customer",
+        &[("CustNum", "integer")],
+        &[
+            ("Pk", UNIQUE, &["CustNum"]),
+            ("PkAgain", "\n  UNIQUE", &["CustNum"]),
+        ],
+    );
+    keyed(
+        &mut df,
+        "Order",
+        &[
+            ("OrderNum", "integer"),
+            ("SubNum", "integer"),
+            ("CustNum", "integer"),
+        ],
+        &[
+            ("Pk", UNIQUE, &["OrderNum", "SubNum"]),
+            ("ByCust", "", &["CustNum"]),
+        ],
+    );
+    keyed(
+        &mut df,
+        "Line",
+        &[
+            ("OrderNum", "integer"),
+            ("SubNum", "integer"),
+            ("Qty", "integer"),
+        ],
+        &[("ByOrder", "", &["OrderNum", "SubNum"])],
+    );
+    keyed(
+        &mut df,
+        "Note",
+        &[("CustNum", "integer"), ("Text", "character")],
+        &[("Pk", UNIQUE, &["Text"])],
+    );
+    keyed(
+        &mut df,
+        "Wide",
+        &[("CustNum", "int64")],
+        &[("ByCust", "", &["CustNum"])],
+    );
+    keyed(
+        &mut df,
+        "Text",
+        &[("CustNum", "character")],
+        &[("ByCust", "", &["CustNum"])],
+    );
+    assert_eq!(
+        lines(&df),
+        [
+            "Order -> Line by OrderNum,SubNum: 800",
+            "Customer -> Order by CustNum: 550",
+            "Customer -> Wide by CustNum: 550",
+            "Customer -> Note by CustNum: 400",
+        ]
+    );
 }

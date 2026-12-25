@@ -7,15 +7,20 @@
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use oxabl_schema_api::{
-    ChangeKind, Command, Failure, Finding, FindingLevel, ObjectChange, ObjectKind, ObjectName,
-    Reply, SchemaChanges, SchemaSummary, VersionInfo, VersionRef,
+    ChangeKind, Command, Failure, FilterOp, Finding, FindingLevel, ObjectChange, ObjectKind,
+    ObjectName, Reply, RowFilter, RowPage, RowQuery, SchemaChanges, SchemaSummary, VersionInfo,
+    VersionRef,
 };
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, RealWorld};
 use oxabl_schema_link::AblDialer;
 use oxabl_schema_mcp::bridge::{self, BridgeOptions};
-use oxabl_schema_mcp::{DEFAULT_PORT, Permissions, Server, ServerOptions, token};
+use oxabl_schema_mcp::{
+    DEFAULT_PORT, Develop, FOLDERS_MAX, Permissions, Server, ServerOptions, token,
+};
 use oxabl_schema_store::{FileShelf, Limits};
 use serde::Serialize;
 
@@ -39,26 +44,34 @@ const MEMORY_PROJECT: &str = "schema.oxs";
 pub const USAGE: &str = "\
 Usage:
   oxabl-schema [FILE]                 Open the window. FILE is a project (.oxs) or a .df file.
-  oxabl-schema serve [FILE] [--port N] [--allow edit,database,rows]
+  oxabl-schema serve [FILE] [--port N] [--allow edit,database,rows,programs] [--allow-folder DIR]...
+                    [--connection NAME]... [--force]
                                       Run the MCP server with no window.
   oxabl-schema mcp-stdio [--url URL]  Connect an MCP client that speaks stdio to the app.
   oxabl-schema summary FILE           Count the tables, fields and indexes.
   oxabl-schema diff A B               Show the changes from A to B.
   oxabl-schema migrate A B --out DIR  Write the migration from A to B.
   oxabl-schema check FILE             List the findings. Exit 1 on a problem.
-  oxabl-schema import PROJECT DF      Put a .df file in the working copy of a project.
+  oxabl-schema import PROJECT DF [--force]
+                                      Put a .df file in the working copy of a project.
   oxabl-schema export PROJECT OUT.df [--version V]
+  oxabl-schema report FILE OUT.html [--version V] [--findings]
+                                      Write the schema as one web page.
   oxabl-schema log PROJECT            List the versions.
   oxabl-schema commit PROJECT -m MESSAGE [--tag TAG]
+  oxabl-schema rows CONNECTION TABLE [--where \"FIELD OP VALUE\"]... [--fields A,B] [--index I] [--limit N]
+                                      Read rows of a saved database connection.
 
 A and B are .df files, or with --project P: draft, head, empty, a version number or a tag.
---json prints JSON. Exit codes: 0 done, 1 check found a problem, 2 error.
+OP is =, begins, contains, > or <, or unknown with no value. Give --where up to 8 times.
+--force replaces a working copy that has changes. --json prints JSON. Exit codes: 0 done, 1 check found a problem, 2 error.
 On Windows, oxabl-schema opens the window and oxabl-schema-cli runs the commands.";
 
 struct Arguments {
     positional: Vec<String>,
     options: Vec<(String, String)>,
     json: bool,
+    force: bool,
 }
 
 /// Reads the arguments after the program name and runs a command.
@@ -80,9 +93,8 @@ pub fn run(arguments: &[OsString]) -> Outcome {
         }
         "serve" => parse(rest).and_then(|args| serve(&args)),
         "mcp-stdio" => parse(rest).and_then(|args| stdio(&args)),
-        "summary" | "diff" | "migrate" | "check" | "import" | "export" | "log" | "commit" => {
-            parse(rest).and_then(|args| one_shot(&command, &args))
-        }
+        "summary" | "diff" | "migrate" | "check" | "import" | "export" | "report" | "log"
+        | "commit" | "rows" => parse(rest).and_then(|args| one_shot(&command, &args)),
         other if other.starts_with('-') => Err(format!("{other} is not an option.")),
         _ => return Outcome::Window(Some(PathBuf::from(first))),
     };
@@ -103,13 +115,21 @@ fn one_shot(command: &str, args: &Arguments) -> Result<u8, String> {
         "check" => check(args),
         "import" => import(args),
         "export" => export(args),
+        "report" => report(args),
         "log" => log(args),
+        "rows" => rows(args),
         _ => commit(args),
     }
 }
 
 fn parse(raw: &[OsString]) -> Result<Arguments, String> {
-    const VALUED: [&str; 9] = [
+    const VALUED: [&str; 15] = [
+        "--allow-folder",
+        "--connection",
+        "--where",
+        "--fields",
+        "--index",
+        "--limit",
         "--port",
         "--allow",
         "--url",
@@ -127,11 +147,16 @@ fn parse(raw: &[OsString]) -> Result<Arguments, String> {
         positional: Vec::new(),
         options: Vec::new(),
         json: false,
+        force: false,
     };
     let mut words = raw.iter().map(|word| word.to_string_lossy().into_owned());
     while let Some(word) = words.next() {
         if word == "--json" {
             args.json = true;
+        } else if word == "--findings" {
+            args.options.push((word, String::new()));
+        } else if word == "--force" {
+            args.force = true;
         } else if VALUED.contains(&word.as_str()) {
             let value = words
                 .next()
@@ -157,6 +182,14 @@ impl Arguments {
             .iter()
             .rev()
             .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn all(&self, name: &str) -> impl Iterator<Item = &str> {
+        let name = name.to_string();
+        self.options
+            .iter()
+            .filter(move |(key, _)| *key == name)
             .map(|(_, value)| value.as_str())
     }
 
@@ -190,6 +223,18 @@ fn call(client: &Client, command: Command) -> Result<Reply, String> {
         .map_err(|failure: Failure| failure.message)
 }
 
+/// Tells on the error stream what a load did not keep, so that no output of a command changes.
+fn say_not_kept(reply: &Reply) {
+    let note = match reply {
+        Reply::Project(Some(project)) => project.not_kept.as_deref(),
+        Reply::Changes(changes) => changes.not_kept.as_deref(),
+        _ => None,
+    };
+    if let Some(note) = note {
+        eprintln!("{note}");
+    }
+}
+
 fn is_df(path: &str) -> bool {
     Path::new(path)
         .extension()
@@ -210,7 +255,7 @@ fn open(file: &str) -> Result<Client, String> {
             path: file.to_string(),
         }
     };
-    call(&client, command)?;
+    say_not_kept(&call(&client, command)?);
     Ok(client)
 }
 
@@ -222,7 +267,11 @@ fn print_json(value: &impl Serialize) -> Result<(), String> {
 
 fn serve(args: &Arguments) -> Result<u8, String> {
     if args.positional.len() > 1 {
-        return Err("Usage: oxabl-schema serve [FILE] [--port N] [--allow LIST]".into());
+        return Err(
+            "Usage: oxabl-schema serve [FILE] [--port N] [--allow LIST] [--allow-folder DIR] \
+             [--connection NAME]"
+                .into(),
+        );
     }
     let port = match args.option("--port") {
         Some(port) => port
@@ -231,9 +280,10 @@ fn serve(args: &Arguments) -> Result<u8, String> {
         None => DEFAULT_PORT,
     };
     let permissions = Permissions::parse(args.option("--allow").unwrap_or(""))?;
+    let folders = allowed_folders(args)?;
     let client = real_client(false);
     if let Some(file) = args.positional.first() {
-        open_for_serve(&client, file)?;
+        open_for_serve(&client, file, args.force)?;
     }
     let token_path = token::default_path().ok_or("The configuration directory is not known.")?;
     let secret = token::load_or_create(&token_path)
@@ -243,24 +293,112 @@ fn serve(args: &Arguments) -> Result<u8, String> {
         token: secret,
         permissions,
     };
-    let server = Server::start(client, options)
+    let mut server = Server::start(client, options)
         .map_err(|error| format!("The server did not start on port {port}: {error}"))?;
+    let address = token::address_path(&token_path);
+    server
+        .publish_address(address.clone())
+        .map_err(|error| format!("{}: {error}", address.display()))?;
+    server.set_folders(folders.clone());
+    let develop: Vec<String> = args.all("--connection").map(str::to_string).collect();
+    server.set_develop(Develop::new(&develop));
     let mut out = std::io::stdout();
-    let notice = format!(
+    let mut notice = format!(
         "MCP server: {}\nToken file: {}\nAllowed: {permissions}\n",
         server.url(),
         token_path.display()
     );
+    for folder in &folders {
+        notice.push_str(&format!("Folder: {}\n", folder.display()));
+    }
+    for name in &develop {
+        notice.push_str(&format!("Develop connection: {name}\n"));
+    }
     out.write_all(notice.as_bytes())
         .and_then(|()| out.flush())
         .ok();
-    // The server runs until the process is stopped.
+    wait_for_stop(&server)?;
+    drop(server);
+    Ok(EXIT_OK)
+}
+
+/// Writes a line for the person, also when nobody reads it.
+fn say(line: &str) {
+    writeln!(std::io::stderr(), "{line}").ok();
+}
+
+/// How often serve looks for Ctrl+C.
+const STOP_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Waits for Ctrl+C. When an assistant changes a database then, waits for that to end, and a
+/// second Ctrl+C stops it.
+fn wait_for_stop(server: &Server) -> Result<(), String> {
+    let asked = Arc::new(AtomicBool::new(false));
+    for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
+        signal_hook::flag::register(signal, Arc::clone(&asked))
+            .map_err(|error| format!("Ctrl+C cannot be caught: {error}"))?;
+    }
+    let mut waiting = false;
+    // The loop ends at Ctrl+C, or when what an assistant runs ends after one.
     loop {
-        std::thread::park();
+        std::thread::sleep(STOP_POLL);
+        if !asked.swap(false, Ordering::AcqRel) {
+            if waiting && server.running().is_empty() {
+                return Ok(());
+            }
+            continue;
+        }
+        if waiting {
+            server.stop_running();
+            say("Stopped what the assistant ran.");
+            return Ok(());
+        }
+        let running = server.running();
+        if running.is_empty() {
+            return Ok(());
+        }
+        say(&format!(
+            "Waiting for {} to end. Press Ctrl+C again to stop it now.",
+            running.join(", ")
+        ));
+        waiting = true;
     }
 }
 
-fn open_for_serve(client: &Client, file: &str) -> Result<(), String> {
+/// Stops before a `.df` file replaces a working copy whose changes no version holds.
+fn refuse_unless_forced(client: &Client, force: bool) -> Result<(), String> {
+    let Reply::Project(Some(project)) = call(client, Command::Project)? else {
+        return Ok(());
+    };
+    if project.changed_objects == 0 || force {
+        return Ok(());
+    }
+    Err(format!(
+        "The working copy of {} has {} changed objects that no version holds. Keep them with \
+         commit, or add --force to replace them.",
+        project.name, project.changed_objects
+    ))
+}
+
+/// The folders of `--allow-folder`, each one a folder that is there.
+fn allowed_folders(args: &Arguments) -> Result<Vec<PathBuf>, String> {
+    let mut folders = Vec::new();
+    for given in args.all("--allow-folder") {
+        let folder = oxabl_schema_mcp::real_path(Path::new(given))
+            .ok()
+            .filter(|folder| folder.is_dir())
+            .ok_or_else(|| format!("{given} is not a folder."))?;
+        folders.push(folder);
+    }
+    if folders.len() > FOLDERS_MAX {
+        return Err(format!(
+            "Give at most {FOLDERS_MAX} folders with --allow-folder."
+        ));
+    }
+    Ok(folders)
+}
+
+fn open_for_serve(client: &Client, file: &str, force: bool) -> Result<(), String> {
     let command = if is_df(file) {
         let project = Path::new(file).with_extension("oxs");
         if project.exists() {
@@ -270,6 +408,7 @@ fn open_for_serve(client: &Client, file: &str) -> Result<(), String> {
                     path: project.to_string_lossy().into_owned(),
                 },
             )?;
+            refuse_unless_forced(client, force)?;
             Command::ImportDf {
                 path: file.to_string(),
             }
@@ -284,18 +423,20 @@ fn open_for_serve(client: &Client, file: &str) -> Result<(), String> {
             path: file.to_string(),
         }
     };
-    call(client, command).map(|_| ())
+    say_not_kept(&call(client, command)?);
+    Ok(())
 }
 
 fn stdio(args: &Arguments) -> Result<u8, String> {
     if !args.positional.is_empty() {
         return Err("Usage: oxabl-schema mcp-stdio [--url URL]".into());
     }
-    let url = args.option("--url").map_or_else(
-        || format!("http://127.0.0.1:{DEFAULT_PORT}/mcp"),
-        str::to_string,
-    );
     let token_path = token::default_path().ok_or("The configuration directory is not known.")?;
+    let url = args
+        .option("--url")
+        .map(str::to_string)
+        .or_else(|| token::read_address(&token::address_path(&token_path)))
+        .unwrap_or_else(|| format!("http://127.0.0.1:{DEFAULT_PORT}/mcp"));
     let secret = token::load_or_create(&token_path)
         .map_err(|error| format!("{}: {error}", token_path.display()))?;
     let options = BridgeOptions { url, token: secret };
@@ -379,6 +520,7 @@ fn diff(args: &Arguments) -> Result<u8, String> {
             renames: Vec::new(),
         },
     )?;
+    say_not_kept(&reply);
     let Reply::Changes(changes) = reply else {
         return Err("The app gave no changes.".into());
     };
@@ -527,7 +669,7 @@ fn object_text(object: &ObjectName) -> String {
 }
 
 fn import(args: &Arguments) -> Result<u8, String> {
-    let files = args.files(2, "import PROJECT DF")?;
+    let files = args.files(2, "import PROJECT DF [--force]")?;
     let (project, df) = (&files[0], &files[1]);
     let client = real_client(false);
     if Path::new(project).exists() {
@@ -537,6 +679,7 @@ fn import(args: &Arguments) -> Result<u8, String> {
                 path: project.clone(),
             },
         )?;
+        refuse_unless_forced(&client, args.force)?;
         call(&client, Command::ImportDf { path: df.clone() })?;
     } else {
         call(
@@ -547,11 +690,15 @@ fn import(args: &Arguments) -> Result<u8, String> {
             },
         )?;
     }
-    report_project(&client, args.json)
+    let code = report_project(&client, args.json)?;
+    call(&client, Command::CloseProject)?;
+    Ok(code)
 }
 
 fn report_project(client: &Client, json: bool) -> Result<u8, String> {
-    let Reply::Project(Some(project)) = call(client, Command::Project)? else {
+    let reply = call(client, Command::Project)?;
+    say_not_kept(&reply);
+    let Reply::Project(Some(project)) = reply else {
         return Err("No project is open.".into());
     };
     if json {
@@ -576,6 +723,28 @@ fn export(args: &Arguments) -> Result<u8, String> {
         Command::ExportDf {
             version,
             path: files[1].clone(),
+        },
+    )?;
+    if args.json {
+        print_json(&[&files[1]])?;
+    } else {
+        println!("{}", files[1]);
+    }
+    Ok(EXIT_OK)
+}
+
+fn report(args: &Arguments) -> Result<u8, String> {
+    let files = args.files(2, "report FILE OUT.html [--version V] [--findings]")?;
+    let client = open(&files[0])?;
+    let version = args
+        .option("--version")
+        .map_or(VersionRef::Draft, oxabl_schema_mcp::version_ref);
+    call(
+        &client,
+        Command::ExportReport {
+            version,
+            path: files[1].clone(),
+            findings: args.option("--findings").is_some(),
         },
     )?;
     if args.json {
@@ -671,4 +840,139 @@ fn commit(args: &Arguments) -> Result<u8, String> {
         println!("Committed version {}.", version.0);
     }
     Ok(EXIT_OK)
+}
+
+/// The rows of a page when `--limit` is not given.
+const ROWS_DEFAULT: u32 = 50;
+
+fn rows(args: &Arguments) -> Result<u8, String> {
+    let usage = "rows CONNECTION TABLE [--where \"FIELD OP VALUE\"] [--fields A,B] [--index I] \
+                 [--limit N]";
+    let words = args.files(2, usage)?;
+    let limit = match args.option("--limit") {
+        Some(text) => text
+            .parse::<u32>()
+            .map_err(|_| format!("{text} is not a number of rows."))?,
+        None => ROWS_DEFAULT,
+    };
+    let filters = args
+        .all("--where")
+        .map(filter)
+        .collect::<Result<Vec<_>, _>>()?;
+    let fields = args
+        .option("--fields")
+        .map(|list| {
+            list.split(',')
+                .map(|name| name.trim().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let client = real_client(true);
+    call(
+        &client,
+        Command::Connect {
+            name: words[0].clone(),
+        },
+    )?;
+    let query = RowQuery {
+        table: words[1].clone(),
+        fields,
+        index: args.option("--index").map(str::to_string),
+        limit,
+        filters,
+        ..RowQuery::default()
+    };
+    let Reply::Rows(page) = call(&client, Command::Rows { query })? else {
+        return Err("The app gave no rows.".into());
+    };
+    if args.json {
+        print_json(&page)?;
+    } else {
+        print!("{}", rows_text(&page));
+    }
+    Ok(EXIT_OK)
+}
+
+/// Reads `FIELD OP VALUE`.
+fn filter(text: &str) -> Result<RowFilter, String> {
+    let wrong = || {
+        format!(
+            "{text} is not a condition. Write FIELD OP VALUE, with OP one of =, begins, \
+             contains, > or <, or FIELD unknown."
+        )
+    };
+    let (field, rest) = text.trim_start().split_once(' ').ok_or_else(wrong)?;
+    let (word, value) = match rest.trim_start().split_once(' ') {
+        Some((word, value)) => (word, Some(value.to_string())),
+        None => (rest.trim(), None),
+    };
+    let op = match word {
+        "=" => FilterOp::Equals,
+        "begins" => FilterOp::Begins,
+        "contains" => FilterOp::Contains,
+        ">" => FilterOp::Greater,
+        "<" => FilterOp::Less,
+        "unknown" => FilterOp::Unknown,
+        _ => return Err(wrong()),
+    };
+    if (op == FilterOp::Unknown) != value.is_none() {
+        return Err(if op == FilterOp::Unknown {
+            format!("unknown takes no value: {text}")
+        } else {
+            format!("The condition {text} has no value.")
+        });
+    }
+    Ok(RowFilter {
+        field: field.to_string(),
+        op,
+        value,
+    })
+}
+
+fn rows_text(page: &RowPage) -> String {
+    let cells: Vec<Vec<String>> = page
+        .rows
+        .iter()
+        .map(|row| {
+            row.values
+                .iter()
+                .map(|value| match value {
+                    Some(text) => text.replace(|c: char| c.is_control(), " "),
+                    None => "?".to_string(),
+                })
+                .collect()
+        })
+        .collect();
+    let widths: Vec<usize> = page
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(at, field)| {
+            let longest = cells
+                .iter()
+                .filter_map(|row| row.get(at))
+                .map(|text| text.chars().count());
+            longest.chain([field.chars().count()]).max().unwrap_or(0)
+        })
+        .collect();
+    let line = |words: &[String]| {
+        let padded: Vec<String> = words
+            .iter()
+            .zip(&widths)
+            .map(|(word, width)| format!("{word:width$}"))
+            .collect();
+        format!("{}\n", padded.join("  ").trim_end())
+    };
+    let mut text = line(&page.fields);
+    for row in &cells {
+        text.push_str(&line(row));
+    }
+    text.push_str(&format!("{} rows\n", page.rows.len()));
+    if page.next.is_some() {
+        text.push_str("More rows follow. Raise --limit to read more.\n");
+    }
+    if page.scan {
+        text.push_str("No index answered the conditions, so the rows were read one by one.\n");
+    }
+    text
 }

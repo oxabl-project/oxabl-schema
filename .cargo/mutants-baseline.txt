@@ -6,6 +6,8 @@ crates/image/src/lib.rs: replace > with == in Image::apply_df
 crates/image/src/lib.rs: replace > with >= in Image::apply_df
 crates/image/src/lib.rs: replace > with == in Image::from_objects
 crates/image/src/lib.rs: replace > with >= in Image::from_objects
+crates/image/src/kept.rs: replace > with == in not_kept
+crates/image/src/kept.rs: replace > with >= in not_kept
 
 # image: the line scan only decides whether an object is printed again; a wrong answer
 # costs time, and the printing again gives the same text.
@@ -21,6 +23,51 @@ crates/image/src/canonical.rs: delete ! in plain_line
 crates/image/src/canonical.rs: replace || with && in plain_line
 crates/image/src/canonical.rs: replace || with && in plain_line
 crates/image/src/canonical.rs: replace == with != in plain_line
+
+# image: speed only. How a long text is cut into pieces, how many threads read them, and how the
+# keys are spread over shards change no answer: a piece that does not start where a directive does
+# falls back to a reading of the whole, and every key of a shard is looked up in the same shard.
+crates/image/src/scan.rs: replace * with +
+crates/image/src/scan.rs: replace * with /
+crates/image/src/scan.rs: replace pieces -> Vec<&str> with vec![]
+crates/image/src/scan.rs: replace pieces -> Vec<&str> with vec![""]
+crates/image/src/scan.rs: replace pieces -> Vec<&str> with vec!["xyzzy"]
+crates/image/src/scan.rs: replace / with % in pieces
+crates/image/src/scan.rs: replace / with % in pieces
+crates/image/src/scan.rs: replace / with * in pieces
+crates/image/src/scan.rs: replace / with * in pieces
+crates/image/src/scan.rs: replace * with + in pieces
+crates/image/src/scan.rs: replace * with / in pieces
+crates/image/src/scan.rs: replace verb_line_after -> Option<usize> with None
+crates/image/src/scan.rs: replace > with == in read
+crates/image/src/scan.rs: replace > with < in read
+crates/image/src/scan.rs: replace > with >= in read
+crates/image/src/scan.rs: replace joined -> Option<Vec<Piece<'_>>> with None
+crates/image/src/scan.rs: replace + with * in joined
+crates/image/src/scan.rs: replace && with || in joined
+crates/image/src/scan.rs: replace shard_of -> usize with 0
+crates/image/src/scan.rs: replace + with * in shards
+crates/image/src/scan.rs: replace / with % in shards
+crates/image/src/scan.rs: replace / with * in shards
+
+# image: the hash of a key only spreads the keys; any hash gives the same answers, and a hash that
+# puts every key in one place makes the run time out.
+crates/image/src/scan.rs: replace <impl Hash for Key<'_>>::hash with ()
+crates/image/src/scan.rs: replace | with & in <impl Hash for Key<'_>>::hash
+crates/image/src/scan.rs: replace | with ^ in <impl Hash for Key<'_>>::hash
+crates/image/src/scan.rs: replace << with >> in <impl Hash for Key<'_>>::hash
+crates/image/src/scan.rs: replace <impl Hasher for Mix>::write with ()
+crates/image/src/scan.rs: replace <impl Hasher for Mix>::write_u64 with ()
+crates/image/src/scan.rs: replace ^ with | in <impl Hasher for Mix>::write_u64
+crates/image/src/scan.rs: replace ^ with & in <impl Hasher for Mix>::write_u64
+crates/image/src/scan.rs: replace <impl Hasher for Mix>::finish -> u64 with 0
+crates/image/src/scan.rs: replace <impl Hasher for Mix>::finish -> u64 with 1
+
+# image: a name with a doubled quote is compared by its text in both readings; decoding it only
+# matters for a name that a text ends without its closing quote.
+crates/image/src/scan.rs: replace match guard !inner.contains('"') with true in unquoted
+crates/image/src/scan.rs: replace match guard !inner.contains('"') with false in unquoted
+crates/image/src/scan.rs: delete ! in unquoted
 
 # image: an object that loads alone is the only object of its text, by its own name.
 crates/image/src/canonical.rs: replace && with || in reprint
@@ -107,40 +154,265 @@ crates/store/src/file.rs: replace FileStore::remember with ()
 crates/store/src/file.rs: replace >= with < in FileStore::remember
 crates/store/src/file.rs: replace + with - in FileStore::plan_records
 crates/store/src/file.rs: replace + with - in FileStore::add_blobs
-crates/store/src/frame.rs: replace head_check -> [u8; 4] with [0; 4]
-crates/store/src/frame.rs: replace head_check -> [u8; 4] with [1; 4]
 crates/store/src/scan.rs: replace < with <= in read_record
 crates/store/src/scan.rs: replace < with <= in scan
-crates/store/src/scan.rs: replace + with - in whole_record_after
-crates/store/src/scan.rs: replace + with * in whole_record_after
-crates/store/src/scan.rs: replace + with - in whole_record_after
-crates/store/src/scan.rs: replace + with * in whole_record_after
-crates/store/src/scan.rs: replace && with || in whole_record_after
-crates/store/src/scan.rs: replace - with + in whole_record_after
-crates/store/src/scan.rs: replace - with / in whole_record_after
-crates/store/src/scan.rs: replace - with / in whole_record_after
-crates/store/src/scan.rs: replace += with *= in whole_record_after
-crates/store/src/scan.rs: replace + with - in whole_record_after
-crates/store/src/scan.rs: replace + with * in whole_record_after
 
 # store: the garbage count only moves when compaction comes.
 crates/store/src/state.rs: replace + with - in State::garbage_bytes
 
 # store: durability and file system errors that need a power cut or a broken disk to show.
-crates/store/src/disk.rs: delete match arm ErrorKind::AlreadyExists in FileDisk::create
-crates/store/src/disk.rs: delete match arm ErrorKind::NotFound in FileDisk::open
 crates/store/src/disk.rs: replace <impl Disk for FileDisk>::sync -> Result<(), StoreError> with Ok(())
-crates/store/src/disk.rs: replace <impl Disk for FileDisk>::truncate -> Result<(), StoreError> with Ok(())
-crates/store/src/disk.rs: replace match guard error.kind() != ErrorKind::NotFound with false in <impl Disk for FileDisk>::lock
 crates/store/src/disk.rs: replace <impl Disk for MemoryDisk>::truncate -> Result<(), StoreError> with Ok(())
 crates/store/src/disk.rs: replace <impl Disk for MemoryDisk>::replace -> Result<(), StoreError> with Ok(())
 crates/store/src/disk.rs: replace sync_directory -> Result<(), StoreError> with Ok(())
 crates/store/src/disk.rs: replace match guard !parent.as_os_str().is_empty() with true in sync_directory
 crates/store/src/disk.rs: replace match guard !parent.as_os_str().is_empty() with false in sync_directory
 crates/store/src/disk.rs: delete ! in sync_directory
-crates/store/src/file.rs: replace FileStore::usable -> Result<(), StoreError> with Ok(())
+
+# store: the same as the code, or code that this build does not compile. The default of
+# `Disk::set_aside` already says nothing was kept. The Windows build opens files with a share mode
+# and retries a busy file, and never looks up a path after the lock.
+crates/store/src/disk.rs: replace Disk::set_aside -> Result<Option<String>, StoreError> with Ok(None)
+crates/store/src/disk.rs: replace | with &
+crates/store/src/disk.rs: replace | with ^
+crates/store/src/disk.rs: replace FileDisk::names_file -> Result<bool, StoreError> with Ok(false)
+crates/store/src/disk.rs: replace shared_elsewhere -> bool with true
+crates/store/src/disk.rs: replace shared_elsewhere -> bool with false
+crates/store/src/disk.rs: replace == with != in shared_elsewhere
+crates/store/src/disk.rs: replace match guard shared_elsewhere(&error) with false in open_shared
+
+# store: the pause before a retry of a lock or an open. A test would measure the time it takes.
+crates/store/src/disk.rs: replace > with < in open_shared
+crates/store/src/disk.rs: replace > with == in open_shared
+crates/store/src/disk.rs: replace > with >= in open_shared
+crates/store/src/disk.rs: replace > with >= in lock
+
+# store: a run of zeros that the search reads in smaller chunks gives the same answer. With `<=` the
+# loop never ends once it reaches the end of the file, which the run reports as a timeout; so does a
+# compaction that sizes its buffer with `*`.
+crates/store/src/scan.rs: replace - with / in zeros
+crates/store/src/scan.rs: replace < with <= in zeros
+crates/store/src/file.rs: replace + with * in FileStore::compact_if_due
 
 # store: a counter of the history that stops counting down loops for ever; the run times out.
 crates/store/src/history.rs: replace -= with /= in by_images
 crates/store/src/history.rs: replace -= with += in FileStore::history_of
 crates/store/src/history.rs: replace -= with /= in FileStore::history_of
+
+# mcp: limits at sizes that no test builds (an answer of 64 MiB for the bridge, a `.df` text of 16 MiB for a resource).
+crates/mcp/src/bridge.rs: replace * with +
+crates/mcp/src/bridge.rs: replace * with +
+crates/mcp/src/bridge.rs: replace * with +
+crates/mcp/src/bridge.rs: replace * with /
+crates/mcp/src/bridge.rs: replace * with /
+crates/mcp/src/bridge.rs: replace * with /
+crates/mcp/src/catalog.rs: replace * with +
+crates/mcp/src/bridge.rs: replace * with +
+crates/mcp/src/bridge.rs: replace + with * in read_all
+crates/mcp/src/bridge.rs: replace < with <= in read_all
+
+# mcp: the time limit of a command is an hour, so no test waits for it.
+crates/mcp/src/protocol.rs: replace * with +
+crates/mcp/src/protocol.rs: replace * with /
+crates/mcp/src/protocol.rs: replace >= with < in run
+crates/mcp/src/bridge.rs: delete ! in read_all
+crates/mcp/src/bridge.rs: replace && with || in post
+crates/mcp/src/bridge.rs: replace + with - in read_all
+crates/mcp/src/bridge.rs: replace == with != in post
+
+# mcp: mutants that hang the server, the bridge or the engine; the tests end by their time limit, so the run counts them as survivors.
+crates/mcp/src/bridge.rs: replace <impl Drop for Permit>::drop with ()
+crates/mcp/src/bridge.rs: replace == with != in run
+crates/mcp/src/http.rs: replace < with <= in Connection::read_body
+crates/mcp/src/http.rs: replace < with == in Connection::read_body
+crates/mcp/src/http.rs: replace Connection::fill -> Result<(), ReadError> with Ok(())
+crates/mcp/src/scope.rs: replace names_a_path -> bool with false
+crates/mcp/src/scope.rs: replace <impl Disk for RealDisk>::kind -> Option<Kind> with None
+crates/mcp/src/scope.rs: replace || with && in names_a_path
+crates/mcp/src/bridge.rs: replace parse_line -> Option<Value> with Some(Default::default())
+crates/mcp/src/http.rs: delete ! in parse_head
+crates/mcp/src/http.rs: replace && with || in parse_head
+crates/mcp/src/protocol.rs: replace receive -> Option<Result<Reply, Failure>> with None
+
+# mcp: every command through the check of paths costs one more Project command and changes no answer.
+crates/mcp/src/scope.rs: replace names_a_path -> bool with true
+
+# mcp: a size at exact equality, and the error of a file system that does not fail in a test.
+crates/mcp/src/catalog.rs: delete - in internal
+crates/mcp/src/catalog.rs: replace > with >= in read_bounded
+
+# mcp: the version of the scratch folder for Windows, which Linux does not build.
+crates/mcp/src/catalog.rs: replace create_private -> std::io::Result<()> with Ok(())
+
+# mcp: how long and how much the server reads after it refused a request. It decides only whether a client that keeps sending still gets the answer, and a read size.
+crates/mcp/src/http.rs: replace * with +
+crates/mcp/src/http.rs: replace * with +
+crates/mcp/src/http.rs: replace * with /
+crates/mcp/src/http.rs: replace + with - in linger
+crates/mcp/src/http.rs: replace += with *= in linger
+crates/mcp/src/http.rs: replace += with *= in linger
+crates/mcp/src/http.rs: replace < with <= in linger
+crates/mcp/src/http.rs: replace < with == in linger
+crates/mcp/src/http.rs: replace < with > in linger
+crates/mcp/src/http.rs: replace >= with < in linger
+crates/mcp/src/http.rs: replace find_head_end -> Option<usize> with None
+crates/mcp/src/http.rs: replace || with && in linger
+
+# mcp: a read that a signal interrupts, which no test sends.
+crates/mcp/src/bridge.rs: replace match guard error.kind() == ErrorKind::Interrupted with false in read_all
+
+# mcp: a connection that the client resets. The next read finds its end, so it closes either way.
+crates/mcp/src/http.rs: replace match guard waits(error.kind()) with true in Connection::fill
+crates/mcp/src/http.rs: replace waits -> bool with true
+crates/mcp/src/http.rs: replace waits -> bool with true
+
+# mcp: `|` and `^` give the same result on bits that do not overlap.
+crates/mcp/src/base64.rs: replace | with ^ in decode
+crates/mcp/src/base64.rs: replace | with ^ in encode
+crates/mcp/src/base64.rs: replace | with ^ in encode
+
+# mcp: the depth that the pruning of an answer counts. The real answers hold no object with a list below another object at the top.
+crates/mcp/src/answer.rs: replace + with * in prune
+crates/mcp/src/answer.rs: replace + with * in prune
+
+# mcp: the size of one item and an exact fit of a page.
+crates/mcp/src/answer.rs: replace + with * in page
+crates/mcp/src/answer.rs: replace > with >= in page
+
+# mcp: how much of a long text is cut, and the depth and visit limits of the walk that finds it. Any cut that fits is right, and no answer nests 32 levels.
+crates/mcp/src/answer.rs: replace + with * in fit
+crates/mcp/src/answer.rs: replace += with *= in longest_string
+crates/mcp/src/answer.rs: replace - with + in fit
+crates/mcp/src/answer.rs: replace -= with += in fit
+crates/mcp/src/answer.rs: replace -= with /= in fit
+crates/mcp/src/answer.rs: replace < with <= in fit
+crates/mcp/src/answer.rs: replace < with <= in longest_string
+crates/mcp/src/answer.rs: replace < with <= in longest_string
+crates/mcp/src/answer.rs: replace < with == in fit
+crates/mcp/src/answer.rs: replace > with == in fit
+crates/mcp/src/answer.rs: replace > with == in fit
+crates/mcp/src/answer.rs: replace > with == in longest_string
+crates/mcp/src/answer.rs: replace > with >= in fit
+crates/mcp/src/answer.rs: replace > with >= in fit
+crates/mcp/src/answer.rs: replace > with >= in fit
+crates/mcp/src/answer.rs: replace > with >= in longest_string
+crates/mcp/src/answer.rs: replace > with >= in longest_string
+crates/mcp/src/answer.rs: replace match guard at.len() < DEPTH_MAX with true in longest_string
+crates/mcp/src/answer.rs: replace match guard at.len() < DEPTH_MAX with true in longest_string
+
+# advise: the bits of the name words share no bit, so `|` and `^` give the same set.
+crates/advise/src/field.rs: replace | with ^ in text_as_data
+
+# advise: a table with no new records gives a flat line, which has no forecast; the times of a series that spans days are never all equal.
+crates/advise/src/forecast.rs: replace > with >= in Line::fit
+crates/advise/src/forecast.rs: replace > with >= in creates
+
+# advise: how the objects split into parts and threads changes the time of a reading, not its answer.
+crates/advise/src/model.rs: replace + with * in split
+crates/advise/src/model.rs: replace + with - in split
+crates/advise/src/model.rs: replace += with *= in split
+crates/advise/src/model.rs: replace / with % in read_parts
+crates/advise/src/model.rs: replace / with * in read_parts
+crates/advise/src/model.rs: replace < with <= in split
+crates/advise/src/model.rs: replace <= with > in read_parts
+crates/advise/src/model.rs: replace * with +
+crates/advise/src/model.rs: replace * with /
+
+# advise: an early trim of the relations keeps the ones that the last trim keeps.
+crates/advise/src/relation.rs: replace * with + in relations
+crates/advise/src/relation.rs: replace * with / in relations
+crates/advise/src/relation.rs: replace > with < in relations
+crates/advise/src/relation.rs: replace > with == in relations
+crates/advise/src/relation.rs: replace > with >= in relations
+
+# advise: a name that 257 tables share has no confidence left, whatever limit stops the search.
+crates/advise/src/relation.rs: replace > with == in children_of
+crates/advise/src/relation.rs: replace > with >= in children_of
+
+# advise: the join of OpenEdge names the key of the relation, so its two checks always agree.
+crates/advise/src/relation.rs: replace && with || in agree_with_of
+
+# advise: the mutant loops forever, so its test can only time out.
+crates/advise/src/sequence.rs: delete ! in integer_key_runs_out
+crates/advise/src/sequence.rs: replace + with * in integer_key_runs_out
+crates/advise/src/text.rs: replace + with * in word_slices
+crates/advise/src/text.rs: replace + with * in word_slices
+crates/advise/src/text.rs: replace + with - in word_slices
+
+# advise: every name tries each other name for its fix, so the tests run into their time limit.
+crates/advise/src/name.rs: replace is_refused -> bool with true
+
+# advise: a share of an empty count is nothing, and the first character of a word is never a break, so `>` and `>=` agree.
+crates/advise/src/text.rs: replace > with >= in word_slices
+crates/advise/src/usage.rs: replace > with >= in full
+crates/advise/src/usage.rs: replace > with >= in lock_waits
+crates/advise/src/usage.rs: replace > with >= in scans
+crates/advise/src/usage.rs: replace > with >= in splits
+
+# link: the mutant loops forever or never ends the runtime, so its test can only time out.
+crates/link/src/child.rs: replace + with * in split_lines
+crates/link/src/child.rs: replace + with - in split_lines
+crates/link/src/child.rs: replace group::end with ()
+crates/link/src/frame.rs: replace += with *= in decode
+crates/link/src/frame.rs: replace += with -= in decode
+crates/link/src/link.rs: replace * with /
+crates/link/src/link.rs: replace += with *= in encoded
+crates/link/src/link.rs: replace -= with /= in bytes_request
+crates/link/src/session.rs: replace * with /
+crates/link/src/session.rs: replace -= with /= in text_request
+crates/link/src/session.rs: replace > with < in text_request
+
+# link: code of Windows, compiled out where the mutants run.
+crates/link/src/child.rs: replace group::adopt -> Group with Default::default()
+crates/link/src/child.rs: replace group::end with ()
+crates/link/src/program.rs: delete ! in owned::check
+crates/link/src/program.rs: replace base_directory -> Option<PathBuf> with None
+crates/link/src/program.rs: replace base_directory -> Option<PathBuf> with Some(Default::default())
+crates/link/src/program.rs: replace owned::check -> Result<(), LinkError> with Ok(())
+crates/link/src/program.rs: replace owned::create -> Result<(), LinkError> with Ok(())
+crates/link/src/program.rs: replace owned::options -> std::fs::OpenOptions with Default::default()
+
+# link: a folder of this user gets the mode 0700 again although it has it.
+crates/link/src/program.rs: replace & with ^ in owned::check
+crates/link/src/program.rs: replace & with | in owned::check
+
+# link: the size of a buffer that grows anyway.
+crates/link/src/reply.rs: replace + with * in text
+
+# link: a limit at its boundary: a line, a request or a wait of exactly the longest size.
+crates/link/src/child.rs: replace < with <= in Child::quit
+crates/link/src/link.rs: replace += with -= in encoded
+crates/link/src/link.rs: replace > with >= in bytes_request
+crates/link/src/session.rs: replace > with >= in Session::request
+
+# link: a wait that no test can wait for: a year, or the time of a whole search.
+crates/link/src/link.rs: replace * with +
+crates/link/src/link.rs: replace * with +
+crates/link/src/link.rs: replace * with /
+crates/link/src/link.rs: replace * with /
+crates/link/src/link.rs: replace + with - in <impl Link for AblLink>::search
+
+# link: the fallback reads UTF-8 too, and the bits of a character never overlap.
+crates/link/src/frame.rs: replace | with ^ in decode
+crates/link/src/link.rs: delete match arm "utf-8" | "utf8" in codepage::encoding
+
+# link: a check for the fuzz target alone.
+crates/link/src/decode.rs: replace && with || in line_round_trip
+crates/link/src/decode.rs: replace > with < in line_round_trip
+crates/link/src/decode.rs: replace > with == in line_round_trip
+crates/link/src/decode.rs: replace > with >= in line_round_trip
+crates/link/src/decode.rs: replace line_round_trip -> bool with true
+
+# link: a Windows check reads the word after `-P`; the message for Windows is compiled out here.
+crates/link/src/secret.rs: replace + with * in hide
+crates/link/src/secret.rs: replace + with - in hide
+
+# link: not held by a test: the runtime ends by itself when its pipe closes, so the kill on drop is a second guard.
+crates/link/src/child.rs: replace <impl Drop for Child>::drop with ()
+crates/link/src/child.rs: replace || with && in Child::settle
+
+# link: a line over the limit is also told by its length, which goes one byte past the limit.
+crates/link/src/child.rs: replace + with * in split_lines
+crates/link/src/child.rs: replace > with == in split_lines
+crates/link/src/child.rs: replace > with >= in split_lines
+crates/link/src/child.rs: replace |= with &= in split_lines

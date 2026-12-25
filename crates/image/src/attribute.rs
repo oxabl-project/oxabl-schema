@@ -202,7 +202,7 @@ impl Image {
     }
 }
 
-fn unquote(value: &str) -> String {
+pub(crate) fn unquote(value: &str) -> String {
     value
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))

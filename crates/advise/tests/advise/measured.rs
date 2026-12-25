@@ -9,6 +9,7 @@ use oxabl_schema_api::{
     TableActivity, TableSize, Telemetry,
 };
 
+use crate::common::Df;
 use crate::schema::{dirty, tidy};
 
 const DAY_S: u64 = 86_400;
@@ -312,6 +313,37 @@ fn a_sequence_that_feeds_an_integer_key_is_forecast_to_the_integer_limit() {
     };
     assert_eq!(sequence.limit, Some(u64::from(i32::MAX.unsigned_abs())));
     assert!(sequence.limit_at_ms.is_some_and(|at| at > 6 * DAY_MS));
+}
+
+#[test]
+fn a_wide_sequence_that_feeds_an_integer_key_is_forecast_to_the_integer_limit() {
+    let mut df = Df::default();
+    df.sequence(
+        "NextCustNum",
+        "  INITIAL 1\n  INCREMENT 1\n  CYCLE-ON-LIMIT no\n  MIN-VAL 1\n  MAX-VAL 9999999999",
+    );
+    df.table("Customer", "  AREA \"Data\"");
+    df.field(
+        "Customer",
+        "CustNum",
+        "integer",
+        "  FORMAT \"->,>>>,>>9\"\n  INITIAL \"0\"\n  MAX-WIDTH 4",
+    );
+    df.index(
+        "Customer",
+        "Pk",
+        "  AREA \"Idx\"\n  UNIQUE\n  PRIMARY",
+        &["CustNum"],
+    );
+    let found = forecasts(Evidence {
+        image: &df.image(),
+        facts: None,
+        history: &growing(6, 100, 2_000),
+    });
+    let Some(sequence) = found.iter().find(|f| f.title.contains("NextCustNum")) else {
+        panic!("the sequence is forecast")
+    };
+    assert_eq!(sequence.limit, Some(u64::from(i32::MAX.unsigned_abs())));
 }
 
 #[test]

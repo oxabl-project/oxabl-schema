@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use oxabl_schema_api::{IndexView, ObjectKind, ObjectName};
+use oxabl_schema_api::{IndexFieldView, IndexView, ObjectKind, ObjectName};
 
 /// The data types that a new field may have.
 pub const TYPES: &[&str] = &[
@@ -296,4 +296,69 @@ pub fn temp_table(view: &oxabl_schema_api::TableView) -> String {
     }
     text.push_str("  .\n");
     text
+}
+
+/// An ABL `FIND` of one row of the table by its unique key.
+#[must_use]
+pub fn find(view: &oxabl_schema_api::TableView) -> String {
+    let key = view
+        .indexes
+        .iter()
+        .filter(|i| i.unique && !i.word && !i.inactive)
+        .max_by_key(|i| i.primary);
+    let name = &view.name;
+    let mut text = match key {
+        Some(_) => format!("FIND {name} NO-LOCK"),
+        None => format!("FIND FIRST {name} NO-LOCK"),
+    };
+    let fields = key.map(|i| i.fields.as_slice()).unwrap_or_default();
+    write_where(&mut text, view, fields);
+    write!(text, " NO-ERROR.\nIF AVAILABLE {name} THEN DO:\nEND.\n").ok();
+    text
+}
+
+/// An ABL `FOR EACH` of the table, bracketed on the first field of an index
+/// that is not unique.
+#[must_use]
+pub fn for_each(view: &oxabl_schema_api::TableView) -> String {
+    let range = view
+        .indexes
+        .iter()
+        .find(|i| !i.unique && !i.word && !i.inactive);
+    let mut text = format!("FOR EACH {} NO-LOCK", view.name);
+    let fields = range.map(|i| &i.fields[..i.fields.len().min(1)]);
+    write_where(&mut text, view, fields.unwrap_or_default());
+    text.push_str(":\nEND.\n");
+    text
+}
+
+fn write_where(text: &mut String, view: &oxabl_schema_api::TableView, parts: &[IndexFieldView]) {
+    for (at, part) in parts.iter().enumerate() {
+        let data_type = view
+            .fields
+            .iter()
+            .find(|f| f.name.eq_ignore_ascii_case(&part.name))
+            .map_or("", |f| f.data_type.as_str());
+        let word = if at == 0 { "WHERE" } else { "  AND" };
+        write!(
+            text,
+            "\n    {word} {}.{} = {}",
+            view.name,
+            part.name,
+            sample(data_type)
+        )
+        .ok();
+    }
+}
+
+/// A literal of the type, to stand for a value in a snippet.
+fn sample(data_type: &str) -> &'static str {
+    match data_type.to_ascii_lowercase().as_str() {
+        "character" | "clob" => "\"\"",
+        "integer" | "int64" | "decimal" => "0",
+        "logical" => "TRUE",
+        "date" => "TODAY",
+        "datetime" | "datetime-tz" => "NOW",
+        _ => "?",
+    }
 }

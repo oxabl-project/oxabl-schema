@@ -118,12 +118,12 @@ fn object_label(object: &ObjectName) -> String {
     }
 }
 
-fn object_icon(kind: ObjectKind) -> IconName {
+fn object_icon(kind: ObjectKind) -> gpui_kit::component::Icon {
     match kind {
-        ObjectKind::Table => IconName::LayoutDashboard,
-        ObjectKind::Sequence => IconName::ChevronsUpDown,
-        ObjectKind::Field => IconName::Minus,
-        ObjectKind::Index => IconName::SortAscending,
+        ObjectKind::Table => gpui_kit::assets::IconName::Table.into(),
+        ObjectKind::Sequence => gpui_kit::assets::IconName::Hash.into(),
+        ObjectKind::Field => IconName::Minus.into(),
+        ObjectKind::Index => IconName::SortAscending.into(),
     }
 }
 

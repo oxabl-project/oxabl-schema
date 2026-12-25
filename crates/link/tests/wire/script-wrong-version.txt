@@ -1,0 +1,2 @@
+@ HELLO
+OXS1	HELLO	2	{token}

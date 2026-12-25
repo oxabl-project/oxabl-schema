@@ -21,6 +21,7 @@ use oxabl_schema_image::{Image, Object, ObjectKey};
 
 pub use disk::{Disk, FileDisk, MemoryDisk};
 pub use file::{FileShelf, FileStore, read_bytes};
+pub use scan::is_project;
 
 /// How much a project file keeps of what grows without end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +124,10 @@ pub trait Store: Send {
     fn record_applied(&mut self, applied: &AppliedMigration) -> Result<(), StoreError>;
     /// The newest record of each connection, in the order of names.
     fn applied(&mut self) -> Result<Vec<AppliedMigration>, StoreError>;
+    /// What the open repaired in the file, for the person to read.
+    fn repaired(&self) -> Option<String> {
+        None
+    }
 
     /// The versions from `at` down whose layer adds, changes or removes the
     /// object of `key`, newest first, at most `limit`, each with the object as

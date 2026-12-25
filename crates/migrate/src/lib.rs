@@ -98,11 +98,14 @@ pub fn plan(
     let generated = script::scripts(steps, step_plans, outcome.staged);
     let codepage = to.image.codepage().or(from.image.codepage());
     let up: String = outcome.sections.iter().map(|s| s.df.as_str()).collect();
-    let down = sections::delta(target, from.image, &hints.reversed(), outcome.physical).ok();
+    let widened = int64_fields(step_plans);
+    let down = sections::way_back(target, from.image, &hints, outcome.physical, &widened);
     let mut sections = outcome.sections;
     for section in &mut sections {
         section.df = with_trailer(&section.df, codepage);
     }
+    let mut blockers = names::bad_names(&compared);
+    blockers.extend(outcome.blockers);
     let scripts = merge(generated, scripts);
     let activated = outcome.staged.then_some(step_plans.as_slice());
     let steps = steps::steps(&sections, &scripts, activated, &moves);
@@ -115,7 +118,7 @@ pub fn plan(
         sections,
         scripts,
         risks,
-        blockers: outcome.blockers,
+        blockers,
         steps,
     }
 }
@@ -129,6 +132,16 @@ pub fn bundle(migration: &Migration) -> Vec<BundleFile> {
 /// The `MAX-WIDTH` of an `int64` field with no extent, as
 /// `prodict/dump_inc.p` writes it. An extent keeps its width.
 const INT64_BYTES: u32 = 8;
+
+/// The fields that go from integer to int64, by their names before.
+fn int64_fields(plans: &[TablePlan<'_>]) -> Vec<oxabl_schema::ObjectRef> {
+    let pairs = plans.iter().flat_map(|plan| {
+        let table = &plan.from.display_name;
+        let widened = plan.fields.iter().filter(|p| p.way == FieldWay::Int64);
+        widened.map(move |pair| oxabl_schema::ObjectRef::field(table, &pair.from.display_name))
+    });
+    pairs.collect()
+}
 
 /// The `UPDATE FIELD` lines that widen `integer` fields to `int64` in place.
 fn int64_lines(plans: &[TablePlan<'_>]) -> String {
@@ -177,7 +190,8 @@ fn with_trailer(text: &str, codepage: Option<&str>) -> String {
 /// The generated scripts, each replaced by a given one of the same name, then
 /// the other given scripts. A given script that a project saved before the
 /// `During` phase existed says `Before`; it takes the phase of the generated
-/// script, which needs the fields of the pre-deploy section.
+/// script, which needs the fields of the pre-deploy section. A given script is
+/// generated only when its text is that of the generated script.
 fn merge(generated: Vec<MigrationScript>, given: &[MigrationScript]) -> Vec<MigrationScript> {
     let mut out: Vec<MigrationScript> = generated
         .into_iter()
@@ -188,6 +202,7 @@ fn merge(generated: Vec<MigrationScript>, given: &[MigrationScript]) -> Vec<Migr
                     if mine.phase == ScriptPhase::Before && script.phase == ScriptPhase::During {
                         mine.phase = ScriptPhase::During;
                     }
+                    mine.generated = mine.abl == script.abl && mine.phase == script.phase;
                     mine
                 }
                 None => script,
@@ -196,7 +211,9 @@ fn merge(generated: Vec<MigrationScript>, given: &[MigrationScript]) -> Vec<Migr
         .collect();
     for script in given {
         if !out.iter().any(|s| s.name == script.name) {
-            out.push(script.clone());
+            let mut script = script.clone();
+            script.generated = false;
+            out.push(script);
         }
     }
     out

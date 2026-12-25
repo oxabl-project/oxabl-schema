@@ -15,7 +15,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable as _, Role, SharedStr
 use oxabl_schema_api::{Access, Command, Connection, ConnectionState, Failure, FailureKind, Reply};
 use oxabl_schema_link::{Cancel, Suggestion, suggest};
 
-use crate::session::Session;
+use crate::session::{Session, failure_parts};
 use crate::theme::Look;
 use crate::widgets::caption;
 
@@ -64,9 +64,13 @@ pub struct ConnectForm {
     access: Access,
     fields: Fields,
     test: Test,
+    /// Whether the dialog shows what the runtime printed.
+    details_open: bool,
     cancel: Option<Cancel>,
     /// The name of the saved connection that this form changes.
     editing: Option<String>,
+    /// The saved connection as it was, whose folders a changed command keeps.
+    saved: Option<Connection>,
 }
 
 fn input(window: &mut Window, cx: &mut App, placeholder: &str, value: &str) -> Entity<InputState> {
@@ -92,6 +96,21 @@ impl ConnectForm {
             "/usr/dlc"
         };
         let name = saved.as_ref().map_or("", |c| c.name.as_str());
+        let test = match (&session.read(cx).connection, &session.read(cx).last_failure) {
+            (
+                ConnectionState::Failed {
+                    name: failed,
+                    message,
+                },
+                _,
+            )
+            | (_, Some((failed, message)))
+                if failed == name && !name.is_empty() =>
+            {
+                Test::Failed(message.clone())
+            }
+            _ => Test::Idle,
+        };
         let command = saved.as_ref().map(|c| join(&c.command)).unwrap_or_default();
         let fields = Fields {
             name: input(window, cx, "Such as Sports, test", name),
@@ -100,7 +119,7 @@ impl ConnectForm {
             host: input(window, cx, "Host name", ""),
             port: input(window, cx, "Port or service", ""),
             user: input(window, cx, "Optional", ""),
-            password: input(window, cx, "Name of a variable, such as OE_PASSWORD", ""),
+            password: input(window, cx, "Such as OE_PASSWORD", ""),
             container: input(window, cx, "Container name", ""),
             command: input(window, cx, "_progres -b -db … -p {program}", &command),
         };
@@ -114,9 +133,11 @@ impl ConnectForm {
             windows: cfg!(windows),
             access: saved.as_ref().map_or(Access::ReadOnly, |c| c.access),
             fields,
-            test: Test::Idle,
+            test,
+            details_open: false,
             cancel: None,
-            editing: saved.map(|c| c.name),
+            editing: saved.as_ref().map(|c| c.name.clone()),
+            saved,
         }
     }
 
@@ -145,17 +166,39 @@ impl ConnectForm {
             if command.is_empty() {
                 return Err("Type the command that starts OpenEdge.".into());
             }
-            Connection {
-                name: name.clone(),
-                command,
-                ..Connection::default()
-            }
+            self.typed(name.clone(), command)
         } else {
             suggest(&self.suggestion(name.clone(), cx)?)
         };
         connection.name = name;
         connection.access = self.access;
         Ok(connection)
+    }
+
+    /// A typed command keeps the folders of the saved connection. A command
+    /// that sends the program over its input names it in its own folder.
+    fn typed(&self, name: String, command: Vec<String>) -> Connection {
+        let mut connection = Connection {
+            name,
+            ..Connection::default()
+        };
+        if let Some(saved) = &self.saved {
+            connection.directory.clone_from(&saved.directory);
+            connection
+                .runtime_directory
+                .clone_from(&saved.runtime_directory);
+            if saved.command == command {
+                connection
+                    .scratch_command
+                    .clone_from(&saved.scratch_command);
+            }
+        }
+        let from_input = command.iter().any(|word| word.contains("{program_bytes}"));
+        if from_input && connection.runtime_directory.is_none() {
+            connection.runtime_directory = Some(".".to_string());
+        }
+        connection.command = command;
+        connection
     }
 
     fn suggestion(&self, name: String, cx: &App) -> Result<Suggestion, String> {
@@ -253,34 +296,74 @@ impl ConnectForm {
         };
         self.test = Test::Running;
         let name = connection.name.clone();
-        let renamed = self.editing.clone().filter(|old| *old != name);
-        let form = cx.entity().downgrade();
         let handle = window.window_handle();
-        let cancel = self.session.update(cx, |session, cx| {
-            if let Some(old) = renamed {
-                session.send(Command::RemoveConnection { name: old }, cx, |_, _, _| {});
-            }
-            session.send(Command::SaveConnection { connection }, cx, |_, _, _| {});
-            session.send_cancellable(Command::Connect { name }, cx, move |session, result, cx| {
-                session.load_connections(cx);
-                let close = result.is_ok();
-                form.update(cx, |form, cx| form.tested(result, cx)).ok();
-                if close {
-                    handle
-                        .update(cx, |_, window, cx| window.close_dialog(cx))
-                        .ok();
-                }
-            })
+        let form = cx.entity().downgrade();
+        self.keep(connection, cx, move |session, cx| {
+            let connecting = name.clone();
+            let again = form.clone();
+            let cancel = session.send_cancellable(
+                Command::Connect { name },
+                cx,
+                move |session, result, cx| {
+                    session.connected(&connecting, result.as_ref().err());
+                    session.load_connections(cx);
+                    let close = result.is_ok();
+                    form.update(cx, |form, cx| form.tested(result, cx)).ok();
+                    if close {
+                        handle
+                            .update(cx, |_, window, cx| window.close_dialog(cx))
+                            .ok();
+                    }
+                },
+            );
+            again.update(cx, |form, _| form.cancel = Some(cancel)).ok();
         });
-        self.editing = Some(self.fields.name.read(cx).value().trim().to_string());
-        self.cancel = Some(cancel);
         cx.notify();
+    }
+
+    /// Sends the connection as a new one, or as a change of the saved one, and
+    /// goes on when it was kept. A refusal shows in the form.
+    fn keep(
+        &mut self,
+        connection: Connection,
+        cx: &mut Context<Self>,
+        next: impl FnOnce(&mut Session, &mut Context<Session>) + 'static,
+    ) {
+        let name = connection.name.clone();
+        let command = match self.editing.clone() {
+            Some(old) => Command::ReplaceConnection {
+                name: old,
+                connection,
+            },
+            None => Command::AddConnection { connection },
+        };
+        let form = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.try_send(command, cx, move |session, result, cx| {
+                session.load_connections(cx);
+                let kept = form.update(cx, |form, cx| {
+                    let kept = result.is_ok();
+                    match result {
+                        Ok(_) => form.editing = Some(name),
+                        Err(failure) => form.test = Test::Failed(friendly(&failure)),
+                    }
+                    cx.notify();
+                    kept
+                });
+                if kept.unwrap_or(false) {
+                    next(session, cx);
+                }
+            });
+        });
     }
 
     fn tested(&mut self, result: Result<Reply, Failure>, cx: &mut Context<Self>) {
         self.cancel = None;
+        self.details_open = false;
         self.test = match result {
-            Ok(Reply::ConnectionState(ConnectionState::Connected { facts, .. })) => {
+            Ok(Reply::ConnectionState(ConnectionState::Connected { facts, .. }))
+                if !facts.logical_name.is_empty() =>
+            {
                 let mut text = format!("Connected to {}", facts.logical_name);
                 if !facts.openedge_version.is_empty() {
                     text.push_str(&format!(", OpenEdge {}", facts.openedge_version));
@@ -317,20 +400,12 @@ impl ConnectForm {
                 return;
             }
         };
-        let renamed = self.editing.clone().filter(|old| *old != connection.name);
-        self.session.update(cx, |session, cx| {
-            if let Some(old) = renamed {
-                session.send(Command::RemoveConnection { name: old }, cx, |_, _, _| {});
-            }
-            session.send(
-                Command::SaveConnection { connection },
-                cx,
-                |session, _, cx| {
-                    session.load_connections(cx);
-                },
-            );
+        let handle = window.window_handle();
+        self.keep(connection, cx, move |_, cx| {
+            handle
+                .update(cx, |_, window, cx| window.close_dialog(cx))
+                .ok();
         });
-        window.close_dialog(cx);
     }
 }
 
@@ -338,9 +413,8 @@ fn friendly(failure: &Failure) -> String {
     let text = failure.message.trim();
     match failure.kind {
         FailureKind::NotFound => format!("{text} Save it first."),
-        FailureKind::Refused => format!("The database refused: {text}"),
         _ if text.is_empty() => "OpenEdge did not start. Check the folder and the command.".into(),
-        _ => format!("Could not connect. {text}"),
+        _ => text.to_string(),
     }
 }
 
@@ -593,41 +667,118 @@ impl ConnectForm {
     fn status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
         let running = self.test == Test::Running;
-        let (text, color): (SharedString, _) = match &self.test {
-            Test::Idle => ("".into(), look.c(|p| p.text_muted)),
-            Test::Running => ("Connecting…".into(), look.c(|p| p.text_muted)),
-            Test::Passed(text) => (text.clone().into(), look.c(|p| p.added)),
-            Test::Failed(text) => (text.clone().into(), look.c(|p| p.removed)),
+        let (text, details, color): (SharedString, Option<String>, _) = match &self.test {
+            Test::Idle => ("".into(), None, look.c(|p| p.text_muted)),
+            Test::Running => ("Connecting…".into(), None, look.c(|p| p.text_muted)),
+            Test::Passed(text) => (text.clone().into(), None, look.c(|p| p.added)),
+            Test::Failed(text) => {
+                let (summary, details) = failure_parts(text);
+                (
+                    summary.to_string().into(),
+                    details.map(str::to_string),
+                    look.c(|p| p.removed),
+                )
+            }
         };
+        let open = self.details_open;
         div()
             .flex()
-            .items_center()
+            .flex_col()
             .gap(look.grid(2))
             .child(
-                Button::new("connect-test")
-                    .label(if running { "Stop" } else { "Test" })
-                    .small()
-                    .outline()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if running {
-                            this.stop(cx);
-                        } else {
-                            this.test(cx);
-                        }
-                    })),
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(look.grid(2))
+                    .child(
+                        Button::new("connect-test")
+                            .label(if running { "Stop" } else { "Test" })
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if running {
+                                    this.stop(cx);
+                                } else {
+                                    this.test(cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("connect-status")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(text.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .text_color(color)
+                            .child(text),
+                    )
+                    .when(details.is_some(), |this| {
+                        this.child(
+                            Button::new("connect-details")
+                                .label(if open { "Hide details" } else { "Details" })
+                                .small()
+                                .ghost()
+                                .aria_expanded(open)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.details_open = !this.details_open;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
+            .children(
+                details
+                    .filter(|_| open)
+                    .map(|details| self.details(details, cx)),
+            )
+    }
+
+    /// What the runtime printed, as it printed it, with a button that copies it.
+    fn details(&self, details: String, cx: &App) -> AnyElement {
+        let look = *Look::global(cx);
+        let copied = details.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(look.grid(1))
             .child(
                 div()
-                    .id("connect-status")
+                    .id("connect-output")
                     .test_support()
-                    .role(Role::Status)
-                    .aria_label(text.clone())
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(color)
-                    .child(text),
+                    .role(Role::Log)
+                    .aria_label(SharedString::from(details.clone()))
+                    .max_h(look.grid(40))
+                    .overflow_y_scroll()
+                    .p(look.grid(2))
+                    .rounded(look.grid(1))
+                    .bg(look.c(|p| p.surface))
+                    .border_1()
+                    .border_color(look.c(|p| p.border))
+                    .font_family(
+                        gpui_kit::component::Theme::global(cx)
+                            .mono_font_family
+                            .clone(),
+                    )
+                    .text_xs()
+                    .child(SharedString::from(details)),
             )
+            .child(
+                div().flex().child(
+                    Button::new("connect-copy-details")
+                        .label("Copy details")
+                        .small()
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                copied.clone(),
+                            ));
+                        }),
+                ),
+            )
+            .into_any_element()
     }
 }
 

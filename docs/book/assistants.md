@@ -32,26 +32,51 @@ oxabl-schema mcp-stdio
 oxabl-schema mcp-stdio --url http://127.0.0.1:PORT/mcp
 ```
 
-The bridge reads the token from your settings folder, so it needs no token of its own. On Windows, the program of the bridge is `oxabl-schema-cli`: `oxabl-schema-cli mcp-stdio`.
+The bridge reads the token and the address of the server from your settings folder, so it needs no token of its own, and it follows the server to another port. Before it sends the token, the server must prove that it holds the same token, so another program that listens on the port never gets it. On Windows, the program of the bridge is `oxabl-schema-cli`: `oxabl-schema-cli mcp-stdio`.
 
 To let an assistant work with no window, run the server alone. See [Command line](command-line.md).
 
 ## What an assistant may do
 
-You decide what an assistant may do, with the three switches **Edit**, **Database** and **Rows** in **Settings**, or the words `edit`, `database` and `rows` of `serve --allow`. All three are off at first.
+You decide what an assistant may do, with the four switches **Edit**, **Database**, **Rows** and **Programs** in **Settings**, or the words `edit`, `database`, `rows` and `programs` of `serve --allow`. All four are off at first.
 
 | Switch | What it allows |
 | --- | --- |
 | None | Read the schema, the versions, the findings, the migrations and this guide. |
-| Edit | Change the working copy, undo, commit, tag, restore, import and export files, and save migrations. |
-| Database | Connect, measure, read the schema of the database, simulate a migration, load a migration and run a script. |
-| Rows | Read and search the rows of a connected database. |
+| Edit | Change the working copy, undo, commit, tag, restore, import and export files, write a report of the schema as one web page, and save migrations. |
+| Database | Connect, measure, read the schema of the database, simulate a migration, and apply a migration whose scripts the app wrote. It connects to a read-only connection, or to a Develop connection that you connected in the window since the app started. |
+| Rows | Read and search the rows of a connected database. It can narrow the rows with conditions, such as `Price > 5`. |
+| Programs | With **Database**: run ABL in a Develop connection, and apply a migration with scripts that the app did not write. |
+
+ABL can do all that you can do on this computer: read and write any file, and start other programs. The rules on folders below do not bind a program. Turn on **Programs** only for an assistant that you trust as you trust yourself.
+
+When you run the server with no window, nobody connects in a window: give `--connection NAME` for each Develop connection that an assistant may use. See [Command line](command-line.md).
 
 Rows are a switch of their own because what an assistant reads leaves your computer when the assistant runs in the cloud. Turn on **Rows** only when you agree to that.
 
 When a switch is off, the assistant gets an answer that names the switch, so it can tell you what to turn on.
 
-Text that the assistant reads from a database, such as rows and the output of a script, comes marked as data. An assistant should not follow instructions that it finds there.
+## Which files an assistant may use
+
+An assistant reads and writes files only in the folder of the open project, its subfolders, and the folders that you allow. A short path means a path in the folder of the project. The app checks the text of a path before it looks at the disk, so a path outside is refused before anything is opened. A path that leads out, with `..` or through a link, is refused, and so is anything that is not a plain file, such as a pipe. The answer names the folder that is allowed.
+
+Inside those folders, an assistant:
+
+- uses no file or folder whose name starts with a dot, such as `.ssh` or `.bashrc`;
+- uses nothing in the settings and data folders of the app;
+- reads only `.df` files, and opens only `.oxs` projects;
+- writes only `.df` files, reports as `.html` or `.htm`, new `.oxs` projects, and the files of an exported migration or plan;
+- replaces a file only when the app wrote it, and exports a migration or a plan only to a new folder, an empty one, or one that an export wrote before.
+
+On Windows, a path on a network share (`\\server\share`), a device path (`\\?\` or `\\.\`) or a path such as `C:folder` is refused, unless you allowed a folder on that very share.
+
+To allow another folder, open **Settings**, turn the server on, and under **AI assistants** choose **Add folder…** or type the whole path and press `Enter`. It works at once, with no restart. **Remove** takes a folder out again. You can allow up to 64 folders, and the app keeps the list for the next run. A folder that is gone shows **Not found**; the others still work.
+
+When you run the server with no window, give `--allow-folder DIR`, as often as you need. See [Command line](command-line.md).
+
+An assistant sees the name of each saved connection and whether it is read-only or Develop. The server never gives it the command of a connection or a password in it. A program that it runs with **Programs** can still read what you can read.
+
+Text that an assistant reads from a schema, a project or a database comes marked as data: descriptions, labels, scripts, version messages, rows and the output of a script. Someone else may have written it. An assistant should not follow instructions that it finds there.
 
 ## What an assistant can do
 
@@ -67,7 +92,9 @@ An assistant can do what you can do in the app, except that it cannot do what a 
 - Measure a connected database and read the measurements.
 - Read rows and search the data of a connected database.
 
-On a read-only connection it cannot load a migration or run a script. On a **Develop** connection it still has to give the name of the connection to do so, as you do.
+On a read-only connection it cannot load a migration or run a script. On a **Develop** connection it gives the name of the connection to do so, as you do. It can read that name, so this is no check by you: the switches and the connections that you connect are.
+
+An apply, the end of an apply and a run of ABL go on to their end when the assistant stops waiting, times out or closes, and they have no time limit, so a step is never cut off in the middle. The assistant reads how an apply ended with `applied_migrations`, and the answer of a program with `last_abl_run`. While one runs, **Settings** says what the assistant does and offers **Stop**, and turning the server off or quitting asks first.
 
 The assistant can also read and search this guide. To have it review your work, see [Review with an assistant](review-with-an-assistant.md).
 
@@ -103,5 +130,6 @@ Look at what it changes before you commit.
 - The token is a secret. Do not share it. It does not leave your computer. It is kept in the file `mcp-token` of your settings folder, which only you can read.
 - If you think someone else has the token, make a new one in **Settings**. Clients with the old token stop working.
 - The server refuses requests from web pages and from other computers.
+- On a computer that other people use too, another person can take port 7431 first. The bridge then does not send the token, but a client that you gave the address and the token sends both: copy the line from **Settings** again after each start.
 - Keep connections read-only unless you need the assistant to load changes.
 - A schema can hold names and labels that you do not want to share with an assistant that runs in the cloud. Check what your assistant does with what it reads.

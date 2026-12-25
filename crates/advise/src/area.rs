@@ -2,7 +2,7 @@ use oxabl_schema::{Field, Index, Table};
 use oxabl_schema_api::Finding;
 
 use crate::rule::{AR001, AR002, AR003, table_object};
-use crate::text::some_of;
+use crate::text::{counted, some_of};
 
 const SCHEMA_AREA: &str = "Schema Area";
 
@@ -43,16 +43,13 @@ fn in_schema_area(table: &Table, out: &mut Vec<Finding>) {
         parts.push("The table".to_string());
     }
     if indexes > 0 {
-        parts.push(format!("{indexes} indexes"));
+        parts.push(counted(indexes, "index", "indexes"));
     }
     if lobs > 0 {
-        parts.push(format!("{lobs} large objects"));
+        parts.push(counted(lobs, "large object", "large objects"));
     }
-    let verb = if parts.len() == 1 && table_in {
-        "is"
-    } else {
-        "are"
-    };
+    let one = usize::from(table_in) + indexes + lobs == 1;
+    let verb = if one { "is" } else { "are" };
     let note = format!("{} {verb} there.", join_and(&parts));
     let object = Some(table_object(&table.display_name));
     out.push(AR001.finding(object, Some(note)));

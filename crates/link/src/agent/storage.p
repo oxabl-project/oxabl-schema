@@ -1,5 +1,7 @@
+/* A name that OpenEdge allows: a letter, then letters, digits and # $ % & - _. */
 FUNCTION isObjectName RETURNS LOGICAL (INPUT pcName AS CHARACTER):
-    IF pcName = "" OR LENGTH(pcName) > 32 THEN RETURN FALSE.
+    IF pcName = ? OR pcName = "" OR LENGTH(pcName) > 32 THEN RETURN FALSE.
+    IF INDEX("abcdefghijklmnopqrstuvwxyz", LC(SUBSTRING(pcName, 1, 1))) = 0 THEN RETURN FALSE.
     RETURN TRIM(pcName, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_#$%&") = "".
 END FUNCTION.
 
@@ -30,11 +32,12 @@ FUNCTION storageWords RETURNS CHARACTER (INPUT pcKind AS CHARACTER, INPUT pcTabl
 
     IF pcKind = "ACTIVATE" THEN DO:
         cPrimary = IF plOnline THEN primaryIndex(pcTable) ELSE "".
-        RETURN "idxactivate " + pcTable + "." + pcIndex
-             + (IF cPrimary <> "" AND cPrimary <> pcIndex THEN " useindex " + cPrimary ELSE "").
+        IF NOT isObjectName(cPrimary) OR NOT shellSafe(cPrimary) THEN cPrimary = "".
+        RETURN "idxactivate " + shellWord(pcTable + "." + pcIndex)
+             + (IF cPrimary <> "" AND cPrimary <> pcIndex THEN " useindex " + shellWord(cPrimary) ELSE "").
     END.
-    IF pcIndex <> "" THEN RETURN "idxmove " + pcTable + "." + pcIndex + " " + shellWord(pcArea).
-    RETURN "tablemove " + pcTable + " " + shellWord(pcArea).
+    IF pcIndex <> "" THEN RETURN "idxmove " + shellWord(pcTable + "." + pcIndex) + " " + shellWord(pcArea).
+    RETURN "tablemove " + shellWord(pcTable) + " " + shellWord(pcArea).
 END FUNCTION.
 
 /* Adds an area to the scratch database, so that a move has its target. */
@@ -81,7 +84,9 @@ PROCEDURE doStorage:
         RETURN.
     END.
     IF NOT isObjectName(pcTable) OR (pcIndex <> "" AND NOT isObjectName(pcIndex))
-       OR (pcKind = "MOVE" AND NOT isAreaName(pcArea)) THEN DO:
+       OR (pcKind = "ACTIVATE" AND pcIndex = "")
+       OR (pcKind = "MOVE" AND NOT isAreaName(pcArea))
+       OR NOT shellSafe(pcTable + pcIndex + pcArea) THEN DO:
         RUN refuseWith("A name of the step cannot be used.").
         RETURN.
     END.
@@ -93,9 +98,8 @@ PROCEDURE doStorage:
            cWords = storageWords(pcKind, pcTable, pcIndex, pcArea, NOT lSingle).
     cTool = (IF cDlc = ? THEN "" ELSE cDlc) + "/bin/" + (IF OPSYS = "WIN32" THEN "proutil.bat" ELSE "proutil").
     FILE-INFO:FILE-NAME = cTool.
-    IF lRemote OR cDlc = ? OR FILE-INFO:FULL-PATHNAME = ? OR INDEX(cDb, "'") > 0
-       OR INDEX(cDb, '"') > 0 THEN DO:
-        RUN sendLine("OK" + gcTab + "person" + gcTab + toWire("proutil " + cDb + " -C " + cWords)).
+    IF lRemote OR cDlc = ? OR FILE-INFO:FULL-PATHNAME = ? OR NOT shellSafe(cDb + cDlc + SESSION:TEMP-DIRECTORY) THEN DO:
+        RUN sendLine("OK" + gcTab + "person" + gcTab + toWire("proutil " + shellWord(cDb) + " -C " + cWords)).
         RETURN.
     END.
     ASSIGN cOut = tempFile(".txt")

@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use common::Must;
 use oxabl_schema_api::{AppliedMigration, Origin, SimulationStep, VersionId};
 use oxabl_schema_image::Image;
-use oxabl_schema_store::{FileShelf, NewVersion, Shelf, Store, StoreError};
+use oxabl_schema_store::{
+    FileDisk, FileShelf, FileStore, Limits, NewVersion, Shelf, Store, StoreError,
+};
 
 const SPORTS: &str = include_str!("../../image/tests/fixtures/sp2k.df");
 
@@ -72,6 +74,30 @@ fn a_second_open_is_refused() {
     two_versions(&path);
     let _store = open(&path).must("the project opens");
     assert_eq!(open(&path).err(), Some(StoreError::Locked));
+}
+
+#[test]
+fn another_program_can_read_an_open_project() {
+    let (_directory, path) = project();
+    two_versions(&path);
+    let _store = open(&path).must("the project opens");
+    let bytes = std::fs::read(&path).must("a copy reads the file");
+    assert!(bytes.starts_with(b"OXSCHEMA"));
+}
+
+#[test]
+fn an_open_waits_for_a_program_that_is_ending() {
+    let (_directory, path) = project();
+    two_versions(&path);
+    let store = open(&path).must("the project opens");
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(store);
+        });
+        let next = open(&path).must("the project opens after the first program ends");
+        assert_eq!(next.head(), Some(VersionId(2)));
+    });
 }
 
 #[test]
@@ -185,4 +211,150 @@ fn a_refused_tag_makes_no_version() {
     let versions = store.versions();
     assert_eq!(versions.len(), 1);
     assert_eq!(versions[0].tags, vec!["v1".to_string()]);
+}
+
+/// A second open of a file that a program holds: on Unix the file opens and
+/// waits for the lock; on Windows the open itself is refused.
+fn second_open(path: &Path) -> Option<FileDisk> {
+    if cfg!(windows) {
+        assert_eq!(FileDisk::open(path).err(), Some(StoreError::Locked));
+        return None;
+    }
+    Some(FileDisk::open(path).must("the file opens"))
+}
+
+#[test]
+fn an_open_reads_what_the_program_before_it_wrote() {
+    let (_directory, path) = project();
+    two_versions(&path);
+    let mut first = open(&path).must("the project opens");
+    let waiting = second_open(&path);
+    first
+        .commit(&Image::default(), &version("third"))
+        .must("a commit");
+    drop(first);
+    let disk = waiting.unwrap_or_else(|| FileDisk::open(&path).must("the file opens"));
+    let mut store = FileStore::open(Box::new(disk), Limits::default()).must("the project opens");
+    assert_eq!(store.head(), Some(VersionId(3)));
+    store.commit(&sports(), &version("fourth")).must("a commit");
+    drop(store);
+    let store = open(&path).must("the project opens");
+    assert_eq!(store.versions().len(), 4);
+}
+
+#[test]
+fn a_file_that_a_compaction_put_in_place_stays_locked() {
+    let (_directory, path) = project();
+    let limits = Limits {
+        garbage_bytes: 1,
+        ..Limits::default()
+    };
+    let mut first = FileShelf { limits }.create(&path).must("a new project");
+    let small = Image::from_df("ADD TABLE \"t\"\n\n").must("a schema").image;
+    first.commit(&small, &version("first")).must("a commit");
+    let waiting = second_open(&path);
+    let before = first.stats().file_bytes;
+    first.save_draft(Some(&sports())).must("a draft");
+    first.save_draft(None).must("a draft");
+    assert!(
+        first.stats().file_bytes <= before,
+        "the file did not compact"
+    );
+    let second = match waiting {
+        Some(disk) => FileStore::open(Box::new(disk), limits).map(|_| ()),
+        None => FileDisk::open(&path).map(|_| ()),
+    };
+    assert_eq!(second.err(), Some(StoreError::Locked));
+    first.tag(VersionId(1), "kept").must("a tag");
+    drop(first);
+    let store = open(&path).must("the project opens");
+    assert_eq!(store.versions()[0].tags, vec!["kept".to_string()]);
+}
+
+#[test]
+fn a_last_change_whose_end_did_not_reach_the_disk_is_set_aside() {
+    let (directory, path) = project();
+    let (first, _) = two_versions(&path);
+    let bytes = std::fs::read(&path).must("the file");
+    let mut torn = bytes.clone();
+    let len = torn.len();
+    torn[len - 40..].fill(0);
+    std::fs::write(&path, &torn).must("a torn file");
+    let mut store = open(&path).must("the project opens");
+    assert_eq!(store.head(), Some(VersionId(1)));
+    assert_eq!(store.image(VersionId(1)).must("version 1"), first);
+    let said = store.repaired().must("the open says what it cut");
+    let kept: Vec<_> = std::fs::read_dir(directory.path())
+        .must("the folder")
+        .map(|entry| entry.must("an entry").path())
+        .filter(|kept| kept != &path)
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(said.contains(&kept[0].display().to_string()), "{said}");
+    let aside = std::fs::read(&kept[0]).must("the bytes that were cut");
+    assert!(torn.ends_with(&aside) && aside.len() > 40);
+    drop(store);
+    assert_eq!(open(&path).must("the project opens").repaired(), None);
+}
+
+fn tear(path: &Path) -> Vec<u8> {
+    let mut torn = std::fs::read(path).must("the file");
+    let len = torn.len();
+    torn[len - 40..].fill(0);
+    std::fs::write(path, &torn).must("a torn file");
+    torn
+}
+
+fn beside(directory: &Path, path: &Path) -> Vec<PathBuf> {
+    let mut kept: Vec<_> = std::fs::read_dir(directory)
+        .must("the folder")
+        .map(|entry| entry.must("an entry").path())
+        .filter(|kept| kept != path)
+        .collect();
+    kept.sort();
+    kept
+}
+
+#[test]
+fn a_second_cut_at_the_same_place_keeps_the_first() {
+    let (directory, path) = project();
+    two_versions(&path);
+    let torn = tear(&path);
+    drop(open(&path).must("the project opens"));
+    let first = beside(directory.path(), &path);
+    assert_eq!(first.len(), 1, "{first:?}");
+    std::fs::write(&first[0], b"older").must("an older cut");
+    std::fs::write(&path, &torn).must("a torn file again");
+    let store = open(&path).must("the project opens");
+    let said = store.repaired().must("the open says what it cut");
+    let kept = beside(directory.path(), &path);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(std::fs::read(&first[0]).must("the older cut"), b"older");
+    let second = kept
+        .iter()
+        .find(|kept| **kept != first[0])
+        .must("a new cut");
+    assert!(said.contains(&second.display().to_string()), "{said}");
+    assert!(torn.ends_with(&std::fs::read(second).must("the new cut")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cut_that_cannot_be_kept_leaves_the_file_and_says_what_to_do() {
+    use std::os::unix::fs::PermissionsExt;
+    let (directory, path) = project();
+    two_versions(&path);
+    let torn = tear(&path);
+    let folder = std::fs::Permissions::from_mode(0o555);
+    std::fs::set_permissions(directory.path(), folder).must("a folder without new files");
+    let refused = open(&path).err();
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755))
+        .must("the folder back");
+    let Some(StoreError::Io(said)) = refused else {
+        panic!("the open went on: {refused:?}");
+    };
+    assert!(said.contains("Free some disk space"), "{said}");
+    assert_eq!(std::fs::read(&path).must("the file"), torn);
+    assert!(beside(directory.path(), &path).is_empty());
+    assert!(open(&path).must("the project opens").repaired().is_some());
 }

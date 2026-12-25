@@ -144,7 +144,7 @@ fn the_advice_for_measurements_is_what_a_person_read() {
 }
 
 /// Names with each word that the rules read, in the spellings people use.
-const NAME_WORDS: [&str; 60] = [
+const NAME_WORDS: [&str; 68] = [
     "OrderDate",
     "dt_ship",
     "DateTime2",
@@ -205,6 +205,14 @@ const NAME_WORDS: [&str; 60] = [
     "abc123Def",
     "__x__",
     "AVeryLongWordThatHasNoMeaningAtAll",
+    "Private",
+    "Key",
+    "Api",
+    "APIToken",
+    "PWDHash",
+    "9Token",
+    "1Password",
+    "Credit_Card",
 ];
 
 #[test]

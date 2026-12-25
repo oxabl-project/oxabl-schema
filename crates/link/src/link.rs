@@ -53,6 +53,9 @@ fn filter_words(filters: &[RowFilter]) -> Vec<String> {
 
 const SHORT: Duration = Duration::from_secs(60);
 const LONG: Duration = Duration::from_secs(1_800);
+/// The wait of a step that changes the database, such as an index build:
+/// it goes on as long as the runtime lives. A person stops it.
+const UNTIL_DONE: Duration = Duration::from_secs(366 * 24 * 3_600);
 const REPLY_BYTES_MAX: usize = 64 * 1024 * 1024;
 const DUMP_BYTES_MAX: usize = 256 * 1024 * 1024;
 
@@ -62,6 +65,7 @@ type Variables = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 #[derive(Clone)]
 pub struct AblDialer {
     variables: Variables,
+    wait: Duration,
 }
 
 impl Default for AblDialer {
@@ -83,7 +87,16 @@ impl AblDialer {
     ) -> AblDialer {
         AblDialer {
             variables: Arc::new(variables),
+            wait: Duration::MAX,
         }
+    }
+
+    /// Gives up on the database when no line comes for `wait`, also at the
+    /// start, where the limit is shorter than the usual ones.
+    #[must_use]
+    pub fn waiting_at_most(mut self, wait: Duration) -> AblDialer {
+        self.wait = wait;
+        self
     }
 
     fn open(
@@ -99,6 +112,7 @@ impl AblDialer {
             session: None,
             scratch_name: None,
             restartable: true,
+            wait: self.wait,
             facts: DatabaseFacts::default(),
         };
         link.start(cancel)?;
@@ -129,6 +143,8 @@ pub struct AblLink {
     scratch_name: Option<String>,
     /// A cancel ends the runtime; the next request starts a new one.
     restartable: bool,
+    /// The longest wait for a line.
+    wait: Duration,
     facts: DatabaseFacts,
 }
 
@@ -141,15 +157,16 @@ impl AblLink {
         let token = session::token();
         let variables = Arc::clone(&self.variables);
         let launch: Launch =
-            command::launch(&self.connection, self.scratch, &token, &move |name| {
-                variables(name)
-            })?;
+            command::launch(&self.connection, self.scratch, &move |name| variables(name))?;
         let access = if self.scratch {
             Access::Develop
         } else {
             self.connection.access
         };
-        let mut session = Session::start(&launch, &token, access, cancel)?;
+        let start_wait = session::START_TIMEOUT.min(self.wait);
+        let opened = Session::start(&launch, &token, access, start_wait, cancel);
+        command::remove(launch.program_file.as_deref());
+        let mut session = opened?;
         if self.scratch {
             let name = self
                 .scratch_name
@@ -157,13 +174,21 @@ impl AblLink {
                 .clone();
             let line = frame::line("SCRATCH", &[&launch.scratch_root, &name]);
             session
-                .request(&[line], session::START_TIMEOUT, REPLY_BYTES_MAX, cancel)
+                .request(&[line], start_wait, REPLY_BYTES_MAX, cancel)
                 .map_err(started)?;
         }
-        let facts = session
-            .request(&[frame::line("FACTS", &[])], SHORT, REPLY_BYTES_MAX, cancel)
-            .map_err(started)?;
-        self.facts = reply::facts(&facts);
+        let facts_wait = SHORT.min(self.wait);
+        let facts = session.request(
+            &[frame::line("FACTS", &[])],
+            facts_wait,
+            REPLY_BYTES_MAX,
+            cancel,
+        );
+        self.facts = match facts {
+            Ok(facts) => reply::facts(&facts),
+            Err(LinkError::Refused(_)) => DatabaseFacts::default(),
+            Err(error) => return Err(started(error)),
+        };
         self.session = Some(session);
         Ok(())
     }
@@ -187,9 +212,9 @@ impl AblLink {
         let Some(session) = self.session.as_mut() else {
             return Err(LinkError::Lost("The connection has ended.".into()));
         };
-        let result = session.request(lines, timeout, bytes_max, cancel);
+        let result = session.request(lines, timeout.min(self.wait), bytes_max, cancel);
         match &result {
-            Err(LinkError::Cancelled) => {
+            Err(LinkError::Cancelled | LinkError::Slow(_)) => {
                 self.session = None;
                 self.restartable = !self.scratch;
             }
@@ -219,7 +244,7 @@ impl AblLink {
     /// as after a load, so that it reads the changed schema.
     fn storage(&mut self, line: &[u8], cancel: &Cancel) -> Result<Storage, LinkError> {
         self.may_change()?;
-        let reply = self.ask(&[line.to_vec()], LONG, REPLY_BYTES_MAX, cancel)?;
+        let reply = self.ask(&[line.to_vec()], UNTIL_DONE, REPLY_BYTES_MAX, cancel)?;
         if reply.end.field(0) == "person" {
             return Ok(Storage::ForPerson(reply.end.field(1).to_string()));
         }
@@ -237,7 +262,9 @@ impl AblLink {
 
 fn started(error: LinkError) -> LinkError {
     match error {
-        LinkError::Lost(text) | LinkError::Refused(text) => LinkError::Start(text),
+        LinkError::Lost(text) | LinkError::Refused(text) | LinkError::Slow(text) => {
+            LinkError::Start(text)
+        }
         other => other,
     }
 }
@@ -322,9 +349,10 @@ impl Link for AblLink {
         if df.trim().is_empty() {
             return Ok(());
         }
+        let bytes = encoded(df)?;
         self.ask(
-            &session::text_request("LOAD", df),
-            LONG,
+            &bytes_request("LOAD", &bytes),
+            UNTIL_DONE,
             REPLY_BYTES_MAX,
             cancel,
         )?;
@@ -337,6 +365,7 @@ impl Link for AblLink {
         index: &str,
         cancel: &Cancel,
     ) -> Result<Storage, LinkError> {
+        names(&[table, index])?;
         self.storage(&frame::line("ACTIVATE", &[table, index]), cancel)
     }
 
@@ -347,6 +376,8 @@ impl Link for AblLink {
         area: &str,
         cancel: &Cancel,
     ) -> Result<Storage, LinkError> {
+        names(&[table])?;
+        names(index.as_slice())?;
         let line = frame::line("MOVE", &[table, index.unwrap_or(""), area]);
         self.storage(&line, cancel)
     }
@@ -356,7 +387,7 @@ impl Link for AblLink {
         let start = Instant::now();
         let reply = self.ask(
             &session::text_request("RUN", abl),
-            LONG,
+            UNTIL_DONE,
             REPLY_BYTES_MAX,
             cancel,
         )?;
@@ -365,5 +396,209 @@ impl Link for AblLink {
             output: reply::text(&reply),
             elapsed_ms: elapsed_ms(start),
         })
+    }
+}
+
+/// Whether `name` is a name that OpenEdge gives a table, field or index: a
+/// letter, then letters, digits and `# $ % & - _`, at most 32 characters.
+#[must_use]
+pub fn is_object_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let first = bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic());
+    first
+        && name.len() <= 32
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || b"#$%&-_".contains(&byte))
+}
+
+fn names(names: &[&str]) -> Result<(), LinkError> {
+    match names.iter().find(|name| !is_object_name(name)) {
+        Some(name) => Err(LinkError::Refused(format!(
+            "{name} is not a name that OpenEdge allows."
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The most bytes of one line of text that goes to the runtime; a longer
+/// line goes in parts.
+const PART_BYTES_MAX: usize = 8 * 1024;
+
+/// The lines of a request whose text goes as bytes, which the runtime
+/// writes unchanged.
+fn bytes_request(kind: &str, bytes: &[u8]) -> Vec<Vec<u8>> {
+    let field = |kind: &[u8], part: &[u8]| {
+        let mut line = Vec::with_capacity(frame::PREFIX.len() + kind.len() + part.len() + 2);
+        line.extend_from_slice(frame::PREFIX);
+        line.extend_from_slice(kind);
+        line.push(b'\t');
+        frame::encode(&mut line, part);
+        line.push(b'\n');
+        line
+    };
+    let mut lines = vec![frame::line(kind, &[])];
+    for line in bytes.split(|byte| *byte == b'\n') {
+        let mut rest = line.strip_suffix(b"\r").unwrap_or(line);
+        while rest.len() > PART_BYTES_MAX {
+            let mut cut = PART_BYTES_MAX;
+            while cut > 1 && rest[cut] & 0xC0 == 0x80 {
+                cut -= 1;
+            }
+            lines.push(field(b"PART", &rest[..cut]));
+            rest = &rest[cut..];
+        }
+        lines.push(field(b"TEXT", rest));
+    }
+    lines.push(frame::line("END", &[]));
+    lines
+}
+
+/// The most bytes at the end of a `.df` text that hold its trailer.
+const TRAILER_BYTES_MAX: usize = 1_024;
+
+/// The text of a `.df` in the code page that its trailer names, with the
+/// count of the trailer for those bytes.
+fn encoded(df: &str) -> Result<Vec<u8>, LinkError> {
+    let mut start = df.len().saturating_sub(TRAILER_BYTES_MAX);
+    while !df.is_char_boundary(start) {
+        start += 1;
+    }
+    let Some(at) = df[start..].rfind("\n.\nPSC\n").map(|at| start + at + 1) else {
+        return Ok(df.as_bytes().to_vec());
+    };
+    let Some(name) = df[at..]
+        .lines()
+        .find_map(|line| line.strip_prefix("cpstream="))
+        .map(str::trim)
+    else {
+        return Ok(df.as_bytes().to_vec());
+    };
+    let unwritable = || {
+        LinkError::Refused(format!(
+            "Some text of the schema cannot be written in the code page {name}."
+        ))
+    };
+    let mut bytes = match codepage::encoding(name) {
+        codepage::Target::Utf8 => return Ok(df.as_bytes().to_vec()),
+        codepage::Target::Ibm850 => codepage::ibm850(&df[..at]).ok_or_else(unwritable)?,
+        codepage::Target::Latin1 => codepage::latin1(&df[..at]).map_err(|c| {
+            LinkError::Refused(format!(
+                "The character {} cannot be written in the code page {name}.",
+                codepage::describe(c)
+            ))
+        })?,
+        codepage::Target::Other(encoding) => {
+            let (bytes, _, had_errors) = encoding.encode(&df[..at]);
+            if had_errors {
+                return Err(unwritable());
+            }
+            bytes.into_owned()
+        }
+        codepage::Target::Unknown => {
+            return Err(LinkError::Refused(format!(
+                "The app cannot write the code page {name}."
+            )));
+        }
+    };
+    let count = bytes.len().saturating_add(2);
+    bytes.extend_from_slice(format!(".\nPSC\ncpstream={name}\n.\n{count:010}\n").as_bytes());
+    Ok(bytes)
+}
+
+/// The code pages of OpenEdge as encodings.
+pub mod codepage {
+    use encoding_rs::Encoding;
+
+    pub enum Target {
+        Utf8,
+        Ibm850,
+        Latin1,
+        Other(&'static Encoding),
+        Unknown,
+    }
+
+    #[rustfmt::skip]
+    const IBM850_HIGH: [char; 128] = [
+        'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å',
+        'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', 'ø', '£', 'Ø', '×', 'ƒ',
+        'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '®', '¬', '½', '¼', '¡', '«', '»',
+        '░', '▒', '▓', '│', '┤', 'Á', 'Â', 'À', '©', '╣', '║', '╗', '╝', '¢', '¥', '┐',
+        '└', '┴', '┬', '├', '─', '┼', 'ã', 'Ã', '╚', '╔', '╩', '╦', '╠', '═', '╬', '¤',
+        'ð', 'Ð', 'Ê', 'Ë', 'È', 'ı', 'Í', 'Î', 'Ï', '┘', '┌', '█', '▄', '¦', 'Ì', '▀',
+        'Ó', 'ß', 'Ô', 'Ò', 'õ', 'Õ', 'µ', 'þ', 'Þ', 'Ú', 'Û', 'Ù', 'ý', 'Ý', '¯', '´',
+        '\u{ad}', '±', '‗', '¾', '¶', '§', '÷', '¸', '°', '¨', '·', '¹', '³', '²', '■', '\u{a0}',
+    ];
+
+    pub fn encoding(name: &str) -> Target {
+        let lower = name.to_ascii_lowercase();
+        let label = match lower.as_str() {
+            "utf-8" | "utf8" => return Target::Utf8,
+            "ibm850" | "850" => return Target::Ibm850,
+            _ if is_latin1(name) => return Target::Latin1,
+            "big-5" => "big5".to_string(),
+            "1250" | "1251" | "1252" | "1253" | "1254" | "1255" | "1256" | "1257" | "1258" => {
+                format!("windows-{lower}")
+            }
+            _ => lower.replace("iso8859", "iso-8859"),
+        };
+        match Encoding::for_label(label.as_bytes()) {
+            Some(found) if found == encoding_rs::UTF_8 => Target::Utf8,
+            Some(found) => Target::Other(found),
+            None => Target::Unknown,
+        }
+    }
+
+    /// Whether `name` is ISO 8859-1, where each of the first 256 characters
+    /// is one byte of the same value. The web encoding of that name is
+    /// windows-1252, which is not the same.
+    #[must_use]
+    pub fn is_latin1(name: &str) -> bool {
+        ["iso8859-1", "iso-8859-1", "latin1"]
+            .iter()
+            .any(|label| name.eq_ignore_ascii_case(label))
+    }
+
+    /// The bytes of `text` in ISO 8859-1, or the first character that it
+    /// cannot hold.
+    ///
+    /// # Errors
+    ///
+    /// The first character above U+00FF.
+    pub fn latin1(text: &str) -> Result<Vec<u8>, char> {
+        text.chars()
+            .map(|c| u8::try_from(u32::from(c)).map_err(|_| c))
+            .collect()
+    }
+
+    /// A character for a message: itself and its number.
+    #[must_use]
+    pub fn describe(c: char) -> String {
+        if c.is_control() {
+            format!("U+{:04X}", u32::from(c))
+        } else {
+            format!("{c} (U+{:04X})", u32::from(c))
+        }
+    }
+
+    pub fn ibm850(text: &str) -> Option<Vec<u8>> {
+        text.chars().map(ibm850_byte).collect()
+    }
+
+    /// The byte of a character in IBM850, when it has one.
+    #[must_use]
+    pub fn ibm850_byte(c: char) -> Option<u8> {
+        if c.is_ascii() {
+            return u8::try_from(u32::from(c)).ok();
+        }
+        let at = IBM850_HIGH.iter().position(|high| *high == c)?;
+        u8::try_from(at + 0x80).ok()
+    }
+
+    /// The character of a byte in IBM850.
+    #[must_use]
+    pub fn ibm850_char(byte: u8) -> char {
+        match byte.checked_sub(0x80) {
+            Some(high) => IBM850_HIGH[usize::from(high)],
+            None => char::from(byte),
+        }
     }
 }

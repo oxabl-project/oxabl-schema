@@ -73,6 +73,7 @@ pub(crate) fn changes(from: &Image, to: &Image, renames: &[RenameHint]) -> Schem
         objects,
         problems: compared.diff.hint_problems,
         likely_renames: likely,
+        not_kept: None,
     }
 }
 

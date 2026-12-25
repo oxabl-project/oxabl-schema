@@ -2,15 +2,20 @@
 //!
 //! Interface: `SettingsScreen::new(session, window, cx)`.
 
+use std::collections::HashSet;
+use std::path::Path;
+
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, AnyElement, App, ClipboardItem, Context, ElementId, Entity, Role, SharedString,
-    Subscription, Window, div,
+    Action, AnyElement, App, ClipboardItem, Context, ElementId, Entity, PathPromptOptions, Role,
+    SharedString, Subscription, Window, div,
 };
 use oxabl_schema_api::{Access, Connection, ConnectionState};
 use oxabl_schema_mcp::Permissions;
@@ -18,8 +23,8 @@ use oxabl_schema_mcp::Permissions;
 use crate::actions::{UseDark, UseLight, UseSystem, ZoomIn, ZoomOut, ZoomReset};
 use crate::mcp::Mcp;
 use crate::screens::connect;
-use crate::session::Session;
-use crate::settings::Prefs;
+use crate::session::{Session, failure_parts};
+use crate::settings::{FOLDER_CHARS_MAX, FOLDERS_MAX, Prefs, Settings};
 use crate::theme::{self, Appearance, Contrast, Look};
 use crate::widgets::{caption, icon_button, quiet};
 
@@ -27,39 +32,171 @@ pub struct SettingsScreen {
     session: Entity<Session>,
     /// Whether the token shows in clear.
     reveal: bool,
+    folder_input: Entity<InputState>,
+    /// The allowed folders that are not there, found off the window's thread.
+    gone: HashSet<String>,
+    folder_notice: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsScreen {
-    pub fn new(session: Entity<Session>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mcp = session.read(cx).mcp.clone();
+        let folder_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Or type a folder path")
+                .validate(|text, _| text.chars().count() <= FOLDER_CHARS_MAX)
+        });
         let subscriptions = vec![
             cx.observe(&session, |_, _, cx| cx.notify()),
             cx.observe(&mcp, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &folder_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter { .. } => this.add_typed_folder(window, cx),
+                    _ => {}
+                },
+            ),
         ];
         session.update(cx, |s, cx| s.load_connections(cx));
-        SettingsScreen {
+        let mut screen = SettingsScreen {
             session,
             reveal: false,
+            folder_input,
+            gone: HashSet::new(),
+            folder_notice: None,
             _subscriptions: subscriptions,
-        }
+        };
+        screen.find_gone(cx);
+        screen
     }
 
     fn mcp(&self, cx: &App) -> Entity<Mcp> {
         self.session.read(cx).mcp.clone()
     }
 
-    fn set_server(&mut self, on: bool, cx: &mut Context<Self>) {
+    fn set_server(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mcp = self.mcp(cx);
+        if !on && !mcp.read(cx).busy.is_empty() {
+            crate::screens::migration::ask_during_apply(
+                window,
+                cx,
+                "Turn off while an assistant changes a database?",
+                "Turn off",
+                move |cx: &mut App| {
+                    Prefs::update(cx, |s| s.mcp = false);
+                    mcp.update(cx, |mcp, cx| {
+                        mcp.stop_running(cx);
+                        mcp.stop(cx);
+                    });
+                },
+            );
+            return;
+        }
         let permissions = allowed(cx);
         let token_path = Prefs::token_path(cx);
         Prefs::update(cx, |s| s.mcp = on);
-        self.mcp(cx).update(cx, |mcp, cx| {
+        mcp.update(cx, |mcp, cx| {
             if on {
                 mcp.start(permissions, token_path.clone(), cx);
             } else {
                 mcp.stop(cx);
             }
         });
+    }
+
+    fn ask_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mcp = self.mcp(cx);
+        crate::screens::migration::ask_during_apply(
+            window,
+            cx,
+            "Stop what the assistant runs?",
+            "Stop",
+            move |cx: &mut App| mcp.update(cx, |mcp, cx| mcp.stop_running(cx)),
+        );
+    }
+
+    /// Looks for the allowed folders that are gone, off the window's thread.
+    fn find_gone(&mut self, cx: &mut Context<Self>) {
+        let folders = Prefs::get(cx).mcp_folders.clone();
+        let task = cx.background_spawn(async move {
+            folders
+                .into_iter()
+                .filter(|folder| !Path::new(folder).is_dir())
+                .collect::<HashSet<String>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let gone = task.await;
+            this.update(cx, |this, cx| {
+                this.gone = gone;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn folders_changed(&mut self, cx: &mut Context<Self>) {
+        let folders = crate::mcp::folders_of(Prefs::get(cx));
+        self.mcp(cx)
+            .update(cx, |mcp, cx| mcp.set_folders(folders, cx));
+        self.find_gone(cx);
+        cx.notify();
+    }
+
+    /// Allows a folder for assistants, or says why not.
+    pub fn allow_folder(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let text = text.trim();
+        self.folder_notice = folder_problem(text, Prefs::get(cx));
+        if self.folder_notice.is_none() {
+            Prefs::update(cx, |s| {
+                s.allow_folder(text);
+            });
+            self.folders_changed(cx);
+        }
+        cx.notify();
+        self.folder_notice.is_none()
+    }
+
+    fn add_typed_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.folder_input.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        if self.allow_folder(&text, cx) {
+            self.folder_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    fn browse_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Allow".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.allow_folder(&path.to_string_lossy(), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn remove_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        self.folder_notice = None;
+        Prefs::update(cx, |s| s.mcp_folders.retain(|kept| kept != folder));
+        self.folders_changed(cx);
     }
 
     fn set_switch(&mut self, set: fn(&mut Permissions, bool), on: bool, cx: &mut Context<Self>) {
@@ -80,10 +217,75 @@ type SwitchRow = (
     fn(&mut Permissions, bool),
 );
 
+fn folder_problem(text: &str, settings: &Settings) -> Option<String> {
+    if text.chars().count() > FOLDER_CHARS_MAX {
+        return Some("That path is too long.".into());
+    }
+    if !Path::new(text).is_absolute() {
+        return Some("Give the whole path of the folder.".into());
+    }
+    if settings.mcp_folders.iter().any(|kept| kept == text) {
+        return Some("That folder is allowed already.".into());
+    }
+    if settings.mcp_folders.len() >= FOLDERS_MAX {
+        return Some(format!("You can allow {FOLDERS_MAX} folders."));
+    }
+    None
+}
+
+/// What the window says while assistants change a database.
+fn busy_text(busy: &[&str]) -> Option<String> {
+    let what = |tool: &&str| match *tool {
+        "apply_migration" => "applies a migration",
+        "end_apply" => "ends an apply",
+        _ => "runs an ABL program",
+    };
+    let first = busy.first().map(what)?;
+    Some(match busy.len() {
+        1 => format!("An assistant {first}."),
+        count => format!("Assistants run {count} commands in a database."),
+    })
+}
+
 /// The switches that the person turned on, from the settings.
 #[must_use]
 pub fn allowed(cx: &App) -> Permissions {
     Permissions::parse(&Prefs::get(cx).mcp_allow).unwrap_or_default()
+}
+
+fn ask_remove(name: String, session: Entity<Session>, window: &mut Window, cx: &mut App) {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let look = *Look::global(cx);
+        let (name, session) = (name.clone(), session.clone());
+        let text = format!("Remove the connection {name}? Its command and folders are forgotten.");
+        dialog
+            .title(SharedString::from(format!("Remove {name}?")))
+            .w(look.grid(110))
+            .child(
+                div()
+                    .id("connection-remove-text")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .child(SharedString::from(text)),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| b.label("Keep it").ghost()))
+                    .child(
+                        DialogAction::new().child(
+                            Button::new("connection-remove-ok")
+                                .label("Remove")
+                                .primary(),
+                        ),
+                    ),
+            )
+            .on_ok(move |_, _, cx| {
+                let name = name.clone();
+                session.update(cx, |s, cx| s.remove_connection(name, cx));
+                true
+            })
+    });
 }
 
 fn copy(text: String, what: &'static str, window: &mut Window, cx: &mut App) {
@@ -227,6 +429,7 @@ impl SettingsScreen {
         let secret = mcp.claude_line(true);
         let stdio = mcp.stdio_line();
         let error = mcp.error.clone();
+        let busy = busy_text(&mcp.busy);
         let permissions = mcp.permissions;
         let mut body = section("settings-mcp", "AI assistants", cx)
             .child(
@@ -234,7 +437,11 @@ impl SettingsScreen {
                     .label("Run the MCP server")
                     .accessibility_label("Run the MCP server")
                     .checked(on)
-                    .on_click(cx.listener(|this, on: &bool, _, cx| this.set_server(*on, cx))),
+                    .on_click(
+                        cx.listener(|this, on: &bool, window, cx| {
+                            this.set_server(*on, window, cx)
+                        }),
+                    ),
             )
             .child(div().text_xs().text_color(look.c(|p| p.text_muted)).child(
                 "An assistant on this computer, such as Claude Code, can then read the schema. Other computers cannot reach it.",
@@ -251,6 +458,9 @@ impl SettingsScreen {
                     .child(SharedString::from(error)),
             );
         }
+        if let Some(busy) = busy {
+            body = body.child(self.busy_row(busy, cx));
+        }
         if let (Some(url), Some(line_text), Some(secret), Some(stdio)) =
             (url, line_text, secret, stdio)
         {
@@ -258,6 +468,30 @@ impl SettingsScreen {
                 body.child(self.server_details((url, line_text, secret, stdio), permissions, cx));
         }
         body.into_any_element()
+    }
+
+    fn busy_row(&self, text: String, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        div()
+            .flex()
+            .items_center()
+            .gap(look.grid(3))
+            .child(
+                div()
+                    .id("mcp-busy")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .child(SharedString::from(text)),
+            )
+            .child(
+                Button::new("mcp-stop")
+                    .label("Stop")
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_stop(window, cx))),
+            )
+            .into_any_element()
     }
 
     fn server_details(
@@ -306,6 +540,7 @@ impl SettingsScreen {
                 cx,
             ))
             .child(self.switches(permissions, cx))
+            .child(self.folders(cx))
             .child(
                 div().flex().child(
                     Button::new("mcp-token")
@@ -323,7 +558,7 @@ impl SettingsScreen {
 
     fn switches(&self, permissions: Permissions, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
-        let rows: [SwitchRow; 3] = [
+        let rows: [SwitchRow; 4] = [
             (
                 "mcp-edit",
                 "Edit",
@@ -334,7 +569,7 @@ impl SettingsScreen {
             (
                 "mcp-database",
                 "Database",
-                "Connect, measure, load migrations and run scripts.",
+                "Connect, measure and apply migrations. Develop connections only once you connected them.",
                 permissions.database,
                 |p, on| p.database = on,
             ),
@@ -344,6 +579,13 @@ impl SettingsScreen {
                 "Read the data. It leaves this computer when the assistant runs in the cloud.",
                 permissions.rows,
                 |p, on| p.rows = on,
+            ),
+            (
+                "mcp-programs",
+                "Programs",
+                "Run ABL that the app did not write. It can do all that you can do.",
+                permissions.programs,
+                |p, on| p.programs = on,
             ),
         ];
         div()
@@ -379,20 +621,164 @@ impl SettingsScreen {
             }))
     }
 
+    fn folders(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let folders = Prefs::get(cx).mcp_folders.clone();
+        let rows: Vec<AnyElement> = folders
+            .iter()
+            .enumerate()
+            .map(|(at, folder)| self.folder_row(at, folder, cx))
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(look.grid(2))
+            .child(caption(
+                "An assistant may use files in the folder of the open project and in:",
+                cx,
+            ))
+            .when(rows.is_empty(), |this| {
+                this.child(quiet("No other folders.", cx))
+            })
+            .when(!rows.is_empty(), |this| {
+                this.child(
+                    div()
+                        .id("mcp-folder-list")
+                        .test_support()
+                        .role(Role::List)
+                        .aria_label("Allowed folders")
+                        .flex()
+                        .flex_col()
+                        .rounded(look.grid(2))
+                        .border_1()
+                        .border_color(look.c(|p| p.border))
+                        .children(rows),
+                )
+            })
+            .child(self.folder_adder(cx))
+            .children(self.folder_notice.clone().map(|text| {
+                div()
+                    .id("mcp-folder-notice")
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .text_color(look.c(|p| p.removed))
+                    .child(SharedString::from(text))
+            }))
+    }
+
+    fn folder_adder(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let typed = !self.folder_input.read(cx).value().trim().is_empty();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(look.grid(2))
+            .child(
+                Button::new("mcp-folder-add")
+                    .label("Add folder…")
+                    .small()
+                    .outline()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.browse_folder(window, cx);
+                    })),
+            )
+            .child(
+                div().flex_1().min_w(look.grid(60)).child(
+                    Input::new(&self.folder_input)
+                        .id("mcp-folder-input")
+                        .aria_label("Folder path"),
+                ),
+            )
+            .child(
+                Button::new("mcp-folder-type")
+                    .label("Add")
+                    .small()
+                    .outline()
+                    .disabled(!typed)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.add_typed_folder(window, cx);
+                    })),
+            )
+    }
+
+    fn folder_row(&self, at: usize, folder: &str, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let gone = self.gone.contains(folder);
+        let id = |what: &str| {
+            ElementId::NamedInteger(SharedString::from(format!("mcp-folder-{what}")), at as u64)
+        };
+        let name = if gone {
+            format!("{folder}, not found")
+        } else {
+            folder.to_string()
+        };
+        let remove = folder.to_string();
+        div()
+            .id(id("row"))
+            .test_support()
+            .role(Role::ListItem)
+            .aria_label(SharedString::from(name))
+            .px(look.grid(3))
+            .py(look.grid(1))
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .when(at > 0, |this| {
+                this.border_t_1().border_color(look.c(|p| p.border))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .truncate()
+                    .child(SharedString::from(folder.to_string())),
+            )
+            .when(gone, |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(look.c(|p| p.removed))
+                        .child("Not found"),
+                )
+            })
+            .child(
+                Button::new(id("remove"))
+                    .label("Remove")
+                    .small()
+                    .ghost()
+                    .accessibility_label(format!("Remove {folder}"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove_folder(&remove, cx))),
+            )
+            .into_any_element()
+    }
+
     fn connections(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = *Look::global(cx);
         let session = self.session.read(cx);
         let connections = session.connections.clone();
-        let current = match &session.connection {
-            ConnectionState::Connected { name, .. } | ConnectionState::Connecting { name } => {
-                Some(name.clone())
-            }
-            _ => None,
-        };
+        let state = session.connection.clone();
+        let lost = session.is_lost();
+        let last_failure = session.last_failure.clone();
         let rows: Vec<AnyElement> = connections
             .into_iter()
             .enumerate()
-            .map(|(i, c)| self.connection_row(i, c, current.as_deref(), cx))
+            .map(|(i, c)| {
+                let state = match (row_state(&state, lost, &c.name), &last_failure) {
+                    (RowState::Idle, Some((name, message))) if *name == c.name => {
+                        RowState::Failed(failure_parts(message).0.to_string())
+                    }
+                    (state, _) => state,
+                };
+                let row = Row {
+                    state,
+                    connection: c,
+                };
+                self.connection_row(i, row, cx)
+            })
             .collect();
         let session = self.session.clone();
         section("settings-connections", "Connections", cx)
@@ -425,24 +811,22 @@ impl SettingsScreen {
             .into_any_element()
     }
 
-    fn connection_row(
-        &self,
-        index: usize,
-        connection: Connection,
-        current: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn connection_row(&self, index: usize, row: Row, cx: &mut Context<Self>) -> AnyElement {
         let look = *Look::global(cx);
-        let connected = current == Some(connection.name.as_str());
+        let Row { connection, state } = row;
+        let connected = matches!(state, RowState::Connected | RowState::Connecting);
         let access = match connection.access {
             Access::ReadOnly => "Read-only",
             Access::Develop => "Develop",
         };
-        let detail = if connected {
-            format!("{access} · connected")
-        } else {
-            access.to_string()
+        let detail = match &state {
+            RowState::Idle => access.to_string(),
+            RowState::Connecting => format!("{access} · connecting…"),
+            RowState::Connected => format!("{access} · connected"),
+            RowState::Lost(why) => format!("{access} · lost: {why}"),
+            RowState::Failed(why) => format!("{access} · could not connect: {why}"),
         };
+        let failed = matches!(state, RowState::Lost(_) | RowState::Failed(_));
         let id = |what: &str| {
             ElementId::NamedInteger(
                 SharedString::from(format!("connection-{what}")),
@@ -476,8 +860,16 @@ impl SettingsScreen {
                     )
                     .child(
                         div()
+                            .id(id("detail"))
+                            .test_support()
+                            .role(Role::Label)
+                            .aria_label(SharedString::from(detail.clone()))
                             .text_xs()
-                            .text_color(look.c(|p| p.text_muted))
+                            .text_color(if failed {
+                                look.c(|p| p.removed)
+                            } else {
+                                look.c(|p| p.text_muted)
+                            })
                             .child(SharedString::from(detail)),
                     ),
             )
@@ -511,13 +903,7 @@ impl SettingsScreen {
                     if connected {
                         s.disconnect(cx);
                     } else {
-                        s.send(
-                            oxabl_schema_api::Command::Connect { name },
-                            cx,
-                            |s, _, cx| {
-                                s.load_connections(cx);
-                            },
-                        );
+                        s.connect(name, cx);
                     }
                 });
             }));
@@ -534,15 +920,45 @@ impl SettingsScreen {
             .small()
             .ghost()
             .disabled(connected)
-            .on_click(move |_, _, cx| {
-                let name = connection.name.clone();
-                session.update(cx, |s, cx| s.remove_connection(name, cx));
+            .on_click(move |_, window, cx| {
+                ask_remove(connection.name.clone(), session.clone(), window, cx);
             });
         [
             connect.into_any_element(),
             edit.into_any_element(),
             remove.into_any_element(),
         ]
+    }
+}
+
+/// A saved connection and how it stands.
+struct Row {
+    connection: Connection,
+    state: RowState,
+}
+
+enum RowState {
+    Idle,
+    Connecting,
+    Connected,
+    /// It worked, then failed; the plain sentence of the failure.
+    Lost(String),
+    Failed(String),
+}
+
+fn row_state(state: &ConnectionState, lost: bool, name: &str) -> RowState {
+    match state {
+        ConnectionState::Connected { name: n, .. } if n == name => RowState::Connected,
+        ConnectionState::Connecting { name: n } if n == name => RowState::Connecting,
+        ConnectionState::Failed { name: n, message } if n == name => {
+            let why = failure_parts(message).0.to_string();
+            if lost {
+                RowState::Lost(why)
+            } else {
+                RowState::Failed(why)
+            }
+        }
+        _ => RowState::Idle,
     }
 }
 
@@ -627,6 +1043,15 @@ impl Render for SettingsScreen {
                             .pb(look.grid(6))
                             .child("Settings"),
                     )
+                    .children(Prefs::notice(cx).map(|text| {
+                        div()
+                            .id("settings-notice")
+                            .test_support()
+                            .aria_label(text.clone())
+                            .text_sm()
+                            .pb(look.grid(6))
+                            .child(text)
+                    }))
                     .child(self.appearance(cx))
                     .child(assistants)
                     .child(connections),

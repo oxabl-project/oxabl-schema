@@ -7,8 +7,10 @@ mod attribute;
 mod canonical;
 mod compare;
 mod edit;
+mod kept;
 mod object;
 mod retype;
+mod scan;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -22,6 +24,7 @@ use oxabl_schema::{
 pub use attribute::attribute_text;
 pub use compare::Compared;
 pub use edit::EditProblem;
+pub use kept::{NAMES_SHOWN_MAX, NotKept, not_kept_sentence};
 pub use object::{Digest, Object, ObjectKey};
 
 /// The most objects of one image.
@@ -93,6 +96,13 @@ impl Image {
         let (image, left_out) = Image::settled(&read.folded, codepage, careful)?;
         problems.extend(left_out);
         Ok(Loaded { image, problems })
+    }
+
+    /// The attributes of `text` that this image, loaded from it, does not hold: an export leaves
+    /// them out. They are no problem, and the load goes on.
+    #[must_use]
+    pub fn not_kept(&self, text: &str) -> Vec<NotKept> {
+        kept::not_kept(text, &self.to_df())
     }
 
     /// An image of a schema. An object whose text would not load back to itself is left out.

@@ -1,0 +1,493 @@
+## dial
+   (started)
+   > OXS1\tHELLO\tT1\tdevelop
+   > OXS1\tFACTS
+
+
+## facts
+DatabaseFacts {
+    logical_name: "shöp",
+    openedge_version: "12.8.9",
+    block_bytes: Some(
+        8192,
+    ),
+    codepage: Some(
+        "UTF-8",
+    ),
+    collation: Some(
+        "Basic",
+    ),
+    table_range: Some(
+        250,
+    ),
+    index_range: Some(
+        300,
+    ),
+}
+
+## rows, every option
+   > OXS1\tROWS\tItem\tbyName\tName,Note\tc1\tprevious\t500\tr0\t100000\t10000\tName\teq\t=a%09b%25c\tName\tbegins\t=An\tNote\tcontains\t=red\tPrice\tgt\t=10\tPrice\tlt\t=99\tNote\tunknown\t?\tNote\teq\t?\tLong\teq\t=xx200
+Ok(
+    RowPage {
+        fields: [
+            "Name",
+            "Note",
+        ],
+        rows: [
+            Row {
+                rowid: "rid1",
+                values: [
+                    Some(
+                        "Anvil",
+                    ),
+                    None,
+                ],
+            },
+            Row {
+                rowid: "rid2",
+                values: [
+                    Some(
+                        "B\tx%",
+                    ),
+                    Some(
+                        "",
+                    ),
+                ],
+            },
+        ],
+        next: Some(
+            "next1",
+        ),
+        previous: Some(
+            "prev1",
+        ),
+        elapsed_ms: 0,
+        scan: true,
+        partial: true,
+        index: Some(
+            "byName",
+        ),
+    },
+)
+
+## rows, no option
+   > OXS1\tROWS\tItem\t\t\t\tnext\t1\t\t100000\t10000
+Ok(
+    RowPage {
+        fields: [
+            "Id",
+        ],
+        rows: [
+            Row {
+                rowid: "rid3",
+                values: [
+                    Some(
+                        "7",
+                    ),
+                ],
+            },
+        ],
+        next: None,
+        previous: None,
+        elapsed_ms: 0,
+        scan: false,
+        partial: false,
+        index: None,
+    },
+)
+
+## search, a limit over the most
+   > OXS1\tSEARCH\tred%09x\tItem,Visit\t1000\t100000\t10000
+Ok(
+    SearchResult {
+        hits: [
+            SearchHit {
+                table: "Item",
+                field: "Note",
+                rowid: "rid1",
+                text: "a red thing",
+            },
+            SearchHit {
+                table: "Visit",
+                field: "Who",
+                rowid: "rid9",
+                text: "Red",
+            },
+        ],
+        indexed: [
+            "Item",
+        ],
+        scanned: [
+            "Visit",
+        ],
+        partial: true,
+        elapsed_ms: 0,
+    },
+)
+
+## search, no limit
+   > OXS1\tSEARCH\tred\tItem,Visit\t1\t100000\t10000
+Ok(
+    SearchResult {
+        hits: [],
+        indexed: [
+            "Item",
+        ],
+        scanned: [],
+        partial: false,
+        elapsed_ms: 0,
+    },
+)
+
+## measure
+   > OXS1\tMEASURE
+Ok(
+    Telemetry {
+        taken_ms: 0,
+        uptime_s: 3600,
+        activity: Activity {
+            commits: 1,
+            undos: 2,
+            record_reads: 3,
+            record_locks: 4,
+            record_waits: 5,
+            logical_reads: 6,
+            disk_reads: 7,
+            disk_writes: 8,
+            checkpoints: 9,
+            buffers_flushed: 10,
+        },
+        tables: [
+            TableActivity {
+                table: "Item",
+                reads: Some(
+                    11,
+                ),
+                creates: Some(
+                    12,
+                ),
+                updates: Some(
+                    13,
+                ),
+                deletes: Some(
+                    14,
+                ),
+                disk_reads: Some(
+                    15,
+                ),
+            },
+            TableActivity {
+                table: "Bare",
+                reads: None,
+                creates: None,
+                updates: None,
+                deletes: None,
+                disk_reads: None,
+            },
+        ],
+        indexes: [
+            IndexActivity {
+                table: "Item",
+                index: "Pk",
+                reads: Some(
+                    21,
+                ),
+                creates: Some(
+                    22,
+                ),
+                deletes: Some(
+                    23,
+                ),
+                splits: Some(
+                    24,
+                ),
+            },
+        ],
+        areas: [
+            AreaSize {
+                name: "Data",
+                number: 7,
+                total_blocks: 1000,
+                used_blocks: 900,
+                block_bytes: 8192,
+                records_per_block: 64,
+                cluster_blocks: 16,
+                grows: Some(
+                    true,
+                ),
+            },
+            AreaSize {
+                name: "Other",
+                number: 8,
+                total_blocks: 50,
+                used_blocks: 5,
+                block_bytes: 4096,
+                records_per_block: 32,
+                cluster_blocks: 1,
+                grows: Some(
+                    false,
+                ),
+            },
+            AreaSize {
+                name: "Odd",
+                number: 9,
+                total_blocks: 0,
+                used_blocks: 0,
+                block_bytes: 0,
+                records_per_block: 0,
+                cluster_blocks: 1,
+                grows: None,
+            },
+        ],
+        sizes: [
+            TableSize {
+                table: "Item",
+                area: Some(
+                    "Data",
+                ),
+                records: Some(
+                    5000,
+                ),
+            },
+            TableSize {
+                table: "Visit",
+                area: None,
+                records: Some(
+                    7,
+                ),
+            },
+        ],
+        sessions: [
+            Session {
+                number: 3,
+                user: "ana",
+                kind: "batch",
+                waits_for: Some(
+                    "Item",
+                ),
+                transaction_s: Some(
+                    42,
+                ),
+            },
+            Session {
+                number: 4,
+                user: "bo",
+                kind: "gui",
+                waits_for: None,
+                transaction_s: None,
+            },
+        ],
+        lock_waits: [
+            LockWait {
+                table: "Item",
+                user: "ana",
+                flags: "SHARE",
+            },
+        ],
+        sequences: [
+            (
+                "NextItem",
+                100,
+            ),
+        ],
+    },
+)
+
+## dump
+   > OXS1\tDUMP
+Ok("ADD TABLE \"Item\"\n\n  LABEL \"café\"\nhex € € 09 // AZaz\n")
+
+## dump, cancelled
+Err(Cancelled)
+
+## dump again
+   > OXS1\tDUMP
+Ok("ADD TABLE \"Item\"\n\n  LABEL \"café\"\nhex € € 09 // AZaz\n")
+
+## load, with long lines
+   > OXS1\tLOAD
+   > OXS1\tTEXT\tfirst
+   > OXS1\tTEXT\tsecond %C3%A9
+   > OXS1\tPART\tax8191
+   > OXS1\tTEXT\t%C3%A9%C3%A9%C3%A9%C3%A9
+   > OXS1\tTEXT\t
+   > OXS1\tTEXT\tlast
+   > OXS1\tEND
+   > OXS1\tQUIT\tkeep
+   (started)
+   > OXS1\tHELLO\tT2\tdevelop
+   > OXS1\tFACTS
+Ok(())
+
+## load, latin1 refused by the database
+   > OXS1\tLOAD
+   > OXS1\tTEXT\tADD FIELD "A" OF "T"
+   > OXS1\tTEXT\t  LABEL "caf%E9"
+   > OXS1\tTEXT\t
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\tPSC
+   > OXS1\tTEXT\tcpstream=ISO8859-1
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\t0000000039
+   > OXS1\tTEXT\t
+   > OXS1\tEND
+Err(Refused("The table is missing."))
+
+## load, ibm850
+   > OXS1\tLOAD
+   > OXS1\tTEXT\tADD FIELD "A" OF "T"
+   > OXS1\tTEXT\t  LABEL "caf%82"
+   > OXS1\tTEXT\t
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\tPSC
+   > OXS1\tTEXT\tcpstream=IBM850
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\t0000000039
+   > OXS1\tTEXT\t
+   > OXS1\tEND
+Err(Refused("The table is missing."))
+
+## load, windows 1252
+   > OXS1\tLOAD
+   > OXS1\tTEXT\tADD FIELD "A" OF "T"
+   > OXS1\tTEXT\t  LABEL "%80"
+   > OXS1\tTEXT\t
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\tPSC
+   > OXS1\tTEXT\tcpstream=1252
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\t0000000036
+   > OXS1\tTEXT\t
+   > OXS1\tEND
+Err(Refused("The table is missing."))
+
+## load, utf-8
+   > OXS1\tLOAD
+   > OXS1\tTEXT\tADD FIELD "A" OF "T"
+   > OXS1\tTEXT\t  LABEL "caf%C3%A9"
+   > OXS1\tTEXT\t
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\tPSC
+   > OXS1\tTEXT\tcpstream=UTF-8
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\t0000000000
+   > OXS1\tTEXT\t
+   > OXS1\tEND
+Err(Refused("The table is missing."))
+
+## load, utf-8 by another name
+   > OXS1\tLOAD
+   > OXS1\tTEXT\tADD FIELD "A" OF "T"
+   > OXS1\tTEXT\t  LABEL "caf%C3%A9"
+   > OXS1\tTEXT\t
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\tPSC
+   > OXS1\tTEXT\tcpstream=UNICODE-1-1-UTF-8
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\t0000000000
+   > OXS1\tTEXT\t
+   > OXS1\tEND
+Err(Refused("The table is missing."))
+
+## load, big5
+   > OXS1\tLOAD
+   > OXS1\tTEXT\tADD FIELD "A" OF "T"
+   > OXS1\tTEXT\t  LABEL "caf%A4%A4"
+   > OXS1\tTEXT\t
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\tPSC
+   > OXS1\tTEXT\tcpstream=big-5
+   > OXS1\tTEXT\t.
+   > OXS1\tTEXT\t0000000040
+   > OXS1\tTEXT\t
+   > OXS1\tEND
+Err(Refused("The table is missing."))
+
+## load, lines at the cut
+   > OXS1\tLOAD
+   > OXS1\tTEXT\tbx8192
+   > OXS1\tPART\tcx8192
+   > OXS1\tTEXT\tc
+   > OXS1\tEND
+Err(Refused("The table is missing."))
+
+## load, a code page that is not known
+Err(Refused("The app cannot write the code page no-such-page."))
+
+## load, nothing
+Ok(())
+
+## run, long lines
+   > OXS1\tRUN
+   > OXS1\tTEXT\tfirst
+   > OXS1\tTEXT\tsecond %C3%A9
+   > OXS1\tPART\tax8191
+   > OXS1\tTEXT\t%C3%A9%C3%A9%C3%A9%C3%A9
+   > OXS1\tTEXT\t
+   > OXS1\tTEXT\tlast
+   > OXS1\tEND
+Ok(ScriptRun { passed: true, output: "created one\ndone\n", elapsed_ms: 0 })
+
+## run, lines at the cut
+   > OXS1\tRUN
+   > OXS1\tTEXT\tbx8192
+   > OXS1\tPART\tcx8192
+   > OXS1\tTEXT\tc
+   > OXS1\tEND
+Ok(ScriptRun { passed: false, output: "failed\n", elapsed_ms: 0 })
+
+## run, fails
+   > OXS1\tRUN
+   > OXS1\tTEXT\tx
+   > OXS1\tEND
+Ok(ScriptRun { passed: false, output: "failed\n", elapsed_ms: 0 })
+
+## activate, for a person
+   > OXS1\tACTIVATE\tItem\tPk
+Ok(ForPerson("proutil shop -C idxactivate Item.Pk"))
+
+## activate
+   > OXS1\tACTIVATE\tItem\tPk
+   > OXS1\tQUIT\tkeep
+   (started)
+   > OXS1\tHELLO\tT3\tdevelop
+   > OXS1\tFACTS
+Ok(Done)
+
+## move a table
+   > OXS1\tMOVE\tItem\t\tArea 7
+   > OXS1\tQUIT\tkeep
+   (started)
+   > OXS1\tHELLO\tT4\tdevelop
+   > OXS1\tFACTS
+Ok(Done)
+
+## move an index
+   > OXS1\tMOVE\tItem\tPk\tIdx
+   > OXS1\tQUIT\tkeep
+   (started)
+   > OXS1\tHELLO\tT5\tdevelop
+   > OXS1\tFACTS
+Ok(Done)
+
+## move 1Item Some("Pk")
+Err(Refused("1Item is not a name that OpenEdge allows."))
+
+## move Item Some("P k")
+Err(Refused("P k is not a name that OpenEdge allows."))
+
+## move Item_with_a_name_that_is_far_too_long None
+Err(Refused("Item_with_a_name_that_is_far_too_long is not a name that OpenEdge allows."))
+
+## move Item Some("A#$%&-_9")
+   > OXS1\tMOVE\tItem\tA#$%25&-_9\tIdx
+   > OXS1\tQUIT\tkeep
+   (started)
+   > OXS1\tHELLO\tT6\tdevelop
+   > OXS1\tFACTS
+Ok(Done)
+
+## drop
+   > OXS1\tQUIT
+
+

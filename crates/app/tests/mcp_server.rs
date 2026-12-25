@@ -94,21 +94,29 @@ fn folder(test: &str) -> PathBuf {
     path
 }
 
-fn save_connection(folder: &Path) {
+fn shop_connection(folder: &Path, name: &str, extra: &[&str]) -> Connection {
     let mut command: Vec<String> = vec!["--df".into(), link_fixture("shop.df")];
     command.extend(["--rows".into(), link_fixture("shop.rows")]);
     command.extend(["--state".into(), "{directory}/state".into()]);
+    command.extend(extra.iter().map(|word| (*word).to_string()));
     command.extend(["-p".into(), "{program}".into()]);
-    let connection = Connection {
-        name: "shop".into(),
+    Connection {
+        name: name.into(),
         command: fake(&command),
         directory: Some(folder.join("runtime").display().to_string()),
         runtime_directory: None,
         access: Access::Develop,
         scratch_command: fake(&["-p".into(), "{program}".into()]),
-    };
+    }
+}
+
+fn save_connection(folder: &Path) {
+    let connections = [
+        shop_connection(folder, "shop", &[]),
+        shop_connection(folder, "slow", &["--fault", "slow@RUN"]),
+    ];
     std::fs::create_dir_all(folder.join("runtime")).must("the runtime folder");
-    let text = serde_json::to_vec_pretty(&[connection]).must("the connection as JSON");
+    let text = serde_json::to_vec_pretty(&connections).must("the connections as JSON");
     let path = folder.join("config/oxabl-schema/connections.json");
     std::fs::write(path, text).must("the connections file");
 }
@@ -124,13 +132,19 @@ fn oxabl_schema(folder: &Path) -> Command {
 }
 
 fn serve(test: &str, allow: &str) -> Served {
+    serve_with(test, allow, &[])
+}
+
+fn serve_with(test: &str, allow: &str, extra: &[&str]) -> Served {
     let folder = folder(test);
     save_connection(&folder);
     let df = folder.join("shop.df");
     std::fs::copy(link_fixture("shop.df"), &df).must("the .df file");
     let mut child = oxabl_schema(&folder)
         .args(["serve", "shop.df", "--port", "0", "--allow", allow])
+        .args(extra)
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .spawn()
         .must("the server starts");
@@ -627,7 +641,7 @@ fn edits_versions_and_migrations() {
     tool_ok(
         &served,
         "import_df",
-        json!({ "path": link_fixture("shop.df") }),
+        json!({ "path": served.folder.join("shop.df").display().to_string() }),
     );
     let versions = tool_ok(&served, "versions", json!({}));
     assert_eq!(versions["page"]["total"], 2);
@@ -651,7 +665,22 @@ fn exports(served: &Served, version: u64) {
 
 #[test]
 fn reads_rows_and_changes_a_database_when_allowed() {
-    let served = serve("database", "edit,database,rows");
+    let served = serve("database-refused", "edit,database,rows,programs");
+    let refused = tool_error(&served, "connect", json!({ "name": "shop" }));
+    assert_eq!(refused["error"], "not_allowed");
+    assert!(
+        refused["message"]
+            .as_str()
+            .must("a message")
+            .ends_with("--connection shop."),
+        "{refused}"
+    );
+    drop(served);
+    let served = serve_with(
+        "database",
+        "edit,database,rows,programs",
+        &["--connection", "shop"],
+    );
     let connections = tool_ok(&served, "connections", json!({}));
     assert_eq!(connections["result"][0]["name"], "shop");
     tool_ok(&served, "connect", json!({ "name": "shop" }));
@@ -698,6 +727,32 @@ fn reads_rows_and_changes_a_database_when_allowed() {
     );
     assert!(run["note"].is_string());
     tool_ok(&served, "disconnect", json!({}));
+}
+
+#[test]
+fn a_load_says_in_its_answer_what_the_app_does_not_keep() {
+    let served = serve("not-kept", "edit");
+    let guarded = served.folder.join("guarded.df");
+    let text = std::fs::read_to_string(link_fixture("shop.df")).must("the shop schema");
+    let table = text.replacen(
+        "ADD TABLE \"Item\"\n",
+        "ADD TABLE \"Item\"\n  CAN-WRITE \"admin\"\n",
+        1,
+    );
+    assert_ne!(table, text);
+    std::fs::write(&guarded, table).must("the file");
+    let path = guarded.display().to_string();
+    let compared = tool_ok(&served, "compare", json!({ "from": "head", "to": path }));
+    let note = "Not kept: CAN-WRITE on 1 table (Item). An export leaves them out.";
+    assert_eq!(compared["result"]["not_kept"], note, "{compared}");
+    let imported = tool_ok(&served, "import_df", json!({ "path": path }));
+    assert_eq!(imported["result"]["not_kept"], note, "{imported}");
+    let again = tool_ok(
+        &served,
+        "import_df",
+        json!({ "path": served.folder.join("shop.df").display().to_string() }),
+    );
+    assert!(again["result"].get("not_kept").is_none(), "{again}");
 }
 
 #[test]
@@ -807,9 +862,7 @@ fn serves_many_clients_and_survives_those_that_go_away() {
             });
         }
     });
-    let idle: Vec<TcpStream> = (0..16)
-        .map(|_| TcpStream::connect(&host).must("an idle connection"))
-        .collect();
+    let idle = hold_idle_connections(&host, 16);
     let deadline = Instant::now() + Duration::from_secs(10);
     while raw_post(&served, &list).status != 503 {
         assert!(
@@ -820,6 +873,32 @@ fn serves_many_clients_and_survives_those_that_go_away() {
     }
     drop(idle);
     wait_for_service(&served, &list);
+}
+
+/// Opens connections that the server keeps. A connection that the server refuses because
+/// an earlier one still closes is replaced.
+fn hold_idle_connections(host: &str, count: usize) -> Vec<TcpStream> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut held = Vec::with_capacity(count);
+    while held.len() < count {
+        assert!(Instant::now() < deadline, "the server kept too few");
+        let mut stream = TcpStream::connect(host).must("an idle connection");
+        stream
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .must("a timeout");
+        let mut byte = [0_u8; 1];
+        let refused = match stream.read(&mut byte) {
+            Ok(_) => true,
+            Err(error) => !matches!(
+                error.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ),
+        };
+        if !refused {
+            held.push(stream);
+        }
+    }
+    held
 }
 
 fn wait_for_service(served: &Served, body: &str) {
@@ -892,4 +971,207 @@ fn a_stdio_client_works_through_the_bridge() {
     drop(bridge.input);
     let status = bridge.child.wait().must("the bridge ends");
     assert!(status.success());
+}
+
+#[test]
+fn files_outside_the_project_folder_need_a_folder_that_the_person_allowed() {
+    let other = folder("elsewhere");
+    let target = other.join("out.df").display().to_string();
+    let served = serve("folders-refused", "edit");
+    let refused = tool_error(&served, "export_df", json!({ "path": target }));
+    assert_eq!(refused["error"], "not_allowed");
+    let message = refused["message"].as_str().must("a message");
+    assert!(message.contains("--allow-folder"), "{message}");
+    assert!(!other.join("out.df").exists());
+    drop(served);
+
+    let flag = other.display().to_string();
+    let served = serve_with("folders-allowed", "edit", &["--allow-folder", &flag]);
+    tool_ok(&served, "export_df", json!({ "path": target }));
+    assert!(other.join("out.df").exists());
+    let inside = served.folder.join("inside.df").display().to_string();
+    tool_ok(&served, "export_df", json!({ "path": inside }));
+}
+
+#[test]
+fn the_folders_of_the_app_are_never_written() {
+    let served = serve("own-folders", "edit");
+    let own = served.folder.join("config/oxabl-schema");
+    for given in [
+        "config/oxabl-schema/out.df",
+        "config/oxabl-schema/new/out.df",
+    ] {
+        let refused = tool_error(&served, "export_df", json!({ "path": given }));
+        assert_eq!(refused["error"], "not_allowed");
+        assert_eq!(
+            refused["message"],
+            format!("{given} is in a folder of the app's own. Give another path.")
+        );
+    }
+    let report = json!({ "path": own.join("page.html").display().to_string() });
+    tool_error(&served, "export_report", report);
+    assert!(!own.join("out.df").exists() && !own.join("page.html").exists());
+    tool_ok(&served, "export_df", json!({ "path": "config/out.df" }));
+}
+
+#[cfg(unix)]
+fn interrupt(served: &Served) {
+    let pid = served.child.id().to_string();
+    let sent = Command::new("kill")
+        .args(["-INT", &pid])
+        .status()
+        .must("kill runs");
+    assert!(sent.success());
+}
+
+#[cfg(unix)]
+fn ended_within(served: &mut Served, time: Duration) -> Option<std::process::ExitStatus> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < time {
+        if let Some(status) = served.child.try_wait().must("the state of the server") {
+            return Some(status);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_stops_a_server_that_has_nothing_to_finish() {
+    let mut served = serve("ctrl-c-idle", "read");
+    interrupt(&served);
+    let status = ended_within(&mut served, Duration::from_secs(5)).must("the server ends");
+    assert!(status.success(), "{status:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_waits_for_a_program_and_a_second_one_stops_it() {
+    let mut served = serve_with(
+        "ctrl-c-busy",
+        "database,programs",
+        &["--connection", "slow"],
+    );
+    tool_ok(&served, "connect", json!({ "name": "slow" }));
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "run_abl", "arguments": { "abl": "MESSAGE 1.", "confirm": "slow" } } });
+    let body = body.to_string();
+    let host = host_port(&served.url);
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
+         Authorization: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        bearer(&served),
+        body.len()
+    );
+    TcpStream::connect(&host)
+        .must("a connection")
+        .write_all(request.as_bytes())
+        .must("the request");
+    std::thread::sleep(Duration::from_millis(1500));
+    interrupt(&served);
+    let stderr = served.child.stderr.take().must("the errors of the server");
+    let mut line = String::new();
+    BufReader::new(stderr)
+        .read_line(&mut line)
+        .must("a line of the server");
+    assert_eq!(
+        line.trim(),
+        "Waiting for run_abl to end. Press Ctrl+C again to stop it now."
+    );
+    assert!(ended_within(&mut served, Duration::from_millis(800)).is_none());
+    interrupt(&served);
+    let status = ended_within(&mut served, Duration::from_secs(10)).must("the server ends");
+    assert!(status.success(), "nobody reads its errors now: {status:?}");
+}
+
+fn bridge_without_url(folder: &Path) -> Bridge {
+    let mut child = oxabl_schema(folder)
+        .args(["mcp-stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .must("the bridge starts");
+    let input = child.stdin.take().must("the input of the bridge");
+    let output = BufReader::new(child.stdout.take().must("the output of the bridge"));
+    Bridge {
+        child,
+        input,
+        output,
+    }
+}
+
+#[test]
+fn the_bridge_finds_the_server_by_the_address_that_it_wrote() {
+    let mut served = serve("address", "");
+    let file = served.folder.join("config/oxabl-schema/mcp-address");
+    let written = std::fs::read_to_string(&file).must("the address file");
+    assert_eq!(written.trim(), served.url);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file)
+            .must("the file")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let mut bridge = bridge_without_url(&served.folder);
+    bridge.send(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "project", "arguments": {} } }));
+    let answer = bridge.receive();
+    assert_eq!(
+        answer["result"]["structuredContent"]["result"]["table_count"], 2,
+        "{answer}"
+    );
+    drop(bridge.input);
+    bridge.child.wait().must("the bridge ends");
+    #[cfg(unix)]
+    {
+        interrupt(&served);
+        ended_within(&mut served, Duration::from_secs(5)).must("the server ends");
+        assert!(!file.exists(), "a clean stop removes the address");
+    }
+}
+
+#[test]
+fn a_stale_address_never_gets_the_token() {
+    let folder = folder("stale-address");
+    let token_path = folder.join("config/oxabl-schema/mcp-token");
+    let token = oxabl_schema_mcp::token::load_or_create(&token_path).must("a token");
+    let impostor = std::net::TcpListener::bind("127.0.0.1:0").must("a port");
+    let url = format!("http://{}/mcp", impostor.local_addr().must("an address"));
+    std::fs::write(folder.join("config/oxabl-schema/mcp-address"), &url).must("the file");
+    let heard = std::thread::spawn(move || {
+        let mut heard = String::new();
+        for stream in impostor.incoming().take(2) {
+            let mut stream = stream.must("a client");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .must("a timeout");
+            let mut bytes = [0_u8; 4096];
+            let count = stream.read(&mut bytes).unwrap_or(0);
+            heard.push_str(&String::from_utf8_lossy(&bytes[..count]));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n")
+                .ok();
+            stream.write_all("0".repeat(64).as_bytes()).ok();
+        }
+        heard
+    });
+    let mut bridge = bridge_without_url(&folder);
+    for id in 1..=2 {
+        bridge.send(&json!({ "jsonrpc": "2.0", "id": id, "method": "ping" }));
+        let answer = bridge.receive();
+        let message = answer["error"]["message"].as_str().must("an error");
+        assert!(message.contains("did not send the token"), "{message}");
+    }
+    drop(bridge.input);
+    bridge.child.wait().must("the bridge ends");
+    let heard = heard.join().must("the impostor");
+    assert!(heard.contains("POST /prove "), "{heard}");
+    assert!(
+        !heard.contains(&token),
+        "the impostor got the token: {heard}"
+    );
 }

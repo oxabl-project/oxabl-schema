@@ -143,6 +143,24 @@ impl Filter {
     }
 }
 
+/// The index that the runtime reads by when the request names none: the first
+/// active index that starts with a filtered field.
+pub fn led_by<'t>(table: &'t Table, filters: &[Filter]) -> Option<&'t Index> {
+    filters
+        .iter()
+        .filter(|filter| filter.keyed())
+        .find_map(|filter| {
+            table.indexes.iter().find(|index| {
+                !index.word
+                    && !index.inactive
+                    && index
+                        .fields
+                        .first()
+                        .is_some_and(|key| key.display_name.eq_ignore_ascii_case(&filter.field))
+            })
+        })
+}
+
 pub fn holds(filters: &[Filter], record: &Record) -> bool {
     filters.iter().all(|filter| filter.holds(record))
 }

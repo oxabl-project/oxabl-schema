@@ -66,6 +66,8 @@ pub(crate) struct State {
     pub(crate) next_blob: u32,
     pub(crate) full_bytes: u64,
     pub(crate) version_objects: u32,
+    /// What the open cut off and kept beside the file, for the person.
+    pub(crate) set_aside: Option<String>,
 }
 
 impl State {

@@ -10,7 +10,9 @@ mod base64;
 pub mod bridge;
 mod catalog;
 mod http;
+mod path_text;
 mod protocol;
+mod scope;
 mod server;
 mod shape;
 pub mod token;
@@ -22,14 +24,19 @@ use std::thread::JoinHandle;
 
 use oxabl_schema_engine::Client;
 
-pub use protocol::{LEGACY_VERSIONS, MODERN_VERSIONS};
-pub use tools::{LEFT_OUT, tool_names, version_ref};
+pub use path_text::{Flavor, Problem, Root, TextPath, absolute as text_path};
+pub use protocol::{DURABLE_TOOLS, LEGACY_VERSIONS, MODERN_VERSIONS};
+pub use scope::{Disk, Kind, RealDisk, real_path};
+pub use tools::{LEFT_OUT, SHARED_TOOLS, tool_names, version_ref};
 
 /// The port of the server when the person names none.
 pub const DEFAULT_PORT: u16 = 7431;
 
 /// The most connections at once. Each has one thread of a fixed pool.
 pub const CONNECTIONS_MAX: usize = 16;
+
+/// The most folders that the person can allow besides the folder of the project.
+pub const FOLDERS_MAX: usize = 64;
 
 /// The most bytes of the answer of one tool. Some clients keep a larger answer out of the
 /// model's sight.
@@ -52,6 +59,47 @@ pub struct Permissions {
     pub database: bool,
     /// Read the rows of a database. They leave the computer when the assistant is remote.
     pub rows: bool,
+    /// Run ABL that the app did not write, which can do all that the person can do.
+    pub programs: bool,
+}
+
+/// The most Develop connections that an assistant may use.
+pub const DEVELOP_MAX: usize = 64;
+
+/// The Develop connections that an assistant may connect to: those that the person connected
+/// in the window, or that `serve` names. Clones share one list.
+#[derive(Debug, Clone, Default)]
+pub struct Develop(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl Develop {
+    #[must_use]
+    pub fn new(names: &[String]) -> Develop {
+        let develop = Develop::default();
+        for name in names {
+            develop.allow(name);
+        }
+        develop
+    }
+
+    /// Only the first [`DEVELOP_MAX`] names count.
+    pub fn allow(&self, name: &str) {
+        let mut names = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if names.len() < DEVELOP_MAX && !names.iter().any(|known| known == name) {
+            names.push(name.to_string());
+        }
+    }
+
+    #[must_use]
+    pub fn allows(&self, name: &str) -> bool {
+        let names = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        names.iter().any(|known| known == name)
+    }
 }
 
 /// A running server. It stops when it is dropped.
@@ -59,6 +107,8 @@ pub struct Server {
     address: SocketAddr,
     shared: Arc<server::Shared>,
     threads: Vec<JoinHandle<()>>,
+    /// The file where the server wrote its address, removed when it stops.
+    address_file: Option<std::path::PathBuf>,
 }
 
 /// The answers of the server without a socket, for fuzzing and for tests.
@@ -110,10 +160,11 @@ impl Permissions {
                 "edit" => permissions.edit = true,
                 "database" => permissions.database = true,
                 "rows" => permissions.rows = true,
+                "programs" => permissions.programs = true,
                 "read" => {}
                 other => {
                     return Err(format!(
-                        "{other} is not a switch. Use edit, database or rows."
+                        "{other} is not a switch. Use edit, database, rows or programs."
                     ));
                 }
             }
@@ -129,6 +180,7 @@ impl std::fmt::Display for Permissions {
             (self.edit, "edit"),
             (self.database, "database"),
             (self.rows, "rows"),
+            (self.programs, "programs"),
         ];
         words.extend(switches.iter().filter(|(on, _)| *on).map(|(_, word)| *word));
         formatter.write_str(&words.join(","))
@@ -140,7 +192,20 @@ impl Server {
     ///
     /// The error of the socket, or an invalid token.
     pub fn start(client: Client, options: ServerOptions) -> std::io::Result<Server> {
-        server::start(client, options)
+        server::start(client, options, Box::new(RealDisk))
+    }
+
+    /// Starts a server whose checks of paths look at `disk` in place of the file system.
+    ///
+    /// # Errors
+    ///
+    /// The error of the socket, or an invalid token.
+    pub fn start_with_disk(
+        client: Client,
+        options: ServerOptions,
+        disk: Box<dyn Disk>,
+    ) -> std::io::Result<Server> {
+        server::start(client, options, disk)
     }
 
     #[must_use]
@@ -169,6 +234,49 @@ impl Server {
         self.shared.set_permissions(permissions);
     }
 
+    /// The Develop connections that an assistant may connect to. A read-only connection
+    /// needs no word.
+    pub fn set_develop(&self, develop: Develop) {
+        self.shared.set_develop(develop);
+    }
+
+    /// The folders, besides the folder of the open project, where an assistant may read and
+    /// write files.
+    #[must_use]
+    pub fn folders(&self) -> Vec<std::path::PathBuf> {
+        self.shared.folders()
+    }
+
+    /// Takes effect at the next call of a tool. Only the first [`FOLDERS_MAX`] count.
+    pub fn set_folders(&self, mut folders: Vec<std::path::PathBuf>) {
+        folders.truncate(FOLDERS_MAX);
+        self.shared.set_folders(folders);
+    }
+
+    /// The tools of the commands that change a database and run now for assistants. They run to
+    /// their end when their client goes away or the server stops.
+    #[must_use]
+    pub fn running(&self) -> Vec<&'static str> {
+        self.shared.running.tools()
+    }
+
+    /// Stops the commands that change a database and run now for assistants.
+    pub fn stop_running(&self) {
+        self.shared.running.stop_all();
+    }
+
+    /// Writes the address of the server to `path`, which only this person can read, for the
+    /// bridge. The file is removed when the server stops.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be written.
+    pub fn publish_address(&mut self, path: std::path::PathBuf) -> std::io::Result<()> {
+        token::write_address(&path, &self.url())?;
+        self.address_file = Some(path);
+        Ok(())
+    }
+
     /// Replaces the token. Clients with the old one are refused from now on.
     ///
     /// # Panics
@@ -182,6 +290,9 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        if let Some(path) = &self.address_file {
+            token::remove_address(path, &self.url());
+        }
         server::stop(&self.shared, self.address);
         for thread in self.threads.drain(..) {
             thread.join().ok();

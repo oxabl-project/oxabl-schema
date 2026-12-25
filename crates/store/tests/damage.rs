@@ -8,7 +8,8 @@ use common::Must;
 use oxabl_schema_api::{AppliedMigration, Origin, RenameHint, TableActivity, Telemetry, VersionId};
 use oxabl_schema_image::Image;
 use oxabl_schema_store::{
-    FileShelf, Limits, NewVersion, Shelf, Store, StoreError, StoredMigration, read_bytes,
+    Disk, FileShelf, FileStore, Limits, MemoryDisk, NewVersion, Shelf, Store, StoreError,
+    StoredMigration, read_bytes,
 };
 
 const SMALL: &str = "ADD TABLE \"t\"\n  DUMP-NAME \"t\"\n\nADD FIELD \"f\" OF \"t\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  ORDER 10\n\nADD SEQUENCE \"s\"\n  INITIAL 0\n  INCREMENT 1\n\n";
@@ -131,29 +132,78 @@ fn seen_in(bytes: &[u8]) -> Result<Seen, StoreError> {
     seen(&mut store)
 }
 
+/// Bytes that the test can still read after the store that held them is gone.
+#[derive(Clone, Default)]
+struct SharedDisk(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Disk for SharedDisk {
+    fn size(&self) -> u64 {
+        self.0.lock().must("the bytes").len() as u64
+    }
+
+    fn read_at(&mut self, at: u64, bytes: &mut [u8]) -> Result<(), StoreError> {
+        MemoryDisk::new(self.0.lock().must("the bytes").clone()).read_at(at, bytes)
+    }
+
+    fn append(&mut self, bytes: &[u8]) -> Result<(), StoreError> {
+        self.0.lock().must("the bytes").extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn sync(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    fn truncate(&mut self, len: u64) -> Result<(), StoreError> {
+        let len = usize::try_from(len).must("a small file");
+        self.0.lock().must("the bytes").truncate(len);
+        Ok(())
+    }
+
+    fn replace(&mut self, bytes: &[u8]) -> Result<(), StoreError> {
+        bytes.clone_into(&mut self.0.lock().must("the bytes"));
+        Ok(())
+    }
+
+    fn lock(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
 #[test]
-fn a_damaged_byte_is_found_or_cut_with_the_last_write() {
+fn every_damaged_byte_of_a_record_is_found_and_kept() {
     let bytes = every_kind();
     let whole = seen_in(&bytes).must("the file opens");
     assert_eq!(whole.measurements, 2);
-    let before_last = Seen {
-        measurements: 1,
-        ..seen_in(&bytes).must("the file opens")
-    };
-    let mut found = 0;
-    for at in 0..bytes.len() {
+    for at in 16..bytes.len() {
         let mut damaged = bytes.clone();
         damaged[at] ^= 0x20;
-        match seen_in(&damaged) {
-            Err(_) => found += 1,
-            Ok(seen) => assert!(
-                seen == whole || seen == before_last,
-                "byte {at} of {} gives {seen:?}",
-                bytes.len()
-            ),
-        }
+        let disk = SharedDisk::default();
+        disk.0.lock().must("the bytes").clone_from(&damaged);
+        let opened = FileStore::open(Box::new(disk.clone()), Limits::default());
+        assert!(
+            matches!(opened, Err(StoreError::Damaged(_))),
+            "byte {at} of {} gives {:?}",
+            bytes.len(),
+            opened.map(|_| ())
+        );
+        assert!(
+            *disk.0.lock().must("the bytes") == damaged,
+            "byte {at}: the bytes changed"
+        );
     }
-    assert!(found > bytes.len() / 2, "{found} of {} found", bytes.len());
+}
+
+#[test]
+fn a_damaged_last_record_names_its_place() {
+    let bytes = every_kind();
+    let mut damaged = bytes.clone();
+    let last = damaged.len() - 3;
+    damaged[last] ^= 1;
+    let Err(StoreError::Damaged(message)) = read_bytes(&damaged).map(|_| ()) else {
+        panic!("the damage was not found")
+    };
+    assert!(message.contains("at byte"), "{message}");
 }
 
 #[test]

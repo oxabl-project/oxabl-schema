@@ -1,4 +1,5 @@
-//! Random work on a simulated disk that crashes, against a plain model.
+//! Random work on a simulated disk that crashes, fills up and fails to sync, against a plain
+//! model.
 //!
 //! `OXS_SEED` runs one seed, `OXS_SEEDS` sets how many, `OXS_STEPS` how long each runs.
 
@@ -49,7 +50,20 @@ struct Platter {
     durable: Vec<u8>,
     crash_in: Option<u32>,
     crashed: bool,
+    /// The write that fails while the program goes on, as on a full disk.
+    fault_in: Option<u32>,
+    faulted: bool,
     rng: Rng,
+}
+
+/// What a write meets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Nothing,
+    /// The program ends here; `true` when the write reached the disk first.
+    Crash(bool),
+    /// The write fails and the program goes on.
+    Fault,
 }
 
 #[derive(Clone)]
@@ -62,6 +76,8 @@ impl SimDisk {
             durable: bytes,
             crash_in: None,
             crashed: false,
+            fault_in: None,
+            faulted: false,
             rng: Rng(seed),
         })))
     }
@@ -78,7 +94,19 @@ impl SimDisk {
         self.platter().crashed
     }
 
-    /// The bytes that a crash leaves: what was synced, then a torn part of the rest.
+    fn arm_fault(&self, writes: u32) {
+        self.platter().fault_in = Some(writes);
+    }
+
+    /// Whether a fault came since the last call.
+    fn take_fault(&self) -> bool {
+        let mut platter = self.platter();
+        platter.fault_in = None;
+        std::mem::take(&mut platter.faulted)
+    }
+
+    /// The bytes that a crash leaves: what was synced, then a torn part of the rest,
+    /// whose last record may hold garbage where its bytes did not reach the disk.
     fn survivor(&self) -> Vec<u8> {
         let mut platter = self.platter();
         let mut bytes = platter.durable.clone();
@@ -86,37 +114,81 @@ impl SimDisk {
             let extra = platter.data[platter.durable.len()..].to_vec();
             let keep = platter.rng.below(extra.len() + 1);
             bytes.extend_from_slice(&extra[..keep]);
-            if keep > 0 && platter.rng.chance(30) {
-                let garbled = platter.rng.below(keep.min(16)) + 1;
+            let torn = torn_payload(&extra, keep);
+            if let Some(torn) = torn.clone().filter(|_| platter.rng.chance(30)) {
+                let start = platter.durable.len() + torn.start;
+                let garbled = platter.rng.below((torn.end - torn.start).min(16)) + 1;
                 let len = bytes.len();
-                for byte in &mut bytes[len - garbled..] {
+                for byte in &mut bytes[(len - garbled).max(start)..] {
                     *byte = u8::try_from(platter.rng.below(256)).must("a byte");
                 }
+            }
+            if let Some(end) = unwritten_end(&extra, torn).filter(|_| platter.rng.chance(30)) {
+                bytes.resize(platter.durable.len() + end, 0);
             }
         }
         bytes
     }
 
-    /// Counts a write. `Some(survives)` when this write crashes.
-    fn write(&self) -> Result<Option<bool>, StoreError> {
+    /// Counts a write and says what it meets.
+    fn write(&self) -> Result<Hit, StoreError> {
         let mut platter = self.platter();
         if platter.crashed {
             return Err(crash());
+        }
+        match platter.fault_in {
+            Some(1) => {
+                platter.fault_in = None;
+                platter.faulted = true;
+                return Ok(Hit::Fault);
+            }
+            Some(left) => platter.fault_in = Some(left - 1),
+            None => {}
         }
         match platter.crash_in {
             Some(1) => {
                 platter.crashed = true;
                 platter.crash_in = None;
                 let survives = platter.rng.chance(50);
-                Ok(Some(survives))
+                Ok(Hit::Crash(survives))
             }
             Some(left) => {
                 platter.crash_in = Some(left - 1);
-                Ok(None)
+                Ok(Hit::Nothing)
             }
-            None => Ok(None),
+            None => Ok(Hit::Nothing),
         }
     }
+}
+
+/// The bytes of the payload of the record that a cut at `keep` tears, in bytes
+/// that hold whole records.
+fn torn_payload(records: &[u8], keep: usize) -> Option<std::ops::Range<usize>> {
+    let mut at = 0;
+    while at + 25 <= records.len() {
+        let len = u32::from_le_bytes(records[at..at + 4].try_into().must("four bytes"));
+        let end = at + 25 + len as usize;
+        if end > keep {
+            return (at + 25 < keep).then_some(at + 25..keep);
+        }
+        at = end;
+    }
+    None
+}
+
+/// The end of the record whose payload a cut tore, when the size of the file
+/// may have reached the disk before its last bytes: the rest reads as zeros, at
+/// least 16 of them or the whole payload.
+fn unwritten_end(records: &[u8], torn: Option<std::ops::Range<usize>>) -> Option<usize> {
+    let torn = torn?;
+    let at = torn.start - 25;
+    let len = u32::from_le_bytes(records[at..at + 4].try_into().must("four bytes")) as usize;
+    let end = torn.start + len;
+    (end - torn.end >= 16.min(len)).then_some(end)
+}
+
+fn full() -> StoreError {
+    StoreError::Io("The disk is full.".to_string())
 }
 
 fn crash() -> StoreError {
@@ -137,45 +209,68 @@ impl Disk for SimDisk {
     }
 
     fn append(&mut self, bytes: &[u8]) -> Result<(), StoreError> {
-        let crashed = self.write()?;
+        let hit = self.write()?;
         let mut platter = self.platter();
-        let Some(_) = crashed else {
+        if hit == Hit::Nothing {
             platter.data.extend_from_slice(bytes);
             return Ok(());
-        };
+        }
         let keep = platter.rng.below(bytes.len() + 1);
         platter.data.extend_from_slice(&bytes[..keep]);
-        Err(crash())
+        Err(if hit == Hit::Fault { full() } else { crash() })
     }
 
     fn sync(&mut self) -> Result<(), StoreError> {
-        let crashed = self.write()?;
+        let hit = self.write()?;
         let mut platter = self.platter();
-        if crashed != Some(false) {
-            platter.durable = platter.data.clone();
+        match hit {
+            Hit::Nothing => {
+                platter.durable = platter.data.clone();
+                Ok(())
+            }
+            Hit::Crash(true) => {
+                platter.durable = platter.data.clone();
+                Err(crash())
+            }
+            Hit::Crash(false) => Err(crash()),
+            Hit::Fault => Err(StoreError::Io("The disk did not keep the bytes.".into())),
         }
-        crashed.map_or(Ok(()), |_| Err(crash()))
     }
 
     fn truncate(&mut self, len: u64) -> Result<(), StoreError> {
-        let crashed = self.write()?;
+        let hit = self.write()?;
         let mut platter = self.platter();
         let len = usize::try_from(len).must("a small file");
-        platter.data.truncate(len);
-        if crashed == Some(true) {
-            platter.durable.truncate(len);
+        match hit {
+            Hit::Fault => return Err(full()),
+            Hit::Crash(true) => platter.durable.truncate(len),
+            Hit::Crash(false) | Hit::Nothing => {}
         }
-        crashed.map_or(Ok(()), |_| Err(crash()))
+        platter.data.truncate(len);
+        match hit {
+            Hit::Nothing => Ok(()),
+            _ => Err(crash()),
+        }
     }
 
+    /// A fault fails before or after the new file takes the place of the old one.
     fn replace(&mut self, bytes: &[u8]) -> Result<(), StoreError> {
-        let crashed = self.write()?;
+        let hit = self.write()?;
         let mut platter = self.platter();
-        if crashed != Some(false) {
+        let swapped = match hit {
+            Hit::Nothing | Hit::Crash(true) => true,
+            Hit::Crash(false) => false,
+            Hit::Fault => platter.rng.chance(50),
+        };
+        if swapped {
             platter.data = bytes.to_vec();
             platter.durable = bytes.to_vec();
         }
-        crashed.map_or(Ok(()), |_| Err(crash()))
+        match hit {
+            Hit::Nothing => Ok(()),
+            Hit::Fault => Err(full()),
+            Hit::Crash(_) => Err(crash()),
+        }
     }
 
     fn lock(&mut self) -> Result<(), StoreError> {
@@ -470,12 +565,18 @@ fn step(
     apply(&mut after, &op);
     if rng.chance(15) {
         disk.arm(u32::try_from(rng.below(4)).must("small") + 1);
+    } else if rng.chance(15) {
+        disk.arm_fault(u32::try_from(rng.below(4)).must("small") + 1);
     }
     let result = run(store, &op);
     if !disk.crashed() {
         disk.platter().crash_in = None;
-        result.map_err(|e| format!("{} failed: {e}", name(&op)))?;
-        *model = after;
+        let faulted = disk.take_fault();
+        match result {
+            Ok(()) => *model = after,
+            Err(_) if faulted => {}
+            Err(e) => return Err(format!("{} failed: {e}", name(&op))),
+        }
         return check(store, model);
     }
     let (next_disk, mut next_store) = reopen(disk, rng)?;
@@ -489,20 +590,13 @@ fn step(
     Ok(())
 }
 
-/// Flips a bit before the last record; the open must name the damage.
+/// Flips a bit of a record, the last one too; the open must name the damage.
 fn check_damage(rng: &mut Rng, bytes: &[u8]) -> Result<(), String> {
-    let mut starts = Vec::new();
-    let mut at = 16;
-    while at + 25 <= bytes.len() {
-        starts.push(at);
-        let len = u32::from_le_bytes(bytes[at..at + 4].try_into().must("four bytes"));
-        at += 25 + len as usize;
-    }
-    let Some(last) = starts.last().copied().filter(|last| *last > 16) else {
+    if bytes.len() <= 16 {
         return Ok(());
-    };
+    }
     let mut damaged = bytes.to_vec();
-    let at = 16 + rng.below(last - 16);
+    let at = 16 + rng.below(bytes.len() - 16);
     damaged[at] ^= 1 << rng.below(8);
     match FileStore::open(Box::new(SimDisk::new(damaged, 0)), LIMITS) {
         Err(StoreError::Damaged(_)) => Ok(()),

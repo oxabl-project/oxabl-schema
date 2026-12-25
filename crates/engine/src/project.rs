@@ -3,10 +3,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use oxabl_schema_api::{Event, Failure, FailureKind, Origin, Project, Reply, VersionId};
-use oxabl_schema_image::Image;
+use oxabl_schema_image::{Image, not_kept_sentence};
 use oxabl_schema_store::{NewVersion, Store, StoreError};
 
-use crate::schema::{Answer, SchemaSide, Work, storage};
+use crate::schema::{Answer, Miss, SchemaSide, Work, storage};
+
+/// Whether the working copy could be saved.
+#[derive(Debug, Default)]
+pub struct Saving {
+    /// Why the last save failed.
+    pub failed: Option<String>,
+    /// The working copy that the person may close without saving.
+    pub agreed: Option<oxabl_schema_image::Digest>,
+    /// What the store repaired when it opened the file.
+    pub repaired: Option<String>,
+}
 
 /// The most bytes of a commit message or a tag.
 pub const MESSAGE_BYTES_MAX: usize = 4_096;
@@ -19,15 +30,38 @@ fn file_name(path: &str) -> String {
 }
 
 impl SchemaSide {
+    /// Makes a project, from a `.df` file when `df` names one. What the image does not keep of
+    /// the file is worked out while the first version is written.
     pub fn create(&mut self, path: &str, df: Option<&str>, events: &mut Vec<Event>) -> Answer {
         let first = match df {
-            Some(df) => Some((df, self.read_df(df)?.0)),
+            Some(df) => Some((df, self.load_df(df)?)),
             None => None,
         };
-        self.save_draft()?;
+        self.leave(events)?;
         self.work = None;
+        let loaded = first
+            .as_ref()
+            .map(|(_, (image, text))| (image, text.as_str()));
+        std::thread::scope(|scope| {
+            let note = loaded
+                .map(|(image, text)| scope.spawn(move || not_kept_sentence(&image.not_kept(text))));
+            let made = self.make(path, first.as_ref().map(|(df, (image, _))| (*df, image)));
+            let note = note.and_then(|note| note.join().ok().flatten());
+            made.map(|(store, work)| {
+                self.notes.loaded = note;
+                self.start(path, store, work, events)
+            })
+        })
+    }
+
+    /// A new project file, with a first version of `first` when it is given.
+    fn make(
+        &mut self,
+        path: &str,
+        first: Option<(&str, &Image)>,
+    ) -> Result<(Box<dyn Store>, Opened), Miss> {
         let mut store = self.shelf.create(Path::new(path)).map_err(storage)?;
-        let committed = match &first {
+        let committed = match first {
             Some((df, image)) => {
                 let (created_ms, author) = {
                     let world = self.shared.world();
@@ -46,7 +80,7 @@ impl SchemaSide {
         };
         let read = committed.and_then(|()| read_work(&mut *store));
         match read {
-            Ok(work) => Ok(self.start(path, store, work, events)),
+            Ok(work) => Ok((store, work)),
             Err(error) => {
                 let failure = storage(error);
                 match self.shelf.discard(Path::new(path), store) {
@@ -62,10 +96,11 @@ impl SchemaSide {
     }
 
     pub fn open(&mut self, path: &str, events: &mut Vec<Event>) -> Answer {
-        self.save_draft()?;
+        self.leave(events)?;
         self.work = None;
         let mut store = self.shelf.open(Path::new(path)).map_err(storage)?;
         let work = read_work(&mut *store).map_err(storage)?;
+        self.notes.loaded = None;
         Ok(self.start(path, store, work, events))
     }
 
@@ -76,6 +111,7 @@ impl SchemaSide {
         (head, head_image, draft): Opened,
         events: &mut Vec<Event>,
     ) -> Reply {
+        self.saving.repaired = store.repaired();
         self.work = Some(Work {
             path: PathBuf::from(path),
             store: Arc::new(Mutex::new(store)),
@@ -97,8 +133,9 @@ impl SchemaSide {
         if self.work.is_none() {
             return Ok(Reply::Done);
         }
-        self.save_draft()?;
+        self.leave(events)?;
         self.work = None;
+        self.notes.loaded = None;
         self.caches.history = None;
         self.changed(events);
         Ok(Reply::Done)
@@ -124,7 +161,68 @@ impl SchemaSide {
             table_count: count(tables),
             finding_count: count(finding_count),
             revision,
+            save_failed: self.saving.failed.clone(),
+            repaired: self.saving.repaired.clone(),
+            not_kept: self.notes.loaded.clone(),
         })
+    }
+
+    /// The person agrees to lose the working copy as it is now, if it cannot
+    /// be saved when the project closes.
+    pub fn give_up(&mut self) -> Reply {
+        if let Some(work) = self.work.as_ref() {
+            self.saving.agreed = Some(work.draft.digest());
+        }
+        Reply::Done
+    }
+
+    /// Saves the working copy before the project closes. When the save fails,
+    /// the close is refused with the reason, every time, until the person
+    /// gives the working copy up.
+    fn leave(&mut self, events: &mut Vec<Event>) -> Result<(), Failure> {
+        let Some(work) = self.work.as_ref() else {
+            return Ok(());
+        };
+        let digest = work.draft.digest();
+        match self.save_draft() {
+            Ok(()) => {
+                self.saved(Ok(()), events);
+                Ok(())
+            }
+            Err(_) if self.saving.agreed == Some(digest) => {
+                self.saving = Saving::default();
+                Ok(())
+            }
+            Err(failure) => {
+                let message = format!(
+                    "Your changes could not be saved. {} Export the working copy as a .df file first.",
+                    failure.message
+                );
+                self.saved(Err(failure), events);
+                Err(Failure::new(FailureKind::Storage, message))
+            }
+        }
+    }
+
+    /// Saves the working copy; on a failure the clients hear why, and the
+    /// caller tries again later.
+    pub fn autosave(&mut self, events: &mut Vec<Event>) -> bool {
+        let result = self.save_draft();
+        let saved = result.is_ok();
+        self.saved(result, events);
+        saved
+    }
+
+    /// Keeps whether the last save worked, and tells the clients when that changes.
+    pub fn saved(&mut self, result: Result<(), Failure>, events: &mut Vec<Event>) {
+        let failed = result.err().map(|failure| failure.message);
+        if failed.is_none() {
+            self.saving.agreed = None;
+        }
+        if failed != self.saving.failed {
+            self.saving.failed = failed;
+            self.changed(events);
+        }
     }
 
     pub fn commit(&mut self, message: &str, tag: Option<&str>, events: &mut Vec<Event>) -> Answer {
@@ -158,6 +256,7 @@ impl SchemaSide {
         work.head_image = work.draft.clone();
         work.origin = Origin::Edit;
         work.unsaved = false;
+        self.saved(Ok(()), events);
         self.changed(events);
         Ok(Reply::Committed(id))
     }

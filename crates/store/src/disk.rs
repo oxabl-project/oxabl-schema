@@ -1,8 +1,24 @@
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::StoreError;
+
+/// Windows can hold a file of a program for a moment after it ended.
+const LOCK_ATTEMPTS: u32 = 20;
+const LOCK_RETRY: Duration = Duration::from_millis(50);
+/// How often an open follows the path to a file that took the place of the one it locked.
+const REOPEN_ATTEMPTS: u32 = 8;
+/// How many names a cut change tries beside the project file.
+const ASIDE_NAMES_MAX: u32 = 64;
+
+/// On Windows the open is the lock: other programs may read the file, and may
+/// not write it. A lock of a range would keep a backup from reading it.
+#[cfg(windows)]
+const SHARE_READ_AND_DELETE: u32 = 0x1 | 0x4;
+#[cfg(windows)]
+const ERROR_SHARING_VIOLATION: i32 = 32;
 
 /// The file under a store, so that a simulated disk can stand in.
 pub trait Disk: Send {
@@ -14,7 +30,14 @@ pub trait Disk: Send {
     fn truncate(&mut self, len: u64) -> Result<(), StoreError>;
     /// Puts `bytes` in place of the whole file at once, durably.
     fn replace(&mut self, bytes: &[u8]) -> Result<(), StoreError>;
-    /// Keeps other processes out, or fails with [`StoreError::Locked`].
+    /// Copies the bytes from `at` to the end into a file beside this one, and
+    /// names it. A disk that has no place beside it keeps nothing.
+    fn set_aside(&mut self, at: u64) -> Result<Option<String>, StoreError> {
+        let _ = at;
+        Ok(None)
+    }
+    /// Keeps other processes from writing, or fails with [`StoreError::Locked`].
+    /// They may still read. A lock that this disk holds already stays.
     fn lock(&mut self) -> Result<(), StoreError>;
 }
 
@@ -24,6 +47,7 @@ pub struct FileDisk {
     file: File,
     path: PathBuf,
     len: u64,
+    locked: bool,
 }
 
 impl FileDisk {
@@ -31,41 +55,42 @@ impl FileDisk {
     ///
     /// [`StoreError::Io`] when the file is there already or cannot be made.
     pub fn create(path: &Path) -> Result<FileDisk, StoreError> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|error| match error.kind() {
-                ErrorKind::AlreadyExists => {
-                    StoreError::Io(format!("{} is already there.", path.display()))
-                }
-                _ => io_error("Could not make the project file", &error),
-            })?;
+        let mut options = options();
+        options.create_new(true);
+        let file = open_shared(&options, path).map_err(|error| match error {
+            Opened::Io(error) if error.kind() == ErrorKind::AlreadyExists => {
+                StoreError::Io(format!("{} is already there.", path.display()))
+            }
+            Opened::Io(error) => io_error("Could not make the project file", &error),
+            Opened::Locked => StoreError::Locked,
+        })?;
         sync_directory(path)?;
         Ok(FileDisk {
             file,
             path: path.to_path_buf(),
             len: 0,
+            locked: false,
         })
     }
 
     /// # Errors
     ///
-    /// [`StoreError::Io`] when the file is not there or cannot be written.
+    /// [`StoreError::Io`] when the file is not there or cannot be written, and
+    /// [`StoreError::Locked`] when another program on Windows has it open.
     pub fn open(path: &Path) -> Result<FileDisk, StoreError> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)
-            .map_err(|error| match error.kind() {
-                ErrorKind::NotFound => StoreError::Io(format!("{} is not there.", path.display())),
-                ErrorKind::PermissionDenied => StoreError::Io(format!(
+        let file = open_shared(&options(), path).map_err(|error| match error {
+            Opened::Io(error) if error.kind() == ErrorKind::NotFound => {
+                StoreError::Io(format!("{} is not there.", path.display()))
+            }
+            Opened::Io(error) if error.kind() == ErrorKind::PermissionDenied => {
+                StoreError::Io(format!(
                     "{} cannot be written. Check that you may change it.",
                     path.display()
-                )),
-                _ => io_error("Could not open the project file", &error),
-            })?;
+                ))
+            }
+            Opened::Io(error) => io_error("Could not open the project file", &error),
+            Opened::Locked => StoreError::Locked,
+        })?;
         let len = file
             .metadata()
             .map_err(|error| io_error("Could not read the project file", &error))?
@@ -74,6 +99,7 @@ impl FileDisk {
             file,
             path: path.to_path_buf(),
             len,
+            locked: false,
         })
     }
 
@@ -85,13 +111,13 @@ impl FileDisk {
 
     fn write_temporary(&self, bytes: &[u8]) -> Result<File, StoreError> {
         let failed = |error: std::io::Error| io_error("Could not compact the project file", &error);
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(self.temporary_path())
-            .map_err(failed)?;
+        let mut options = options();
+        options.create(true).truncate(true);
+        let mut file =
+            open_shared(&options, &self.temporary_path()).map_err(|error| match error {
+                Opened::Io(error) => failed(error),
+                Opened::Locked => StoreError::Locked,
+            })?;
         lock(&file)?;
         file.write_all(bytes).map_err(failed)?;
         file.sync_all().map_err(failed)?;
@@ -133,17 +159,103 @@ impl Disk for FileDisk {
     }
 
     fn replace(&mut self, bytes: &[u8]) -> Result<(), StoreError> {
-        let file = self.write_temporary(bytes)?;
+        let file = match self.write_temporary(bytes) {
+            Ok(file) => file,
+            Err(error) => {
+                std::fs::remove_file(self.temporary_path()).ok();
+                return Err(error);
+            }
+        };
         std::fs::rename(self.temporary_path(), &self.path)
             .map_err(|error| io_error("Could not compact the project file", &error))?;
-        sync_directory(&self.path)?;
         self.file = file;
+        self.locked = true;
         self.len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        Ok(())
+        sync_directory(&self.path)
+    }
+
+    fn set_aside(&mut self, at: u64) -> Result<Option<String>, StoreError> {
+        let mut bytes = vec![0; usize::try_from(self.len.saturating_sub(at)).unwrap_or(0)];
+        self.read_at(at, &mut bytes)?;
+        let (path, mut file) = self.new_aside(at)?;
+        if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+            drop(file);
+            std::fs::remove_file(&path).ok();
+            return Err(not_kept(&error));
+        }
+        sync_directory(&path)?;
+        Ok(Some(path.display().to_string()))
     }
 
     fn lock(&mut self) -> Result<(), StoreError> {
-        lock(&self.file)?;
+        if self.locked {
+            return Ok(());
+        }
+        for _ in 0..REOPEN_ATTEMPTS {
+            lock(&self.file)?;
+            if self.names_file()? {
+                self.locked = true;
+                self.len = self
+                    .file
+                    .metadata()
+                    .map_err(|error| io_error("Could not read the project file", &error))?
+                    .len();
+                return self.remove_temporary();
+            }
+            let again = FileDisk::open(&self.path)?;
+            self.file = again.file;
+        }
+        Err(StoreError::Locked)
+    }
+}
+
+impl FileDisk {
+    /// Makes a file beside this one under a name that no file has yet.
+    fn new_aside(&self, at: u64) -> Result<(PathBuf, File), StoreError> {
+        for attempt in 0..ASIDE_NAMES_MAX {
+            let mut name = self.path.file_name().unwrap_or_default().to_os_string();
+            name.push(format!(".cut-at-{at}"));
+            if attempt > 0 {
+                name.push(format!("-{attempt}"));
+            }
+            let path = self.path.with_file_name(name);
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => return Ok((path, file)),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(not_kept(&error)),
+            }
+        }
+        Err(StoreError::Io(format!(
+            "The last change in the project file was not written whole, and the app could not keep its bytes: {ASIDE_NAMES_MAX} files named {}.cut-at-{at} are there already. Move them out of the folder, then open the project again. The project file was not changed.",
+            self.path.file_name().unwrap_or_default().to_string_lossy()
+        )))
+    }
+
+    /// Whether the path still names the file that this disk holds: another
+    /// program may have put a new file in its place before the lock.
+    #[cfg(unix)]
+    fn names_file(&self) -> Result<bool, StoreError> {
+        use std::os::unix::fs::MetadataExt;
+        let failed = |error: std::io::Error| io_error("Could not read the project file", &error);
+        let held = self.file.metadata().map_err(failed)?;
+        match std::fs::metadata(&self.path) {
+            Ok(named) => Ok(named.dev() == held.dev() && named.ino() == held.ino()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Err(StoreError::Io(format!(
+                "{} is not there.",
+                self.path.display()
+            ))),
+            Err(error) => Err(failed(error)),
+        }
+    }
+
+    /// No other program can open the file for writing while this disk has it
+    /// open, so none can have put a new one in its place.
+    #[cfg(not(unix))]
+    fn names_file(&self) -> Result<bool, StoreError> {
+        Ok(true)
+    }
+
+    fn remove_temporary(&self) -> Result<(), StoreError> {
         match std::fs::remove_file(self.temporary_path()) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(io_error(
                 "Could not remove an unfinished compaction",
@@ -208,14 +320,67 @@ fn short() -> StoreError {
     StoreError::Io("The project file ends too soon.".to_string())
 }
 
-fn lock(file: &File) -> Result<(), StoreError> {
-    match file.try_lock() {
-        Ok(()) => Ok(()),
-        Err(std::fs::TryLockError::WouldBlock) => Err(StoreError::Locked),
-        Err(std::fs::TryLockError::Error(error)) => {
-            Err(io_error("Could not lock the project file", &error))
+fn options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(SHARE_READ_AND_DELETE);
+    }
+    options
+}
+
+enum Opened {
+    Io(std::io::Error),
+    Locked,
+}
+
+/// Opens a file, and waits a moment for another program on Windows to let it go.
+fn open_shared(options: &OpenOptions, path: &Path) -> Result<File, Opened> {
+    for attempt in 0..LOCK_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(LOCK_RETRY);
+        }
+        match options.open(path) {
+            Ok(file) => return Ok(file),
+            Err(error) if shared_elsewhere(&error) => {}
+            Err(error) => return Err(Opened::Io(error)),
         }
     }
+    Err(Opened::Locked)
+}
+
+#[cfg(windows)]
+fn shared_elsewhere(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+}
+
+#[cfg(not(windows))]
+fn shared_elsewhere(_error: &std::io::Error) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn lock(file: &File) -> Result<(), StoreError> {
+    for attempt in 0..LOCK_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(LOCK_RETRY);
+        }
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) => {}
+            Err(std::fs::TryLockError::Error(error)) => {
+                return Err(io_error("Could not lock the project file", &error));
+            }
+        }
+    }
+    Err(StoreError::Locked)
+}
+
+#[cfg(windows)]
+fn lock(_file: &File) -> Result<(), StoreError> {
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -232,6 +397,12 @@ fn sync_directory(path: &Path) -> Result<(), StoreError> {
 #[cfg(not(unix))]
 fn sync_directory(_path: &Path) -> Result<(), StoreError> {
     Ok(())
+}
+
+fn not_kept(error: &std::io::Error) -> StoreError {
+    StoreError::Io(format!(
+        "The last change in the project file was not written whole, and the app could not keep its bytes beside the file: {error}. Free some disk space, or allow new files in the folder, then open the project again. The project file was not changed."
+    ))
 }
 
 fn io_error(what: &str, error: &std::io::Error) -> StoreError {

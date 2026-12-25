@@ -81,10 +81,12 @@ fn sequences(evidence: &Evidence<'_>, history: &[Telemetry]) -> Vec<Forecast> {
             continue;
         }
         let feeds_integer = fed.iter().any(|feed| std::ptr::eq(feed.sequence, sequence));
-        let limit = sequence
-            .max_val
-            .or(feeds_integer.then_some(i64::from(i32::MAX)))
-            .and_then(|limit| u64::try_from(limit).ok());
+        let integer_limit = feeds_integer.then_some(i64::from(i32::MAX));
+        let limit = match (sequence.max_val, integer_limit) {
+            (Some(max), Some(integer)) => Some(max.min(integer)),
+            (max, integer) => max.or(integer),
+        }
+        .and_then(|limit| u64::try_from(limit).ok());
         let series: Series = history
             .iter()
             .filter_map(|sample| {

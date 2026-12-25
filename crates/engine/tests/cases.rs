@@ -294,6 +294,22 @@ fn one_case(place: &Place, name: &str) -> Result<(), String> {
     result
 }
 
+fn for_person(simulation: &Simulation) -> bool {
+    simulation.steps.iter().any(|step| {
+        step.message
+            .as_deref()
+            .is_some_and(|m| m.starts_with("For you to do"))
+    })
+}
+
+/// A step for a person that nobody did stops the next apply again.
+fn stops_again(again: &Simulation) -> Result<(), String> {
+    if again.passed || !for_person(again) {
+        return Err(format!("a step for a person counted as done: {again:?}"));
+    }
+    Ok(())
+}
+
 fn served(client: &Client, connection: Connection) -> Result<(), String> {
     call(client, Command::SaveConnection { connection })?;
     call(
@@ -305,6 +321,7 @@ fn served(client: &Client, connection: Connection) -> Result<(), String> {
     let apply = |version: u32| Command::ApplyMigration {
         version: VersionId(version),
         confirm: "served".into(),
+        script_ran: None,
     };
     let first = simulation(call(client, apply(1))?)?;
     if !first.passed {
@@ -323,15 +340,10 @@ fn served(client: &Client, connection: Connection) -> Result<(), String> {
         client,
         Command::SimulateMigration {
             version: VersionId(2),
+            run_scripts: false,
+            scripts: None,
         },
     )?)?;
-    let for_person = |s: &Simulation| {
-        s.steps.iter().any(|step| {
-            step.message
-                .as_deref()
-                .is_some_and(|m| m.starts_with("For you to do"))
-        })
-    };
     if !simulated.passed && !for_person(&simulated) {
         return Err(format!("the simulation: {simulated:?}"));
     }
@@ -341,7 +353,8 @@ fn served(client: &Client, connection: Connection) -> Result<(), String> {
             "  stops for a person: {:?}",
             applied.steps.last().and_then(|s| s.message.clone())
         );
-        return Ok(());
+        let again = simulation(call(client, apply(2))?)?;
+        return stops_again(&again);
     }
     if !applied.passed {
         return Err(format!("version 2: {applied:?}"));

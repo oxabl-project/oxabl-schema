@@ -21,20 +21,38 @@ jobs:
     name: Plan
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      checks: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-rust
       - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           version=$(cargo xtask version --print)
           release=true
           if git rev-parse --quiet --verify "refs/tags/v$version" >/dev/null; then release=false; fi
+          if [[ $release == true ]]; then
+            if [[ $GITHUB_REF != refs/heads/master ]]; then
+              echo "::error::A release is made from master only, not from $GITHUB_REF."
+              exit 1
+            fi
+            passed=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/check-runs?check_name=CI&per_page=100" \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")] | length')
+            if [[ $passed -lt 1 ]]; then
+              echo "::error::The check CI did not pass on $GITHUB_SHA."
+              exit 1
+            fi
+          fi
           echo "version $version, release $release"
           {
             echo "version=$version"
@@ -51,7 +69,7 @@ jobs:
           cargo xtask changelog "$VERSION" >notes.md
           cat notes.md
       - if: steps.version.outputs.release == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: notes
           path: notes.md
@@ -67,13 +85,13 @@ jobs:
     # A fat-LTO build of the window program.
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: ./.github/actions/setup-rust
         with:
           linux-packages: "true"
       - run: cargo xtask package --deb --out dist
       - run: ls -la dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux
           path: |
@@ -90,13 +108,13 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: ./.github/actions/setup-rust
       - run: cargo xtask package --out dist
         shell: bash
       - run: ls -la dist
         shell: bash
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows
           path: |
@@ -115,7 +133,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true

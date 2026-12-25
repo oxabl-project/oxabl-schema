@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::answer;
 use crate::protocol::{self, Call};
+use crate::scope;
 use crate::tools::Args;
 
 /// The most tables of one call of `table`.
@@ -19,6 +20,37 @@ pub fn adjust(tool: &str, args: &Args<'_>, data: &mut Value) -> Result<(), Strin
             if !include_df(args)? {
                 drop_df(data);
             }
+            Ok(())
+        }
+        "find" => {
+            for hit in data.as_array_mut().into_iter().flatten() {
+                if let Some(fields) = hit.as_object_mut() {
+                    fields.remove("ranges");
+                }
+            }
+            Ok(())
+        }
+        "connections" => {
+            for connection in data.as_array_mut().into_iter().flatten() {
+                if let Some(fields) = connection.as_object_mut() {
+                    fields.retain(|key, _| key == "name" || key == "access");
+                }
+            }
+            Ok(())
+        }
+        "project" if data.is_null() => {
+            *data = json!({
+                "open": false,
+                "message": "No project is open. Ask the person to open one, or use open_project or create_project."
+            });
+            Ok(())
+        }
+        "compare" => {
+            changes(&mut data["objects"]);
+            Ok(())
+        }
+        "plan_migration" | "migration" => {
+            sections(data);
             Ok(())
         }
         "findings" => findings(args, data),
@@ -47,10 +79,13 @@ pub fn tables(call: &Call<'_>, args: &Args<'_>, offset: usize) -> Option<Value> 
     };
     let mut tables = Vec::with_capacity(names.len());
     for name in names {
-        let command = Command::Table {
+        let mut command = Command::Table {
             version: version.clone(),
             name: name.clone(),
         };
+        if let Err(message) = scope::check(call, &mut command)? {
+            return Some(answer::error("not_allowed", &message));
+        }
         let mut data = match protocol::run(call, command)? {
             Ok(reply) => answer::data(&reply).unwrap_or(Value::Null),
             Err(failure) => json!({ "name": name, "error": failure.message }),
@@ -60,12 +95,7 @@ pub fn tables(call: &Call<'_>, args: &Args<'_>, offset: usize) -> Option<Value> 
         }
         tables.push(data);
     }
-    Some(answer::shaped(
-        Value::Array(tables),
-        Some(""),
-        offset,
-        false,
-    ))
+    Some(answer::shaped(Value::Array(tables), Some(""), offset, true))
 }
 
 fn include_df(args: &Args<'_>) -> Result<bool, String> {
@@ -169,4 +199,34 @@ fn history(args: &Args<'_>, data: &mut Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// An object that was added or removed keeps its whole `.df` text. A changed one lists what
+/// changed, so its two texts only repeat that.
+fn changes(objects: &mut Value) {
+    for object in objects.as_array_mut().into_iter().flatten() {
+        let Some(fields) = object.as_object_mut() else {
+            continue;
+        };
+        let kind = fields.get("kind").and_then(Value::as_str).unwrap_or("");
+        if !matches!(kind, "added" | "removed") {
+            fields.remove("new_df");
+            fields.remove("old_df");
+        }
+        if let Some(members) = fields.get_mut("members") {
+            changes(members);
+        }
+    }
+}
+
+/// The text of each section is in `up`. A section keeps its kind and its size.
+fn sections(plan: &mut Value) {
+    for section in plan["sections"].as_array_mut().into_iter().flatten() {
+        let Some(fields) = section.as_object_mut() else {
+            continue;
+        };
+        if let Some(Value::String(text)) = fields.remove("df") {
+            fields.insert("lines".into(), json!(text.lines().count()));
+        }
+    }
 }

@@ -5,7 +5,7 @@ use oxabl_schema_api::Command;
 use oxabl_schema_engine::synthetic::{MemoryWorld, Rng, memory_parts, schema_df};
 use oxabl_schema_engine::{Client, MemoryShelf};
 use oxabl_schema_mcp::{
-    ANSWER_BYTES_MAX, Endpoint, LEFT_OUT, Permissions, ServerOptions, tool_names,
+    ANSWER_BYTES_MAX, Endpoint, LEFT_OUT, Permissions, SHARED_TOOLS, ServerOptions, tool_names,
 };
 use serde_json::{Value, json};
 
@@ -53,10 +53,16 @@ fn every_command_has_a_tool_or_is_left_out_on_purpose() {
             "{left} is not a command"
         );
     }
-    let tools_with_a_command = tool_names().len() - 1;
+    let tools_with_a_command = tool_names().len() - 2;
+    for shared in SHARED_TOOLS {
+        assert!(
+            names.iter().any(|name| name == shared),
+            "{shared} is not a command"
+        );
+    }
     assert_eq!(
         names.len(),
-        tools_with_a_command + LEFT_OUT.len(),
+        tools_with_a_command + LEFT_OUT.len() + SHARED_TOOLS.len(),
         "{names:?}"
     );
 }
@@ -80,6 +86,7 @@ fn endpoint() -> Endpoint {
             edit: true,
             database: true,
             rows: true,
+            programs: true,
         },
     };
     match Endpoint::new(client, options) {
@@ -201,4 +208,79 @@ fn random_calls_of_every_tool_stay_within_the_bound() {
         errors += u64::from(result["isError"] == true);
     }
     assert!(errors < CALLS, "some calls work");
+}
+
+fn call_tool(endpoint: &Endpoint, name: &str, arguments: &Value) -> Value {
+    let answer = ask(
+        endpoint,
+        "tools/call",
+        &json!({ "name": name, "arguments": arguments }),
+    );
+    assert_eq!(answer["result"]["isError"], false, "{name}: {answer}");
+    answer["result"]["structuredContent"].clone()
+}
+
+#[test]
+fn a_saved_script_is_generated_only_when_the_app_wrote_its_text() {
+    let cases = concat!(env!("CARGO_MANIFEST_DIR"), "/../migrate/tests/cases/");
+    let read = |name: &str| match std::fs::read(format!("{cases}{name}")) {
+        Ok(bytes) => bytes,
+        Err(error) => panic!("{name}: {error}"),
+    };
+    let world = MemoryWorld::new();
+    world.put("base.df", &read("base.df"));
+    world.put("next.df", &read("type-change.df"));
+    let shelf = MemoryShelf::new();
+    let client = Client::start(memory_parts(&world, &shelf));
+    let commands = [
+        Command::CreateProject {
+            path: "shop.oxs".into(),
+            df: Some("base.df".into()),
+        },
+        Command::ImportDf {
+            path: "next.df".into(),
+        },
+        Command::Commit {
+            message: "next".into(),
+            tag: None,
+        },
+    ];
+    for command in commands {
+        if let Err(failure) = client.call(command) {
+            panic!("{failure}");
+        }
+    }
+    let options = ServerOptions {
+        port: 7432,
+        token: TOKEN.into(),
+        permissions: Permissions {
+            edit: true,
+            database: false,
+            rows: false,
+            programs: false,
+        },
+    };
+    let endpoint = match Endpoint::new(client, options) {
+        Ok(endpoint) => endpoint,
+        Err(error) => panic!("the endpoint: {error}"),
+    };
+    let scripts = |endpoint: &Endpoint| {
+        let planned = call_tool(endpoint, "migration", &json!({ "version": 2 }));
+        planned["result"]["scripts"].clone()
+    };
+    let mut script = scripts(&endpoint)[0].clone();
+    assert_eq!(script["generated"], true, "{script}");
+    let abl = script["abl"].as_str().unwrap_or_default().to_string();
+    let mut edited = script.clone();
+    edited["abl"] = json!(abl.replace("STRING(bWrite.Price)", "STRING(bWrite.Price * 2)"));
+    let saved = json!({ "version": 2, "scripts": [edited] });
+    call_tool(&endpoint, "save_migration", &saved);
+    assert_eq!(scripts(&endpoint)[0]["generated"], false);
+    script["generated"] = json!(false);
+    call_tool(
+        &endpoint,
+        "save_migration",
+        &json!({ "version": 2, "scripts": [script] }),
+    );
+    assert_eq!(scripts(&endpoint)[0]["generated"], true);
 }

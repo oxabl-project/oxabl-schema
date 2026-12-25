@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ElementId, Entity, SharedString, TestAppContext, Window,
     base::Root, px, size,
 };
-use oxabl_schema_api::{Command, ConnectionState, Reply};
+use oxabl_schema_api::{Command, Connection, ConnectionState, Reply, RowQuery};
 use oxabl_schema_app::{Options, Shell, theme};
 use oxabl_schema_engine::synthetic::MemoryWorld;
 use oxabl_schema_engine::{Client, MemoryShelf, Parts};
@@ -41,12 +41,51 @@ fn fixture(name: &str) -> String {
 
 /// The command that starts this program as the fake, as a person types it.
 fn fake_command() -> String {
+    fake_words(&[]).join(" ")
+}
+
+/// The words that start this program as the fake of the shop, with `extra` words for the fake.
+fn fake_words(extra: &[&str]) -> Vec<String> {
     let exe = std::env::current_exe().unwrap_or_else(|error| panic!("the test program: {error}"));
-    let args = ["--df", &fixture("shop.df"), "-p", "{program}"].join(SEPARATOR);
-    format!(
-        "{} fake_avm --exact --nocapture {FAKE}{args}",
-        exe.display()
-    )
+    let (shop, rows) = (fixture("shop.df"), fixture("shop.rows"));
+    let mut args = vec!["--df", &shop, "--rows", &rows];
+    args.extend(extra);
+    args.extend(["-p", "{program}"]);
+    vec![
+        exe.display().to_string(),
+        "fake_avm".into(),
+        "--exact".into(),
+        "--nocapture".into(),
+        format!("{FAKE}{}", args.join(SEPARATOR)),
+    ]
+}
+
+fn save(client: &Client, name: &str, command: Vec<String>) {
+    let connection = Connection {
+        name: name.into(),
+        command,
+        ..Connection::default()
+    };
+    assert_eq!(
+        client.call(Command::SaveConnection { connection }),
+        Ok(Reply::Done)
+    );
+}
+
+fn connect_from_settings(cx: &mut TestAppContext, handle: AnyWindowHandle, row: u64) {
+    act(cx, handle, |window, cx| {
+        window.click(
+            ElementId::NamedInteger("connection-connect".into(), row),
+            cx,
+        );
+    });
+}
+
+fn row_detail(window: &Window, row: u64) -> String {
+    window
+        .try_find(ElementId::NamedInteger("connection-detail".into(), row))
+        .and_then(|e| e.label().map(str::to_string))
+        .unwrap_or_default()
 }
 
 fn folder(test: &str) -> PathBuf {
@@ -61,6 +100,16 @@ fn folder(test: &str) -> PathBuf {
 }
 
 fn open(cx: &mut TestAppContext, test: &str, file: bool) -> (AnyWindowHandle, Entity<Shell>) {
+    open_with(cx, test, file, |_| {})
+}
+
+/// Opens a window; `before` gets the settings file of the window before it is read.
+fn open_with(
+    cx: &mut TestAppContext,
+    test: &str,
+    file: bool,
+    before: impl FnOnce(&std::path::Path),
+) -> (AnyWindowHandle, Entity<Shell>) {
     cx.update(|cx| {
         oxabl_schema_app::init(cx);
         cx.set_reduce_motion(true);
@@ -73,7 +122,9 @@ fn open(cx: &mut TestAppContext, test: &str, file: bool) -> (AnyWindowHandle, En
         dialer: Box::new(AblDialer::new()),
     });
     let mut options = Options::ephemeral();
-    options.settings = Some(folder(test).join("settings.json"));
+    let settings = folder(test).join("settings.json");
+    before(&settings);
+    options.settings = Some(settings);
     options.file = file.then(|| "/work/sp2k.df".into());
     let mut shell = None;
     let handle = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
@@ -326,4 +377,414 @@ fn folder_path(test: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("ui")
         .join(test)
+}
+
+/// Opens Settings with saved connections and a window that has read them.
+fn settings_with(
+    cx: &mut TestAppContext,
+    test: &str,
+    saved: &[(&str, Vec<String>)],
+) -> (AnyWindowHandle, Entity<Shell>, Client) {
+    let (handle, shell) = open(cx, test, true);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Customer").is_some()
+    });
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    let client = cx.update(|cx| session.read(cx).client().clone());
+    for (name, command) in saved {
+        save(&client, name, command.clone());
+    }
+    act(cx, handle, |window, cx| {
+        click(window, "go-settings", cx);
+        session.update(cx, |s, cx| s.load_connections(cx));
+    });
+    let rows = saved.len() as u64;
+    wait_until(cx, handle, "the saved connections", move |window, _| {
+        window
+            .try_find(ElementId::NamedInteger("connection-row".into(), rows - 1))
+            .is_some()
+    });
+    (handle, shell, client)
+}
+
+#[gpui_kit::test]
+fn a_failed_connection_names_the_cause_and_keeps_the_one_before(cx: &mut TestAppContext) {
+    let nowhere = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("nowhere/dlc");
+    let runtime = nowhere.join("bin/_progres").display().to_string();
+    let missing = [
+        &runtime,
+        "-b",
+        "-db",
+        "shop",
+        "-H",
+        "db1",
+        "-S",
+        "20500",
+        "-p",
+        "{program}",
+    ];
+    let saved = [
+        ("shop", fake_words(&[])),
+        ("other", missing.map(str::to_string).to_vec()),
+    ];
+    let (handle, _, client) = settings_with(cx, "keeps", &saved);
+    connect_from_settings(cx, handle, 0);
+    wait_until(cx, handle, "the first connection", |window, _| {
+        label(window, "status-connection") == "Connected to shop"
+    });
+    connect_from_settings(cx, handle, 1);
+    let cause = format!("There is no OpenEdge folder {}", nowhere.display());
+    wait_until(cx, handle, "the failure", |window, _| {
+        row_detail(window, 1).contains(&cause)
+    });
+    act(cx, handle, |window, _| {
+        assert_eq!(label(window, "status-connection"), "Connected to shop");
+        assert!(row_detail(window, 0).ends_with("connected"));
+    });
+    assert!(matches!(
+        client.call(Command::ConnectionState),
+        Ok(Reply::ConnectionState(ConnectionState::Connected { name, .. })) if name == "shop"
+    ));
+    let rows = client.call(Command::Rows {
+        query: RowQuery {
+            table: "Item".into(),
+            limit: 5,
+            ..RowQuery::default()
+        },
+    });
+    assert!(rows.is_ok(), "{rows:?}");
+}
+
+#[gpui_kit::test]
+fn the_dialog_says_why_and_keeps_what_openedge_printed(cx: &mut TestAppContext) {
+    let (handle, _) = open(cx, "why", false);
+    let printed = "** There is no server active for database shop on -H db1 -S 20599. (704)";
+    let command = fake_words(&["--fail-with", printed])
+        .iter()
+        .map(|word| format!("'{word}'"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    act(cx, handle, |window, cx| {
+        click(window, "status-connection", cx)
+    });
+    wait_until(cx, handle, "the dialog", |window, _| {
+        window.try_find("connect-form").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        click(window, "connect-name", cx);
+        window.input("shop", cx);
+        click(window, "connect-place-command", cx);
+        click(window, "connect-command", cx);
+        window.input(&command, cx);
+        click(window, "connect-test", cx);
+    });
+    wait_until(cx, handle, "the test", |window, _| {
+        !label(window, "connect-status").is_empty()
+            && label(window, "connect-status") != "Connecting…"
+    });
+    act(cx, handle, |window, cx| {
+        assert_eq!(
+            label(window, "connect-status"),
+            "No database server answers at db1 port 20599. Start the database, or check the port."
+        );
+        assert!(window.try_find("connect-output").is_none());
+        click(window, "connect-details", cx);
+    });
+    act(cx, handle, |window, cx| {
+        assert!(label(window, "connect-output").contains(printed));
+        click(window, "connect-copy-details", cx);
+    });
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert!(copied.contains(printed), "{copied}");
+}
+
+#[gpui_kit::test]
+fn a_lost_connection_says_so_and_reconnects(cx: &mut TestAppContext) {
+    let saved = [("shop", fake_words(&["--fault", "crash@MEASURE"]))];
+    let (handle, shell, client) = settings_with(cx, "lost", &saved);
+    connect_from_settings(cx, handle, 0);
+    wait_until(cx, handle, "the connection", |window, _| {
+        label(window, "status-connection") == "Connected to shop"
+    });
+    assert!(client.call(Command::Measure).is_err());
+    wait_until(cx, handle, "the lost connection", |window, _| {
+        label(window, "status-connection") == "Lost shop"
+    });
+    act(cx, handle, |window, cx| {
+        assert!(
+            row_detail(window, 0).contains("lost"),
+            "{}",
+            row_detail(window, 0)
+        );
+        click(window, "go-health", cx);
+    });
+    wait_until(cx, handle, "the health page", |window, _| {
+        label(window, "health-next").starts_with("Lost the connection.")
+    });
+    act(cx, handle, |window, cx| {
+        click(window, "status-reconnect", cx)
+    });
+    wait_until(cx, handle, "the connection again", |window, _| {
+        label(window, "status-connection") == "Connected to shop"
+    });
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    cx.update(|cx| assert!(!session.read(cx).is_lost()));
+}
+
+#[gpui_kit::test]
+fn the_hit_ratio_shows_the_last_value_that_it_draws(cx: &mut TestAppContext) {
+    let saved = [("shop", fake_words(&[]))];
+    let (handle, _, client) = settings_with(cx, "ratio", &saved);
+    connect_from_settings(cx, handle, 0);
+    wait_until(cx, handle, "the connection", |window, _| {
+        label(window, "status-connection") == "Connected to shop"
+    });
+    let read = RowQuery {
+        table: "Item".into(),
+        limit: 5,
+        ..RowQuery::default()
+    };
+    for reads in [true, true, false] {
+        assert!(client.call(Command::Measure).is_ok());
+        if reads {
+            let rows = client.call(Command::Rows {
+                query: read.clone(),
+            });
+            assert!(rows.is_ok(), "{rows:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(client.call(Command::Measure).is_ok());
+    act(cx, handle, |window, cx| click(window, "go-health", cx));
+    wait_until(cx, handle, "the chart", |window, _| {
+        label(window, "health-Hit ratio").starts_with("Buffer hit ratio, %: 93.3.")
+    });
+}
+
+#[gpui_kit::test]
+fn the_status_bar_stops_working_when_the_work_ends(cx: &mut TestAppContext) {
+    let saved = [("shop", fake_words(&["--line-delay", "40"]))];
+    let (handle, shell, _) = settings_with(cx, "working", &saved);
+    connect_from_settings(cx, handle, 0);
+    wait_until(cx, handle, "the connection", |window, _| {
+        label(window, "status-connection") == "Connected to shop"
+    });
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    let query = RowQuery {
+        table: "Item".into(),
+        limit: 50,
+        ..RowQuery::default()
+    };
+    act(cx, handle, |_, cx| {
+        session.update(cx, |s, cx| {
+            s.refresh(cx);
+            s.try_send(Command::Rows { query }, cx, |_, _, _| {});
+        });
+    });
+    wait_until(cx, handle, "the work to end", |_, cx| {
+        !session.read(cx).is_busy()
+    });
+    cx.update(|cx| assert_eq!(session.read(cx).busy_for(), None));
+    act(cx, handle, |window, _| {
+        assert!(window.try_find("stop").is_none())
+    });
+}
+
+#[gpui_kit::test]
+fn a_changed_command_keeps_the_folders_of_the_saved_one(cx: &mut TestAppContext) {
+    let remote = Connection {
+        name: "remote".into(),
+        command: ["ssh", "db1", "run", "{program}", "{program_bytes}"]
+            .map(String::from)
+            .to_vec(),
+        runtime_directory: Some("/tmp".into()),
+        ..Connection::default()
+    };
+    let (handle, shell, client) =
+        settings_with(cx, "folders", &[("remote", remote.command.clone())]);
+    assert_eq!(
+        client.call(Command::SaveConnection { connection: remote }),
+        Ok(Reply::Done)
+    );
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    act(cx, handle, |_, cx| {
+        session.update(cx, |s, cx| s.load_connections(cx))
+    });
+    wait_until(cx, handle, "the saved folder", move |_, cx| {
+        session
+            .read(cx)
+            .connections
+            .iter()
+            .any(|c| c.runtime_directory.is_some())
+    });
+    let saved = |client: &Client| match client.call(Command::Connections) {
+        Ok(Reply::Connections(list)) => list,
+        other => panic!("{other:?}"),
+    };
+    for (edit, typed) in [
+        (true, " -v"),
+        (false, "ssh db2 run {program} {program_bytes}"),
+    ] {
+        act(cx, handle, |window, cx| {
+            if edit {
+                window.click(ElementId::NamedInteger("connection-edit".into(), 0), cx);
+            } else {
+                click(window, "connection-add", cx);
+            }
+        });
+        wait_until(cx, handle, "the dialog", |window, _| {
+            window.try_find("connect-form").is_some()
+        });
+        act(cx, handle, |window, cx| {
+            if !edit {
+                click(window, "connect-name", cx);
+                window.input("typed", cx);
+                click(window, "connect-place-command", cx);
+            }
+            click(window, "connect-command", cx);
+            window.press("end", cx);
+            window.input(typed, cx);
+            click(window, "connect-save", cx);
+        });
+        wait_until(cx, handle, "the dialog to close", |window, _| {
+            window.try_find("connect-form").is_none()
+        });
+    }
+    let list = saved(&client);
+    let folder = |name: &str| {
+        list.iter()
+            .find(|c| c.name == name)
+            .and_then(|c| c.runtime_directory.clone())
+    };
+    assert_eq!(folder("remote").as_deref(), Some("/tmp"), "{list:?}");
+    assert_eq!(folder("typed").as_deref(), Some("."), "{list:?}");
+    assert!(
+        list.iter()
+            .any(|c| c.command.last().map(String::as_str) == Some("-v"))
+    );
+}
+
+fn saved_list(client: &Client) -> Vec<Connection> {
+    match client.call(Command::Connections) {
+        Ok(Reply::Connections(list)) => list,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn open_form(cx: &mut TestAppContext, handle: AnyWindowHandle, edit: Option<u64>) {
+    act(cx, handle, |window, cx| match edit {
+        Some(row) => window.click(ElementId::NamedInteger("connection-edit".into(), row), cx),
+        None => click(window, "connection-add", cx),
+    });
+    wait_until(cx, handle, "the dialog", |window, _| {
+        window.try_find("connect-form").is_some()
+    });
+}
+
+fn name_and_save(cx: &mut TestAppContext, handle: AnyWindowHandle, name: &str) {
+    act(cx, handle, |window, cx| {
+        click(window, "connect-name", cx);
+        window.press("ctrl-a", cx);
+        window.input(name, cx);
+        click(window, "connect-save", cx);
+    });
+}
+
+#[gpui_kit::test]
+fn a_name_in_use_is_refused_in_the_dialog_and_a_rename_leaves_one_connection(
+    cx: &mut TestAppContext,
+) {
+    let (handle, _, client) = settings_with(
+        cx,
+        "names",
+        &[
+            ("remote", vec!["ssh".into(), "db1".into()]),
+            ("local", vec!["ssh".into(), "db2".into()]),
+        ],
+    );
+    open_form(cx, handle, None);
+    act(cx, handle, |window, cx| {
+        click(window, "connect-place-command", cx);
+        click(window, "connect-command", cx);
+        window.input("ssh db3", cx);
+    });
+    name_and_save(cx, handle, "remote");
+    wait_until(cx, handle, "the refusal", |window, _| {
+        label(window, "connect-status").contains("already")
+    });
+    let list = saved_list(&client);
+    assert_eq!(list.len(), 2, "{list:?}");
+    assert!(
+        list.iter()
+            .all(|c| c.command.last().map(String::as_str) != Some("db3"))
+    );
+
+    name_and_save(cx, handle, "fresh");
+    wait_until(cx, handle, "the dialog to close", |window, _| {
+        window.try_find("connect-form").is_none()
+    });
+    assert_eq!(saved_list(&client).len(), 3);
+
+    open_form(cx, handle, Some(0));
+    name_and_save(cx, handle, "local");
+    wait_until(cx, handle, "the refusal", |window, _| {
+        label(window, "connect-status").contains("already")
+    });
+    name_and_save(cx, handle, "renamed");
+    wait_until(cx, handle, "the dialog to close", |window, _| {
+        window.try_find("connect-form").is_none()
+    });
+    let names: Vec<_> = saved_list(&client).into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["renamed", "local", "fresh"]);
+}
+
+#[gpui_kit::test]
+fn remove_asks_first_and_keeps_the_connection_when_the_person_says_no(cx: &mut TestAppContext) {
+    let (handle, _, client) = settings_with(cx, "remove", &[("remote", vec!["ssh".into()])]);
+    let remove = |cx: &mut TestAppContext| {
+        act(cx, handle, |window, cx| {
+            window.click(ElementId::NamedInteger("connection-remove".into(), 0), cx);
+        });
+        wait_until(cx, handle, "the question", |window, _| {
+            window.try_find("connection-remove-text").is_some()
+        });
+    };
+    remove(cx);
+    act(cx, handle, |window, cx| {
+        assert!(label(window, "connection-remove-text").contains("remote"));
+        window.press("escape", cx);
+    });
+    wait_until(cx, handle, "the question to close", |window, _| {
+        window.try_find("connection-remove-text").is_none()
+    });
+    assert_eq!(saved_list(&client).len(), 1);
+
+    remove(cx);
+    act(cx, handle, |window, cx| {
+        click(window, "connection-remove-ok", cx)
+    });
+    let started = Instant::now();
+    while !saved_list(&client).is_empty() {
+        cx.run_until_parked();
+        assert!(started.elapsed() < WAIT, "the connection is still there");
+    }
+}
+
+#[gpui_kit::test]
+fn a_settings_file_that_does_not_read_is_kept_and_the_person_is_told(cx: &mut TestAppContext) {
+    let (handle, _) = open_with(cx, "broken-settings", false, |settings| {
+        std::fs::write(settings, b"{\"scale\": 120} that was cut")
+            .unwrap_or_else(|e| panic!("{e}"));
+    });
+    wait_until(cx, handle, "the notice", |window, _| {
+        label(window, "settings-notice").contains("settings.json.bad")
+    });
+    let kept = folder_path("broken-settings").join("settings.json.bad");
+    assert_eq!(
+        std::fs::read(&kept).unwrap_or_default(),
+        b"{\"scale\": 120} that was cut"
+    );
 }

@@ -1,0 +1,83 @@
+@ FACTS
+OXS1	FACT	logical_name	=sh%C3%B6p
+OXS1	FACT	openedge_version	=12.8.9
+OXS1	FACT	block_bytes	=8192
+OXS1	FACT	codepage	=UTF-8
+OXS1	FACT	collation	=Basic
+OXS1	FACT	table_range	=250
+OXS1	FACT	index_range	=300
+OXS1	FACT	other	=1
+OXS1	OK
+@ FACTS
+OXS1	FACT	logical_name	=shop
+OXS1	FACT	block_bytes	=abc
+OXS1	FACT	codepage	?
+OXS1	FACT	table_range	?
+OXS1	FACT	index_range	=-1
+OXS1	OK
+@ ROWS
+OXS1	FIELD	Name
+OXS1	FIELD	Note
+OXS1	ROW	rid1
+OXS1	V	=Anvil
+OXS1	V	?
+OXS1	ROW	rid2
+OXS1	V	=B%09x%25
+OXS1	V	=
+OXS1	OK	next1	prev1	scan	partial	byName
+@ ROWS
+OXS1	FIELD	Id
+OXS1	ROW	rid3
+OXS1	V	=7
+OXS1	OK			indexed	whole	
+@ SEARCH
+OXS1	HIT	Item	Note	rid1	a red thing
+OXS1	HIT	Visit	Who	rid9	Red
+OXS1	INDEXED	Item
+OXS1	SCANNED	Visit
+OXS1	OK	yes
+@ SEARCH
+OXS1	INDEXED	Item
+OXS1	OK	no
+@ MEASURE
+OXS1	UPTIME	3600
+OXS1	ACT	1	2	3	4	5	6	7	8	9	10
+OXS1	TSTAT	Item	11	12	13	14	15
+OXS1	TSTAT	Bare	?	?	?	?	?
+OXS1	ISTAT	Item	Pk	21	22	23	24
+OXS1	AREA	Data	7	1000	900	8192	64	16	yes
+OXS1	AREA	Other	8	50	5	4096	32	0	no
+OXS1	AREA	Odd	9	x	y	z	w	0	?
+OXS1	SIZE	Item	=Data	5000
+OXS1	SIZE	Visit	?	7
+OXS1	SESSION	3	ana	batch	=Item	42
+OXS1	SESSION	4	bo	gui	?	?
+OXS1	LOCK	Item	ana	SHARE
+OXS1	SEQ	NextItem	100
+OXS1	SEQ	Bad	xyz
+OXS1	OK
+@ DUMP
+OXS1	TEXT	ADD TABLE "Item"
+OXS1	TEXT	
+OXS1	TEXT	  LABEL "caf%C3%A9"
+OXS1	TEXT	hex %e2%82%ac %E2%82%AC %30%39 %2f%2F %41%5a%61%7a
+OXS1	OK
+@ LOAD
+OXS1	OK
+@ LOAD
+OXS1	REFUSED	The table is missing.
+@ RUN
+OXS1	TEXT	created one
+OXS1	TEXT	done
+OXS1	OK	yes
+@ RUN
+OXS1	TEXT	failed
+OXS1	OK	no
+@ ACTIVATE
+OXS1	OK	person	proutil shop -C idxactivate Item.Pk
+@ ACTIVATE
+OXS1	OK	done
+@ MOVE
+OXS1	OK	done
+@ SCRATCH
+OXS1	OK

@@ -71,6 +71,18 @@ pub struct Project {
     pub finding_count: u32,
     /// Grows with every change of the project.
     pub revision: u64,
+    /// Why the working copy could not be saved, until a save works. The app
+    /// keeps trying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_failed: Option<String>,
+    /// What the app repaired in the project file when it opened it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repaired: Option<String>,
+    /// What the last load into the working copy, of a file, a delta or the
+    /// database, did not keep, as one sentence. An export leaves it out. It
+    /// stays until the project closes or the next load that keeps all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_kept: Option<String>,
 }
 
 /// One version where an object changed.

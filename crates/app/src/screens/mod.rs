@@ -11,6 +11,7 @@ pub mod diagram;
 pub mod guide;
 pub mod health;
 pub mod migration;
+pub mod report;
 pub mod schema;
 pub mod settings;
 pub mod start;

@@ -42,7 +42,7 @@ Two kinds of step are not `.df` files: building a new index with `proutil idxact
 
 ## Test it
 
-1. **Simulate** on a scratch database. It loads the old schema, makes test rows, runs every step in order and checks that the result is the version. It shows that the steps work together.
+1. **Simulate** on a scratch database. It loads the old schema, makes test rows, runs every step in order and checks that the result is the version. It shows that the steps work together. Its scripts run as programs on your computer, so read a script that someone else wrote before you let it run.
 2. **Apply** to a development or test copy of the real database, with real rows. A script can still be slow, or fail, on data that test rows do not have.
 3. Compare the database with the version afterwards. No changes means it is there.
 
@@ -61,6 +61,9 @@ The app keeps a record of each run in the project file: the version, and each st
 - **A script failed.** Read its message, fix the script on the Migration screen, save, and apply again. The run goes on from the step that failed. The steps that passed do not run again.
 - **You stopped it.** Apply again to go on from that step.
 - **The connection dropped.** Connect again and apply again.
-- **A step is for you,** such as an index build when the app cannot run `proutil` where the database is. Run the command it shows, then apply again: the app checks that the step is done and goes on.
+- **A script may have run.** When the app stops during a script, it cannot tell whether the script ended. The next apply asks you. Look at the data, then answer **It ran** or **Run it again**. A script that the app wrote can run again; check your own scripts first.
+- **A step is for you,** such as an index build when the app cannot run `proutil` where the database is. Run the command it shows, then apply again: the app goes on only when the schema of the database shows the step done.
+
+A run is done only when the schema of the database is the schema of the version. To undo a version, do not apply an older one: make a new version with the schema you want, read its migration, and apply it.
 
 A run over several versions stops in the version where it stopped. The next apply finishes that version first. See [Migrations](migrations.md#apply).

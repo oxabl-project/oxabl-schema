@@ -20,6 +20,10 @@ pub enum Command {
         path: String,
     },
     CloseProject,
+    /// The person agrees to lose the working copy that cannot be saved: the
+    /// next close or open of this project goes on without saving it, until the
+    /// working copy changes. No other command gives that consent.
+    GiveUpChanges,
     Project,
     Summary {
         version: VersionRef,
@@ -59,6 +63,15 @@ pub enum Command {
     ExportDf {
         version: VersionRef,
         path: String,
+    },
+    /// Writes a schema as one HTML page that needs no other file and no
+    /// network. It holds the tables with their fields, indexes and joins, and
+    /// the findings when `findings` is set. Replaces the file, never a project.
+    ExportReport {
+        version: VersionRef,
+        path: String,
+        #[serde(default)]
+        findings: bool,
     },
     Commit {
         message: String,
@@ -113,11 +126,40 @@ pub enum Command {
         directory: String,
     },
     /// Runs a migration in a database that the app makes and removes.
+    /// Scripts are programs that run on this computer: unless
+    /// `run_scripts` is set, a migration with scripts that the app did not
+    /// write is refused, and the refusal names them. Only a person sets it,
+    /// with `scripts` set to the [`Failure::consent`] of that refusal: the
+    /// scripts run only while they are the ones that it named.
     SimulateMigration {
         version: VersionId,
+        #[serde(default)]
+        run_scripts: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scripts: Option<String>,
     },
     /// Loads a migration into the connected database. `confirm` is its name.
+    /// When a script started and the app stopped before it ended, the apply
+    /// is refused until `script_ran` says whether it ran: `true` goes on
+    /// after it, `false` runs it again.
     ApplyMigration {
+        version: VersionId,
+        confirm: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script_ran: Option<bool>,
+    },
+    /// As `ApplyMigration`, but refused before anything runs when a
+    /// migration on the way has a script that the app did not write.
+    ApplyGeneratedMigration {
+        version: VersionId,
+        confirm: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script_ran: Option<bool>,
+    },
+    /// Ends a migration that stopped in the connected database, and records
+    /// the database at `version` as it is now. Refused, with what differs
+    /// from `version`, until `confirm` is the name of the connection.
+    EndApply {
         version: VersionId,
         confirm: String,
     },
@@ -130,7 +172,19 @@ pub enum Command {
     },
     Forecasts,
     Connections,
+    /// Saves a connection, in place of the one of that name.
     SaveConnection {
+        connection: Connection,
+    },
+    /// Saves a new connection. Refused when a connection has the name already.
+    AddConnection {
+        connection: Connection,
+    },
+    /// Changes the saved connection `name` into `connection`. A new name keeps
+    /// the records of applied migrations in every project, and is refused when
+    /// another connection has it or had it, or when the database is connected.
+    ReplaceConnection {
+        name: String,
         connection: Connection,
     },
     RemoveConnection {
@@ -213,6 +267,10 @@ pub enum FailureKind {
 pub struct Failure {
     pub kind: FailureKind,
     pub message: String,
+    /// What a client sends back when a person agrees to what the refusal
+    /// asks, such as the digest of the scripts that it named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent: Option<String>,
 }
 
 /// What every client hears when something changed.
@@ -241,7 +299,14 @@ impl Failure {
         Failure {
             kind,
             message: message.into(),
+            consent: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_consent(mut self, consent: impl Into<String>) -> Self {
+        self.consent = Some(consent.into());
+        self
     }
 }
 

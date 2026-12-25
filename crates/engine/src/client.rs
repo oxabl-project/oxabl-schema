@@ -331,10 +331,10 @@ impl EngineThread {
         if self.side.draft_unsaved() {
             let first = *self.first_unsaved.get_or_insert(now);
             if now >= first + SAVE_DELAY {
-                self.first_unsaved = match self.side.save_draft() {
-                    Ok(()) => None,
-                    Err(_) => Some(now),
-                };
+                let mut events = Vec::new();
+                let saved = self.side.autosave(&mut events);
+                publish(&self.listeners, &mut events);
+                self.first_unsaved = (!saved).then_some(now);
             }
         } else {
             self.first_unsaved = None;

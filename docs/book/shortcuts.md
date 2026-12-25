@@ -24,6 +24,8 @@ You can reach everything in the app from the keyboard. `Tab` and `Shift+Tab` mov
 | `Ctrl+F` | Go to the filter box. |
 | `Ctrl+B` | Show or hide the list of tables. |
 | `Ctrl+I` | Show or hide the details panel. |
+| `Alt+Left` and `Alt+Right` | Go back to the table before, or forward again. |
+| `Ctrl+Shift+P` | Pin or unpin the open table. |
 | `F8` and `Shift+F8` | Go to the next or the previous change. |
 | `Ctrl++` or `Ctrl+=` | Make the text larger. |
 | `Ctrl+-` | Make the text smaller. |

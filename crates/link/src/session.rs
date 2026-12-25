@@ -6,7 +6,9 @@ use oxabl_schema_api::Access;
 
 use crate::child::{Child, Spawn};
 use crate::command::Launch;
+use crate::explain::{self, Cause};
 use crate::frame::{self, Frame};
+use crate::secret;
 use crate::{Cancel, LinkError};
 
 /// How long the runtime has to start and connect.
@@ -44,25 +46,37 @@ impl Session {
         launch: &Launch,
         token: &str,
         access: Access,
+        wait: Duration,
         cancel: &Cancel,
     ) -> Result<Session, LinkError> {
+        let (argv, parameters) = secret::hide(&launch.argv, &launch.directory, token)?;
         let child = Child::spawn(&Spawn {
-            argv: &launch.argv,
+            argv: &argv,
             environment: &launch.environment,
             directory: &launch.directory,
             secrets: &launch.secrets,
         })?;
         let mut session = Session { child };
-        let deadline = Instant::now() + START_TIMEOUT;
-        if let Some(text) = &launch.program_input {
-            session.child.send(text.as_bytes())?;
-        }
-        let started = session.greet(token, access, deadline, cancel);
-        match started {
-            Ok(()) => Ok(session),
-            Err(LinkError::Lost(text)) => Err(LinkError::Start(text)),
-            Err(error) => Err(error),
-        }
+        let deadline = Instant::now() + wait;
+        let sent = match &launch.program_input {
+            Some(text) => session.child.send(text.as_bytes()),
+            None => Ok(()),
+        };
+        let started = sent.and_then(|()| session.greet(token, access, deadline, cancel));
+        drop(parameters);
+        let cause = match started {
+            Ok(()) => return Ok(session),
+            Err(LinkError::Lost(_)) => Cause::Ended,
+            Err(LinkError::Slow(_)) => Cause::Silent(wait),
+            Err(error) => return Err(error),
+        };
+        session.child.settle();
+        let noise = session.child.noise();
+        Err(LinkError::Start(explain::start_failure(
+            &launch.argv,
+            cause,
+            &noise,
+        )))
     }
 
     fn greet(
@@ -74,7 +88,9 @@ impl Session {
     ) -> Result<(), LinkError> {
         let ready = self.child.next(deadline, cancel)?;
         if ready.kind != "READY" {
-            return Err(self.child.lost("The runtime did not start the program"));
+            return Err(self
+                .child
+                .lost("OpenEdge did not start the program of the app"));
         }
         let access = match access {
             Access::ReadOnly => "read_only",
@@ -83,12 +99,13 @@ impl Session {
         self.child.send(&frame::line("HELLO", &[token, access]))?;
         let hello = self.child.next(deadline, cancel)?;
         if hello.kind != "HELLO" || hello.field(0) != "1" || hello.field(1) != token {
-            return Err(self.child.lost("The runtime answered with another program"));
+            return Err(self.child.lost("OpenEdge answered with another program"));
         }
         Ok(())
     }
 
-    /// Sends a request and reads its reply up to `OK`.
+    /// Sends a request and reads its reply up to `OK`. The request fails
+    /// when no line comes for `timeout`.
     pub fn request(
         &mut self,
         lines: &[Vec<u8>],
@@ -96,7 +113,7 @@ impl Session {
         bytes_max: usize,
         cancel: &Cancel,
     ) -> Result<Reply, LinkError> {
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
         if cancel.is_cancelled() {
             self.child.end();
             return Err(LinkError::Cancelled);
@@ -106,18 +123,19 @@ impl Session {
         let mut bytes = 0usize;
         loop {
             let frame = self.child.next(deadline, cancel)?;
+            deadline = Instant::now() + timeout;
             match frame.kind.as_str() {
                 "OK" => return Ok(Reply { frames, end: frame }),
                 "REFUSED" => return Err(LinkError::Refused(frame.field(0).to_string())),
                 "ERROR" => {
-                    let why = format!("The runtime failed: {}", frame.field(0));
+                    let why = format!("The program of the app failed: {}", frame.field(0));
                     return Err(self.child.lost(&why));
                 }
                 _ => {}
             }
             bytes += frame.fields.iter().map(String::len).sum::<usize>() + frame.kind.len();
             if bytes > bytes_max || frames.len() == FRAMES_MAX {
-                return Err(self.child.lost("The answer of the runtime is too large"));
+                return Err(self.child.lost("The answer of the database is too large"));
             }
             frames.push(frame);
         }

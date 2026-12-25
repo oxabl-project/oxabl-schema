@@ -4,17 +4,19 @@
 //! server over HTTP. Each answer is one line of output.
 
 use std::collections::HashMap;
-use std::io::{BufRead, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::mpsc::sync_channel;
+use std::io::{BufRead, ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::base64;
 use crate::http::BODY_BYTES_MAX;
-use crate::protocol::COMMAND_TIME_MAX;
+use crate::protocol::{COMMAND_TIME_MAX, DURABLE_TOOLS};
+use crate::server::PROVE_PATH;
+use crate::{base64, token};
 
 /// The most requests that wait for the server at once.
 pub const IN_FLIGHT_MAX: usize = 8;
@@ -23,6 +25,9 @@ pub const ANSWER_BYTES_MAX: usize = 64 * 1024 * 1024;
 
 const CONNECT_TIME: Duration = Duration::from_secs(3);
 const HEAD_BYTES_MAX: usize = 16 * 1024;
+/// How soon a request that the client took back is hung up on.
+const CANCEL_TIME: Duration = Duration::from_millis(50);
+const READ_CHUNK_BYTES: usize = 16 * 1024;
 
 pub struct BridgeOptions {
     /// The address of the server, such as `http://127.0.0.1:7431/mcp`.
@@ -44,7 +49,19 @@ struct Shared {
     output: Output,
     /// The version that `initialize` agreed, for clients of the older protocol.
     legacy_version: Mutex<Option<String>>,
-    in_flight: Mutex<HashMap<String, TcpStream>>,
+    /// The requests that have no answer yet, and whether the client took them back.
+    in_flight: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Whether the server at the address proved that it holds the token.
+    proven: AtomicBool,
+}
+
+/// A place among the requests that wait for the server, given back when dropped.
+struct Permit(SyncSender<()>);
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        self.0.try_send(()).ok();
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -67,12 +84,12 @@ pub fn run(
         output: Arc::new(Mutex::new(output)),
         legacy_version: Mutex::new(None),
         in_flight: Mutex::new(HashMap::new()),
+        proven: AtomicBool::new(false),
     });
     let (free, permits) = sync_channel::<()>(IN_FLIGHT_MAX);
     for _ in 0..IN_FLIGHT_MAX {
         free.try_send(()).ok();
     }
-    let mut threads = Vec::with_capacity(IN_FLIGHT_MAX);
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -95,18 +112,27 @@ pub fn run(
         if permits.recv().is_err() {
             break;
         }
-        threads.retain(|thread: &std::thread::JoinHandle<()>| !thread.is_finished());
-        assert!(threads.len() < IN_FLIGHT_MAX);
         let worker = Arc::clone(&shared);
-        let give_back = free.clone();
+        let permit = Permit(free.clone());
         let body = line.clone();
-        threads.push(std::thread::spawn(move || {
-            forward(&worker, &message, &body);
-            give_back.try_send(()).ok();
-        }));
+        let id = message.get("id").cloned();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if let Some(id) = &id {
+            lock(&shared.in_flight).insert(id.to_string(), Arc::clone(&cancelled));
+        }
+        let spawned = std::thread::Builder::new().spawn(move || {
+            let _permit = permit;
+            forward(&worker, &message, &body, &cancelled);
+        });
+        if let (Err(error), Some(id)) = (spawned, id) {
+            let text = format!("The bridge could not start a thread: {error}.");
+            write_line(&shared.output, &error_message(&id, &text));
+        }
     }
-    for thread in threads {
-        thread.join().ok();
+    for _ in 0..IN_FLIGHT_MAX {
+        if permits.recv().is_err() {
+            break;
+        }
     }
     Ok(())
 }
@@ -128,30 +154,34 @@ fn parse_line(shared: &Shared, line: &[u8]) -> Option<Value> {
     };
     if message.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
         let id = message.pointer("/params/requestId").map(Value::to_string);
-        if let Some(stream) = id.and_then(|id| lock(&shared.in_flight).remove(&id)) {
-            stream.shutdown(Shutdown::Both).ok();
+        if let Some(cancelled) = id.and_then(|id| lock(&shared.in_flight).remove(&id)) {
+            cancelled.store(true, Ordering::Release);
         }
         return None;
     }
     Some(message)
 }
 
-fn forward(shared: &Shared, message: &Value, body: &[u8]) {
+fn forward(shared: &Shared, message: &Value, body: &[u8], cancelled: &AtomicBool) {
     let id = message.get("id").cloned();
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
-    let answer = post(shared, message, body);
-    if let Some(id) = &id {
-        lock(&shared.in_flight).remove(&id.to_string());
-    }
+    let answer = post(shared, message, body, cancelled);
     let Some(id) = id else {
         return;
     };
+    lock(&shared.in_flight).remove(&id.to_string());
+    if cancelled.load(Ordering::Acquire) {
+        return;
+    }
     let reply = match answer {
         Ok((_, body)) if !body.is_empty() => serde_json::from_slice::<Value>(&body)
             .ok()
             .filter(|reply| reply.get("jsonrpc").is_some())
             .unwrap_or_else(|| error_message(&id, &answer_text(&body))),
         Ok((status, _)) => error_message(&id, &format!("The app answered HTTP {status}.")),
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            error_message(&id, &error.to_string())
+        }
         Err(error) => error_message(
             &id,
             &format!(
@@ -190,19 +220,69 @@ fn write_line(output: &Output, message: &Value) {
         .ok();
 }
 
-fn post(shared: &Shared, message: &Value, body: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
+fn post(
+    shared: &Shared,
+    message: &Value,
+    body: &[u8],
+    cancelled: &AtomicBool,
+) -> std::io::Result<(u16, Vec<u8>)> {
     let target = &shared.target;
-    let mut stream = TcpStream::connect_timeout(&target.address, CONNECT_TIME)?;
-    stream.set_read_timeout(Some(COMMAND_TIME_MAX + CONNECT_TIME))?;
-    stream.set_write_timeout(Some(CONNECT_TIME))?;
-    if let Some(id) = message.get("id") {
-        lock(&shared.in_flight).insert(id.to_string(), stream.try_clone()?);
+    if !shared.proven.load(Ordering::Acquire) {
+        prove(target)?;
+        shared.proven.store(true, Ordering::Release);
     }
+    let mut stream = TcpStream::connect_timeout(&target.address, CONNECT_TIME)
+        .inspect_err(|_| shared.proven.store(false, Ordering::Release))?;
+    stream.set_read_timeout(Some(CANCEL_TIME))?;
+    stream.set_write_timeout(Some(CONNECT_TIME))?;
     let head = request_head(shared, message, body.len());
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()?;
-    read_response(&mut stream)
+    let durable = message.get("method").and_then(Value::as_str) == Some("tools/call")
+        && message
+            .pointer("/params/name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| DURABLE_TOOLS.contains(&name));
+    read_response(&mut stream, cancelled, durable)
+}
+
+/// The most bytes of the answer to a challenge.
+const PROOF_BYTES_MAX: usize = 4096;
+
+/// Checks that the server at the address holds the token, without sending it: the server
+/// hashes a fresh nonce and its port with the token as the key.
+fn prove(target: &Target) -> std::io::Result<()> {
+    let nonce = token::nonce()?;
+    let mut stream = TcpStream::connect_timeout(&target.address, CONNECT_TIME)?;
+    stream.set_read_timeout(Some(CONNECT_TIME))?;
+    stream.set_write_timeout(Some(CONNECT_TIME))?;
+    let request = format!(
+        "POST {PROVE_PATH} HTTP/1.1\r\nHost: {}\r\nContent-Type: text/plain\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{nonce}",
+        target.host,
+        nonce.len()
+    );
+    stream.write_all(request.as_bytes())?;
+    let mut answer = Vec::new();
+    (&mut stream)
+        .take(u64::try_from(PROOF_BYTES_MAX).unwrap_or(u64::MAX))
+        .read_to_end(&mut answer)?;
+    let text = String::from_utf8_lossy(&answer);
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or_default();
+    let expected = token::proof(&target.token, target.address.port(), &nonce);
+    let proven = head.starts_with("HTTP/1.1 200 ") && expected.as_deref() == Some(body.trim());
+    if proven {
+        return Ok(());
+    }
+    Err(std::io::Error::new(
+        ErrorKind::PermissionDenied,
+        format!(
+            "The program at {} is not the oxabl-schema of this person, so the bridge did not \
+             send the token. Start the app, or give --url with the address in Settings.",
+            target.host
+        ),
+    ))
 }
 
 fn request_head(shared: &Shared, message: &Value, length: usize) -> String {
@@ -243,10 +323,41 @@ fn request_head(shared: &Shared, message: &Value, length: usize) -> String {
     head
 }
 
-fn read_response(stream: &mut TcpStream) -> std::io::Result<(u16, Vec<u8>)> {
+/// Reads until the server closes, the limit, the deadline, or the client takes the request back.
+/// A command that changes a database has no deadline.
+fn read_all(
+    stream: &mut TcpStream,
+    cancelled: &AtomicBool,
+    durable: bool,
+) -> std::io::Result<Vec<u8>> {
+    let deadline = Instant::now() + COMMAND_TIME_MAX + CONNECT_TIME;
     let mut bytes = Vec::new();
-    let limit = u64::try_from(ANSWER_BYTES_MAX + HEAD_BYTES_MAX).unwrap_or(u64::MAX);
-    stream.take(limit).read_to_end(&mut bytes)?;
+    let mut chunk = [0_u8; READ_CHUNK_BYTES];
+    while bytes.len() < ANSWER_BYTES_MAX + HEAD_BYTES_MAX {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(ErrorKind::ConnectionAborted.into());
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => bytes.extend_from_slice(&chunk[..count]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                if !durable && Instant::now() >= deadline {
+                    return Err(ErrorKind::TimedOut.into());
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(bytes)
+}
+
+fn read_response(
+    stream: &mut TcpStream,
+    cancelled: &AtomicBool,
+    durable: bool,
+) -> std::io::Result<(u16, Vec<u8>)> {
+    let mut bytes = read_all(stream, cancelled, durable)?;
     let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not an HTTP answer");
     let end = bytes
         .windows(4)
@@ -286,9 +397,13 @@ fn parse_url(url: &str, token: &str) -> std::io::Result<Target> {
     if !loopback {
         return Err(invalid("The address must be on this computer."));
     }
-    let address = host
+    let mut addresses: Vec<SocketAddr> = host
         .to_socket_addrs()?
-        .find(|address| address.ip().is_loopback())
+        .filter(|address| address.ip().is_loopback())
+        .collect();
+    addresses.sort_by_key(|address| !address.is_ipv4());
+    let address = *addresses
+        .first()
         .ok_or_else(|| invalid("The address has no port."))?;
     Ok(Target {
         address,

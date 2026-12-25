@@ -1,5 +1,5 @@
 use oxabl_schema::{
-    DeltaError, DeltaOptions, LineEnd, PrintOptions, RenameHints, write_delta_with,
+    DeltaError, DeltaOptions, LineEnd, ObjectRef, PrintOptions, RenameHints, write_delta_with,
 };
 use oxabl_schema_api::{MigrationSection, SectionKind};
 use oxabl_schema_image::Image;
@@ -90,6 +90,35 @@ pub(crate) fn delta(
     )
     .map(|delta| delta.text)
     .map_err(|DeltaError::NotWritable(lines)| lines)
+}
+
+/// The way back from `target` to `from`. A field that went from integer to int64 goes back
+/// only by being made again, with the indexes that use it. When the delta that does all at once
+/// does not load, the other changes go back first and the `widened` fields after them.
+pub(crate) fn way_back(
+    target: &Image,
+    from: &Image,
+    hints: &RenameHints,
+    physical: bool,
+    widened: &[ObjectRef],
+) -> Option<String> {
+    let back = hints.reversed();
+    let whole = delta(target, from, &back, physical);
+    if whole.is_ok() || widened.is_empty() {
+        return whole.ok();
+    }
+    let mut middle = from.clone();
+    for field in widened {
+        middle = middle.set_type(field, "int64").ok()?;
+    }
+    let mut text = delta(target, &middle, &back, physical).ok()?;
+    text.push_str(&delta(&middle, from, &RenameHints::default(), physical).ok()?);
+    let section = MigrationSection {
+        kind: SectionKind::Offline,
+        df: text.clone(),
+    };
+    prove(target, &[section], from, physical).ok()?;
+    Some(text)
 }
 
 fn staged(

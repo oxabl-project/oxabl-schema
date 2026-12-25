@@ -1,0 +1,75 @@
+=== likely renames ===
+[]
+=== README.md ===
+# Migration
+
+From the newest version to the working copy.
+
+## Steps
+
+1. Back up the database.
+2. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
+3. Deploy the new programs.
+
+`up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
+
+## Risks
+
+- MG031 NextItem: The largest value gets lower. The next value can fail.
+
+=== migration.json ===
+{
+  "from": "head",
+  "to": "draft",
+  "renames": [],
+  "up": "UPDATE SEQUENCE \"NextItem\"\n  CYCLE-ON-LIMIT yes\n  MAX-VAL 1000\n\n",
+  "down": "UPDATE SEQUENCE \"NextItem\"\n  CYCLE-ON-LIMIT no\n  MAX-VAL ?\n\n",
+  "sections": [
+    {
+      "kind": "pre_deploy",
+      "df": "UPDATE SEQUENCE \"NextItem\"\n  CYCLE-ON-LIMIT yes\n  MAX-VAL 1000\n\n"
+    }
+  ],
+  "scripts": [],
+  "risks": [
+    {
+      "code": "MG031",
+      "level": "caution",
+      "object": {
+        "kind": "sequence",
+        "name": "NextItem"
+      },
+      "title": "The largest value gets lower. The next value can fail.",
+      "online": true,
+      "recompile": false
+    }
+  ],
+  "blockers": [],
+  "steps": [
+    {
+      "name": "Load the pre-deploy section",
+      "action": {
+        "action": "load",
+        "section": "pre_deploy"
+      }
+    }
+  ]
+}
+=== up.df ===
+UPDATE SEQUENCE "NextItem"
+  CYCLE-ON-LIMIT yes
+  MAX-VAL 1000
+
+
+=== down.df ===
+UPDATE SEQUENCE "NextItem"
+  CYCLE-ON-LIMIT no
+  MAX-VAL ?
+
+
+=== 1-pre-deploy.df ===
+UPDATE SEQUENCE "NextItem"
+  CYCLE-ON-LIMIT yes
+  MAX-VAL 1000
+
+

@@ -28,7 +28,8 @@ PROCEDURE sweepScratch:
         IMPORT STREAM sFile cName cPath cType.
         n = n + 1.
         IF n > giListMax THEN LEAVE.
-        IF INDEX(cType, "D") = 0 OR NOT isScratchName(cName) OR cName = pcKeep THEN NEXT.
+        IF INDEX(cType, "D") = 0 OR INDEX(cType, "L") > 0 OR NOT isScratchName(cName)
+           OR cName = pcKeep THEN NEXT.
         FILE-INFO:FILE-NAME = cPath + "/scratch.lk".
         IF FILE-INFO:FULL-PATHNAME <> ? THEN NEXT.
         IF ageSeconds(cPath) < giStaleSeconds THEN NEXT.
@@ -37,9 +38,22 @@ PROCEDURE sweepScratch:
     INPUT STREAM sFile CLOSE.
 END PROCEDURE.
 
+/* One word for the shell of the system. cmd has no safe quote for some
+   characters, which shellSafe refuses first. */
 FUNCTION shellWord RETURNS CHARACTER (INPUT pcWord AS CHARACTER):
     IF OPSYS = "WIN32" THEN RETURN '"' + pcWord + '"'.
-    RETURN "'" + pcWord + "'".
+    RETURN "'" + REPLACE(pcWord, "'", "'~\''") + "'".
+END FUNCTION.
+
+FUNCTION shellSafe RETURNS LOGICAL (INPUT pcWord AS CHARACTER):
+    DEFINE VARIABLE i AS INTEGER NO-UNDO.
+
+    IF pcWord = ? THEN RETURN FALSE.
+    IF OPSYS <> "WIN32" THEN RETURN TRUE.
+    DO i = 1 TO LENGTH(pcWord):
+        IF INDEX('%&^!"', SUBSTRING(pcWord, i, 1)) > 0 THEN RETURN FALSE.
+    END.
+    RETURN TRUE.
 END FUNCTION.
 
 PROCEDURE doScratch:
@@ -58,7 +72,7 @@ PROCEDURE doScratch:
     pcRoot = RIGHT-TRIM(REPLACE(pcRoot, "~\", "/"), "/").
     cDlc = REPLACE(OS-GETENV("DLC"), "~\", "/").
     IF NOT isScratchName(pcName) OR INDEX(pcRoot, "'") > 0 OR INDEX(pcRoot, '"') > 0
-       OR cDlc = ? OR INDEX(cDlc, "'") > 0 OR INDEX(cDlc, '"') > 0 THEN DO:
+       OR cDlc = ? OR INDEX(cDlc, "'") > 0 OR NOT shellSafe(pcRoot + cDlc) THEN DO:
         RUN refuseWith("The scratch folder or DLC cannot be used.").
         RETURN.
     END.

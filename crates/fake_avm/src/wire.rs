@@ -75,6 +75,8 @@ impl Request {
 
 pub struct Out<W: Write> {
     pub writer: W,
+    /// The wait before each line, as over a slow network.
+    pub delay: std::time::Duration,
 }
 
 impl<W: Write> Out<W> {
@@ -92,6 +94,9 @@ impl<W: Write> Out<W> {
     }
 
     pub fn raw(&mut self, bytes: &[u8]) -> Result<(), ()> {
+        if !self.delay.is_zero() {
+            std::thread::sleep(self.delay);
+        }
         self.writer
             .write_all(bytes)
             .and_then(|()| self.writer.flush())

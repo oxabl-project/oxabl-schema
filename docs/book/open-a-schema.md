@@ -40,10 +40,24 @@ With a project open, drop a `.df` file on the window, or choose **New project fr
 
 Nothing is lost: `Ctrl+Z` brings the old working copy back. See [Edit](edit.md).
 
+## What the app does not keep
+
+The app does not keep the `CAN-` attributes, `LABEL-SA` and `VALMSG-SA` of a table, or the `BUFFER-POOL` of an index. When a file or a database has them, the app says which, in the window, on the error stream of the command line and in the answer to an assistant, and an export leaves them out. A migration does not touch them in the database, but a table that it drops and adds again comes back without them.
+
 ## Export a .df file
 
 Open **Versions**, pick a version and choose **Export .df**. The app writes the file in the code page that the schema came with. See [Versions and tags](versions.md).
 
+An export never replaces a project: the app refuses a name that ends in `.oxs` and any file that is a project, also through a link. The app reads only plain files, so a version from a file cannot name a pipe or a device. An export over a file that is there keeps its permissions (on Windows, only the read-only flag; the new file takes the access of its folder).
+
+## Export a report
+
+A report is the whole schema as one web page that you can read, print or send to someone who does not use the app. Choose **Export** in the title bar, then **Report of the schema…**, or **Report with the findings…** to add the [findings](health.md). The same two choices are in the command palette. Pick where to save the file.
+
+The page holds a table of contents, then each table with its fields, its indexes and the tables that likely join it. It has no script and loads nothing from the network, so it opens offline and nothing in it can run. It follows the light or dark setting of the browser and prints cleanly. Every name, label and description from the schema is shown as plain text, also when it holds markup.
+
+A report holds up to 5,000 tables. For more, the app says so and writes nothing. Like an export of a `.df` file, a report never replaces a project: the app refuses a name that ends in `.oxs` and any file that is a project.
+
 ## Close a project
 
-Choose **Close project** in the command palette. The app saves the working copy first.
+Choose **Close project** in the command palette. The app saves the working copy first. When it cannot, it asks before it closes without it.
