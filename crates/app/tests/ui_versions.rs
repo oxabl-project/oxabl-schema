@@ -813,6 +813,41 @@ fn close(ui: &Ui, cx: &mut TestAppContext) {
     assert!(!closed, "the window closed with scripts not saved");
 }
 
+fn close_project(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| {
+        window.click("find", cx);
+        window.dispatch_action(Box::new(oxabl_schema_app::actions::CloseProject), cx);
+    });
+}
+
+fn open_another(ui: &Ui, cx: &mut TestAppContext) {
+    let shell = ui.shell.clone();
+    ui.act(cx, move |window, cx| {
+        let path = std::path::Path::new("/work/other.oxs");
+        shell.update(cx, |shell, cx| shell.open_path(path, window, cx));
+    });
+}
+
+fn visible(window: &Window, label: &str) -> Option<ElementId> {
+    window
+        .elements()
+        .into_iter()
+        .find(|e| e.visible() && e.label() == Some(label))
+        .and_then(|e| e.path().last().cloned())
+}
+
+fn pick_another_from(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| window.click("migration-from", cx));
+    ui.wait(cx, "the versions to pick", |window, _| {
+        visible(window, "Empty").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        if let Some(id) = visible(window, "Empty") {
+            window.click(id, cx);
+        }
+    });
+}
+
 fn show_version_1(ui: &Ui, cx: &mut TestAppContext) {
     let session = ui.session(cx);
     cx.update(|cx| {
@@ -825,7 +860,14 @@ fn scripts_that_are_not_saved_are_asked_about_before_they_are_lost(cx: &mut Test
     let (ui, script) = on_the_migration_of_version_2(cx);
     edit_script(&ui, cx, &script);
 
-    for way in [quit, close, show_version_1] {
+    for way in [
+        quit,
+        close,
+        show_version_1,
+        close_project,
+        open_another,
+        pick_another_from,
+    ] {
         ask_to_leave(&ui, cx, way);
         keep_open(&ui, cx);
     }
@@ -858,6 +900,61 @@ fn scripts_that_are_not_saved_are_asked_about_before_they_are_lost(cx: &mut Test
             .iter()
             .any(|s| s.abl.contains("/* checked */")),
         "Save keeps the script with its version"
+    );
+}
+
+#[gpui_kit::test]
+fn close_project_with_scripts_not_saved_leaves_them_when_asked(cx: &mut TestAppContext) {
+    let (ui, script) = on_the_migration_of_version_2(cx);
+    edit_script(&ui, cx, &script);
+    ask_to_leave(&ui, cx, close_project);
+    ui.act(cx, |window, cx| window.click("scripts-leave", cx));
+    ui.wait(cx, "the close", |window, _| {
+        window.try_find("start").is_some()
+    });
+    ui.send(Command::OpenProject {
+        path: "/work/sp2k.oxs".into(),
+    });
+    let Reply::Migration(left) = ui.send(Command::Migration {
+        version: VersionId(2),
+    }) else {
+        panic!("the engine gives the migration");
+    };
+    assert!(
+        left.scripts
+            .iter()
+            .all(|s| !s.abl.contains("/* checked */"))
+    );
+}
+
+#[gpui_kit::test]
+fn another_project_that_an_assistant_opens_never_gets_the_edited_scripts(cx: &mut TestAppContext) {
+    let (ui, script) = on_the_migration_of_version_2(cx);
+    edit_script(&ui, cx, &script);
+    ui.send(Command::CreateProject {
+        path: "/work/other.oxs".into(),
+        df: Some("/work/sp2k.df".into()),
+    });
+    ui.wait(cx, "the notice", |window, _| {
+        Ui::label_of(window, "migration-notice").contains("were not saved")
+    });
+    quit(&ui, cx);
+    ui.wait(cx, "the quit with no question", |window, _| {
+        window.try_find("start").is_some()
+    });
+    assert!(cx.update(|cx| ui.shell.read(cx).session().read(cx).project.is_none()));
+    ui.send(Command::OpenProject {
+        path: "/work/sp2k.oxs".into(),
+    });
+    let Reply::Migration(left) = ui.send(Command::Migration {
+        version: VersionId(2),
+    }) else {
+        panic!("the engine gives the migration");
+    };
+    assert!(
+        left.scripts
+            .iter()
+            .all(|s| !s.abl.contains("/* checked */"))
     );
 }
 

@@ -85,6 +85,8 @@ You can plan a migration between any two schemas. To save it, simulate it or app
 
 **Save** keeps your renames and your edited scripts with the version that the migration leads to. The row on **Versions** then has a migration mark. The app plans the migration again each time, from the two versions and what you saved.
 
+Edited scripts that are not saved are asked about before anything replaces them: another **From** or **To**, another migration, **Close project**, opening or starting another project, and quitting. Choose **Save** to keep them with the version, or leave them. When an assistant opens another project, the edited scripts are left and the screen says so: they are never saved into the other project.
+
 ## Export it
 
 Choose **Export** and pick a folder. The app writes:

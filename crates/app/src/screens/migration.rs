@@ -17,7 +17,7 @@ use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, ElementId, Entity, Focusable as _, PathPromptOptions,
-    Role, ScrollHandle, SharedString, Subscription, Window, div, px,
+    Role, ScrollHandle, SharedString, Subscription, WeakEntity, Window, div, px,
 };
 use oxabl_schema_api::{ASK_RUN_SCRIPTS, ASK_SCRIPT_RAN};
 use oxabl_schema_api::{
@@ -119,7 +119,10 @@ pub struct MigrationScreen {
     editor: Entity<EditorState>,
     editor_for: Option<Step>,
     versions: Rc<Vec<VersionInfo>>,
-    revision: Option<u64>,
+    /// The path and the revision of the project that the screen shows.
+    revision: Option<(String, u64)>,
+    /// The path of the project that the edited scripts belong to.
+    edits_of: Option<String>,
     request: u64,
     records: Vec<AppliedMigration>,
     /// The scroll of the steps, so that the end of a run comes into view.
@@ -163,6 +166,7 @@ impl MigrationScreen {
             editor_for: None,
             versions: Rc::new(Vec::new()),
             revision: None,
+            edits_of: None,
             request: 0,
             records: Vec::new(),
             steps_scroll: ScrollHandle::new(),
@@ -288,10 +292,12 @@ impl MigrationScreen {
     fn session_changed(&mut self, cx: &mut Context<Self>) {
         self.forget_other_connection(cx);
         let project = self.session.read(cx).project.clone();
-        let revision = project.as_ref().map(|p| p.revision);
+        let revision = project.as_ref().map(|p| (p.path.clone(), p.revision));
         if revision == self.revision {
             return;
         }
+        let path = project.as_ref().map(|p| p.path.clone());
+        let other = self.revision.as_ref().map(|(path, _)| path) != path.as_ref();
         self.revision = revision;
         let Some(project) = project else {
             self.target = None;
@@ -301,6 +307,13 @@ impl MigrationScreen {
             cx.notify();
             return;
         };
+        if other && self.target.is_some() {
+            if self.dirty {
+                self.notice = Some(EDITS_LEFT.to_string());
+            }
+            self.target = None;
+            self.dirty = false;
+        }
         if self.target.is_none() {
             let from = project.head.map_or(VersionRef::Empty, |_| VersionRef::Head);
             self.target = Some(Target::Pair {
@@ -404,6 +417,9 @@ impl MigrationScreen {
         }
         script.abl = text;
         script.generated = false;
+        if !self.dirty {
+            self.edits_of = self.revision.as_ref().map(|(path, _)| path.clone());
+        }
         self.dirty = true;
         cx.notify();
     }
@@ -455,6 +471,12 @@ impl MigrationScreen {
         let Some(version) = self.version() else {
             return;
         };
+        let open = self.session.read(cx).project.as_ref().map(|p| &p.path);
+        if self.dirty && open != self.edits_of.as_ref() {
+            self.failure = Some(EDITS_ELSEWHERE.to_string());
+            cx.notify();
+            return;
+        }
         let scripts: Vec<MigrationScript> = (self.scripts.iter())
             .filter(|s| !s.generated)
             .cloned()
@@ -1105,14 +1127,22 @@ impl MigrationScreen {
         let this = cx.entity().downgrade();
         let pick_from: OnPick = {
             let (this, renames) = (this.clone(), renames.clone());
-            Rc::new(move |side, _, cx| {
-                this.update(cx, |s, cx| s.plan(side, to.clone(), renames.clone(), cx))
-                    .ok();
+            Rc::new(move |side, window, cx| {
+                let target = Target::Pair {
+                    from: side,
+                    to: to.clone(),
+                    renames: renames.clone(),
+                };
+                pick(&this, target, window, cx);
             })
         };
-        let pick_to: OnPick = Rc::new(move |side, _, cx| {
-            this.update(cx, |s, cx| s.plan(from.clone(), side, renames.clone(), cx))
-                .ok();
+        let pick_to: OnPick = Rc::new(move |side, window, cx| {
+            let target = Target::Pair {
+                from: from.clone(),
+                to: side,
+                renames: renames.clone(),
+            };
+            pick(&this, target, window, cx);
         });
         (pick_from, pick_to)
     }
@@ -1768,12 +1798,31 @@ pub fn ask_during_apply<V: 'static>(
     });
 }
 
+/// Shows the migration to `target` on the screen, after the question when that loses edited
+/// scripts.
+fn pick(screen: &WeakEntity<MigrationScreen>, target: Target, window: &mut Window, cx: &mut App) {
+    let Some(screen) = screen.upgrade() else {
+        return;
+    };
+    let shown = screen.read(cx);
+    if !shown.dirty || shown.target.as_ref() == Some(&target) {
+        screen.update(cx, |s, cx| s.set_target(target, cx));
+        return;
+    }
+    let words = ("Leave the scripts not saved?", "Stay", "Leave");
+    let to = screen.clone();
+    ask_scripts_unsaved(window, cx, screen, words, move |_, cx| {
+        let target = target.clone();
+        to.update(cx, |s, cx| s.set_target(target, cx));
+    });
+}
+
 /// Asks before edited scripts that are not saved are lost. **Save** keeps them
 /// with the version first, **Leave** lets them go; `then` runs after either.
 /// The words are the title, the way to stay, and the way to leave.
-pub fn ask_scripts_unsaved<V: 'static>(
+pub fn ask_scripts_unsaved(
     window: &mut Window,
-    cx: &mut Context<V>,
+    cx: &mut App,
     screen: Entity<MigrationScreen>,
     words: (&'static str, &'static str, &'static str),
     then: impl Fn(&mut Window, &mut App) + 'static,
@@ -1825,6 +1874,12 @@ pub fn ask_scripts_unsaved<V: 'static>(
             })
     });
 }
+
+/// What the screen says when another project opened over edited scripts.
+const EDITS_LEFT: &str = "Another project opened. The scripts that you edited were not saved.";
+
+/// Why the screen does not save edited scripts into the project that is open now.
+const EDITS_ELSEWHERE: &str = "These scripts belong to another project. They were not saved.";
 
 /// What the question about edited scripts says.
 const SCRIPTS_UNSAVED: &str =

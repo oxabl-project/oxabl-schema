@@ -364,6 +364,14 @@ impl Shell {
             && !path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("df"));
+        let words = ("Open with the scripts not saved?", "Stay", "Open");
+        let again = path.to_path_buf();
+        if let Some(screen) = self.losing(|m| replaces && m.unsaved(), cx) {
+            Self::ask_scripts_then(screen, words, window, cx, move |shell, window, cx| {
+                shell.open_path(&again, window, cx);
+            });
+            return;
+        }
         if !(replaces && self.save_failed(cx).is_some()) {
             self.open_path_now(path, cx);
             return;
@@ -438,6 +446,12 @@ impl Shell {
     }
 
     fn prompt_new_from_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = ("Start with the scripts not saved?", "Stay", "Start");
+        if let Some(screen) = self.losing(MigrationScreen::unsaved, cx) {
+            let again = Self::prompt_new_from_database;
+            Self::ask_scripts_then(screen, words, window, cx, again);
+            return;
+        }
         if self.session.read(cx).project.is_some() && self.save_failed(cx).is_some() {
             let shell = cx.entity().downgrade();
             self.ask_give_up(window, cx, "Start", move |window, cx| {
@@ -569,21 +583,11 @@ impl Shell {
     }
 
     fn show(&mut self, show: Show, window: &mut Window, cx: &mut Context<Self>) {
-        let losing = (self.screens.migration.clone()).filter(|m| m.read(cx).would_lose(&show));
-        if let Some(screen) = losing {
-            let shell = cx.entity().downgrade();
-            crate::screens::migration::ask_scripts_unsaved(
-                window,
-                cx,
-                screen,
-                ("Leave the scripts not saved?", "Stay", "Leave"),
-                move |window, cx| {
-                    let show = show.clone();
-                    shell
-                        .update(cx, |shell, cx| shell.show(show, window, cx))
-                        .ok();
-                },
-            );
+        let words = ("Leave the scripts not saved?", "Stay", "Leave");
+        if let Some(screen) = self.losing(|m| m.would_lose(&show), cx) {
+            Self::ask_scripts_then(screen, words, window, cx, move |shell, window, cx| {
+                shell.show(show.clone(), window, cx);
+            });
             return;
         }
         match show {
@@ -648,22 +652,9 @@ impl Shell {
             );
             return true;
         }
-        if let Some(screen) = self
-            .screens
-            .migration
-            .clone()
-            .filter(|m| m.read(cx).unsaved())
-        {
-            let shell = cx.entity().downgrade();
-            crate::screens::migration::ask_scripts_unsaved(
-                window,
-                cx,
-                screen,
-                ("Quit with the scripts not saved?", "Keep open", "Quit"),
-                move |window, cx| {
-                    shell.update(cx, |shell, cx| shell.quit(window, cx)).ok();
-                },
-            );
+        let words = ("Quit with the scripts not saved?", "Keep open", "Quit");
+        if let Some(screen) = self.losing(MigrationScreen::unsaved, cx) {
+            Self::ask_scripts_then(screen, words, window, cx, Self::quit);
             return true;
         }
         if self.session.read(cx).project.is_none() {
@@ -716,6 +707,11 @@ impl Shell {
 
     /// Closes the project, after a question when its working copy could not be saved.
     fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = ("Close with the scripts not saved?", "Keep open", "Close");
+        if let Some(screen) = self.losing(MigrationScreen::unsaved, cx) {
+            Self::ask_scripts_then(screen, words, window, cx, Self::close_project);
+            return;
+        }
         if self.save_failed(cx).is_none() {
             self.session.update(cx, |s, cx| s.close(cx));
             return;
@@ -727,6 +723,33 @@ impl Shell {
             });
             closed.ok();
         });
+    }
+
+    /// The Migration screen, when `lost` says that a step loses its edited scripts: a quit, a
+    /// close, another project or another migration.
+    fn losing(
+        &self,
+        lost: impl Fn(&MigrationScreen) -> bool,
+        cx: &App,
+    ) -> Option<Entity<MigrationScreen>> {
+        let screen = self.screens.migration.clone();
+        screen.filter(|m| lost(m.read(cx)))
+    }
+
+    /// Asks about the edited scripts of `screen` that are not saved; `again` runs after the
+    /// answer.
+    fn ask_scripts_then(
+        screen: Entity<MigrationScreen>,
+        words: (&'static str, &'static str, &'static str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        again: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let shell = cx.entity().downgrade();
+        let then = move |window: &mut Window, cx: &mut App| {
+            shell.update(cx, |shell, cx| again(shell, window, cx)).ok();
+        };
+        crate::screens::migration::ask_scripts_unsaved(window, cx, screen, words, then);
     }
 
     /// Asks whether to leave the working copy that could not be saved. When the
