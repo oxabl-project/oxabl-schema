@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use oxabl_schema_api::{Event, Failure, FailureKind, Origin, Project, Reply, VersionId};
-use oxabl_schema_image::Image;
+use oxabl_schema_image::{Image, not_kept_sentence};
 use oxabl_schema_store::{NewVersion, Store, StoreError};
 
-use crate::schema::{Answer, SchemaSide, Work, storage};
+use crate::schema::{Answer, Miss, SchemaSide, Work, storage};
 
 /// Whether the working copy could be saved.
 #[derive(Debug, Default)]
@@ -30,16 +30,39 @@ fn file_name(path: &str) -> String {
 }
 
 impl SchemaSide {
+    /// Makes a project, from a `.df` file when `df` names one. What the image does not keep of
+    /// the file is worked out while the first version is written.
     pub fn create(&mut self, path: &str, df: Option<&str>, events: &mut Vec<Event>) -> Answer {
         let first = match df {
-            Some(df) => Some((df, self.read_df(df)?)),
+            Some(df) => Some((df, self.load_df(df)?)),
             None => None,
         };
         self.leave(events)?;
         self.work = None;
+        let loaded = first
+            .as_ref()
+            .map(|(_, (image, text))| (image, text.as_str()));
+        std::thread::scope(|scope| {
+            let note = loaded
+                .map(|(image, text)| scope.spawn(move || not_kept_sentence(&image.not_kept(text))));
+            let made = self.make(path, first.as_ref().map(|(df, (image, _))| (*df, image)));
+            let note = note.and_then(|note| note.join().ok().flatten());
+            made.map(|(store, work)| {
+                self.notes.loaded = note;
+                self.start(path, store, work, events)
+            })
+        })
+    }
+
+    /// A new project file, with a first version of `first` when it is given.
+    fn make(
+        &mut self,
+        path: &str,
+        first: Option<(&str, &Image)>,
+    ) -> Result<(Box<dyn Store>, Opened), Miss> {
         let mut store = self.shelf.create(Path::new(path)).map_err(storage)?;
-        let committed = match &first {
-            Some((df, (image, _))) => {
+        let committed = match first {
+            Some((df, image)) => {
                 let (created_ms, author) = {
                     let world = self.shared.world();
                     (world.now_ms(), world.author())
@@ -57,10 +80,7 @@ impl SchemaSide {
         };
         let read = committed.and_then(|()| read_work(&mut *store));
         match read {
-            Ok(work) => {
-                self.notes.loaded = first.and_then(|(_, (_, note))| note);
-                Ok(self.start(path, store, work, events))
-            }
+            Ok(work) => Ok((store, work)),
             Err(error) => {
                 let failure = storage(error);
                 match self.shelf.discard(Path::new(path), store) {

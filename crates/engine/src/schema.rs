@@ -237,7 +237,12 @@ impl SchemaSide {
                 version,
                 confirm,
                 script_ran,
-            } => self.apply(*version, confirm, *script_ran),
+            } => self.apply(*version, confirm, *script_ran, true),
+            Command::ApplyGeneratedMigration {
+                version,
+                confirm,
+                script_ran,
+            } => self.apply(*version, confirm, *script_ran, false),
             Command::EndApply { version, confirm } => self.end_apply(*version, confirm),
             Command::ReplaceConnection { name, connection } => {
                 connections::replace(&self.shared, name, connection.clone()).map_err(Into::into)
@@ -331,12 +336,18 @@ impl SchemaSide {
     /// file that the app cannot read whole is refused, so that no object is left
     /// out without a word.
     pub fn read_df(&self, path: &str) -> Result<(Image, Option<String>), Failure> {
+        let (image, text) = self.load_df(path)?;
+        let note = not_kept_sentence(&image.not_kept(&text));
+        Ok((image, note))
+    }
+
+    /// Reads a whole `.df` file, with its text. A file that the app cannot read whole is refused.
+    pub fn load_df(&self, path: &str) -> Result<(Image, String), Failure> {
         let text = self.read_text(path)?;
         let loaded = Image::from_df(&text)
             .map_err(|error| Failure::new(FailureKind::Invalid, error.to_string()))?;
         if loaded.problems.is_empty() {
-            let note = not_kept_sentence(&loaded.image.not_kept(&text));
-            return Ok((loaded.image, note));
+            return Ok((loaded.image, text));
         }
         let shown: Vec<&str> = loaded
             .problems
