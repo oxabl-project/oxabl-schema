@@ -119,7 +119,7 @@ impl ConnectForm {
             host: input(window, cx, "Host name", ""),
             port: input(window, cx, "Port or service", ""),
             user: input(window, cx, "Optional", ""),
-            password: input(window, cx, "Name of a variable, such as OE_PASSWORD", ""),
+            password: input(window, cx, "Such as OE_PASSWORD", ""),
             container: input(window, cx, "Container name", ""),
             command: input(window, cx, "_progres -b -db … -p {program}", &command),
         };
