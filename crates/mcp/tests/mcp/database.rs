@@ -502,3 +502,46 @@ fn a_command_that_takes_a_while_still_gets_its_answer() {
         "the answer is far too large, but it comes"
     );
 }
+
+#[test]
+fn the_schema_of_the_database_needs_the_database_switch() {
+    let rig = connected();
+    let read_only = Permissions { edit: true, ..NONE };
+    rig.server.set_permissions(read_only);
+    let asks = [
+        ("schema_summary", json!({ "version": "database" })),
+        ("table", json!({ "name": "Item", "version": "database" })),
+        ("table", json!({ "names": ["Item"], "version": "database" })),
+        ("compare", json!({ "from": "database", "to": "head" })),
+        ("compare", json!({ "from": "head", "to": "database" })),
+        ("plan_migration", json!({ "from": "database" })),
+        (
+            "export_df",
+            json!({ "path": "db.df", "version": "database" }),
+        ),
+        (
+            "export_report",
+            json!({ "path": "db.html", "version": "database" }),
+        ),
+        (
+            "export_plan",
+            json!({ "from": "database", "to": "head", "directory": "plan" }),
+        ),
+    ];
+    for (tool, arguments) in &asks {
+        let failure = rig.fails(tool, arguments);
+        assert_eq!(failure["error"], "not_allowed", "{tool}");
+        assert!(
+            failure["message"]
+                .as_str()
+                .must("a message")
+                .contains("needs the database switch"),
+            "{tool}: {failure}"
+        );
+    }
+    assert!(!rig.folder.join("db.df").exists());
+    rig.server.set_permissions(ALL);
+    for (tool, arguments) in &asks {
+        rig.ok(tool, arguments);
+    }
+}

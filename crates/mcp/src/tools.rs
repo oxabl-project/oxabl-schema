@@ -91,7 +91,8 @@ const fn optional(name: &'static str, kind: Kind, description: &'static str) -> 
 }
 
 const VERSION_TEXT: &str = "draft (the working copy), head (the newest version), empty, \
-database (the connected database), a version number, a tag, or file:PATH for a .df file.";
+database (the connected database, with the database switch), a version number, a tag, or file:PATH \
+for a .df file.";
 const OFFSET: Param = optional(
     "offset",
     Kind::Integer,
@@ -1297,12 +1298,16 @@ fn refusal(switch: Switch, permissions: Permissions) -> Option<String> {
     if missing.is_empty() {
         return None;
     }
-    let words = missing.join(" and ");
-    let list = missing.join(",");
-    Some(format!(
+    Some(refusal_of(&missing.join(",")))
+}
+
+/// The answer to a call that needs the switches of `list`, such as `edit,database`.
+pub(crate) fn refusal_of(list: &str) -> String {
+    let words = list.replace(',', " and ");
+    format!(
         "Not allowed. This needs the {words} switch. The person can turn it on in the \
          settings of the app, or start the server with --allow {list}."
-    ))
+    )
 }
 
 /// The most places of the guide that a search gives.

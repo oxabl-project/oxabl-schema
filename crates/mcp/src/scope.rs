@@ -9,6 +9,7 @@ use oxabl_schema_api::{Command, Reply, VersionRef};
 
 use crate::path_text::{self, Flavor, Problem, TextPath};
 use crate::protocol::{self, Call};
+use crate::tools;
 
 /// What a path is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +196,22 @@ fn names_a_path(command: &Command) -> bool {
     }
 }
 
+/// Whether a version of the command is the schema of the connected database, which the app
+/// reads with a program in the database.
+fn names_the_database(command: &Command) -> bool {
+    let database = |version: &VersionRef| *version == VersionRef::Database;
+    match command {
+        Command::Summary { version }
+        | Command::Table { version, .. }
+        | Command::ExportDf { version, .. }
+        | Command::ExportReport { version, .. } => database(version),
+        Command::Compare { from, to, .. }
+        | Command::PlanMigration { from, to, .. }
+        | Command::ExportPlan { from, to, .. } => database(from) || database(to),
+        _ => false,
+    }
+}
+
 fn visit_version(version: &mut VersionRef, visit: Visit<'_>) -> Result<(), String> {
     match version {
         VersionRef::File(path) => visit(path, Use::ReadDf),
@@ -243,6 +260,9 @@ fn visit_paths(command: &mut Command, visit: Visit<'_>) -> Result<(), String> {
 /// Replaces each path of the command by the path that it leads to, when an assistant may use
 /// it, or says what is allowed. `None` when the client went away.
 pub fn check(call: &Call<'_>, command: &mut Command) -> Option<Result<(), String>> {
+    if names_the_database(command) && !call.permissions.database {
+        return Some(Err(tools::refusal_of("database")));
+    }
     if !names_a_path(command) {
         return Some(Ok(()));
     }
