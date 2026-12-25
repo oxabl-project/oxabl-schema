@@ -168,12 +168,18 @@ fn main() {
         cx.set_reduce_motion(true);
     });
     let started = Instant::now();
+    if std::env::args().any(|a| a == "--overview") {
+        overview_part(&mut run);
+        println!("done in {} ms", started.elapsed().as_millis());
+        return;
+    }
     if std::env::args().any(|a| a == "--choose") {
         choose_part(&mut run);
         println!("done in {} ms", started.elapsed().as_millis());
         return;
     }
     states(&mut run);
+    overview_part(&mut run);
     second_part(&mut run);
     third_part(&mut run);
     choose_part(&mut run);
@@ -355,4 +361,52 @@ fn choose_part(run: &mut Run) {
     run.select(&shell, "Customer");
     choose_fields(run, handle);
     run.shot(handle, "choose-narrow-light");
+}
+
+fn overview_part(run: &mut Run) {
+    let (handle, shell) = run.open(size(px(1440.), px(900.)), SP2K);
+    run.create(&shell);
+    run.shot(handle, "overview-light");
+    run.dark(true);
+    run.shot(handle, "overview-dark");
+    run.dark(false);
+    run.select(&shell, "Order");
+    run.shot(handle, "joins-light");
+    run.dark(true);
+    run.shot(handle, "joins-dark");
+    run.dark(false);
+    run.act(handle, |window, cx| window.click("table-more", cx));
+    run.shot(handle, "more-menu-snippets-light");
+    run.act(handle, |window, cx| window.press("escape", cx));
+    run.act(handle, |window, cx| window.press("ctrl-shift-t", cx));
+    run.settle();
+    run.act(handle, |window, cx| window.click("go-overview", cx));
+    run.shot(handle, "overview-changes-light");
+    run.dark(true);
+    run.shot(handle, "overview-changes-dark");
+    run.dark(false);
+
+    let (handle, shell) = run.open(size(px(800.), px(600.)), SP2K);
+    run.create(&shell);
+    run.shot(handle, "overview-800");
+    run.look(false, 200, theme::Contrast::Normal);
+    run.shot(handle, "overview-800-big");
+    run.look(false, 100, theme::Contrast::Normal);
+    run.select(&shell, "Order");
+    run.act(handle, |window, cx| window.click("table-more", cx));
+    run.shot(handle, "narrow-more-menu");
+    run.act(handle, |window, cx| window.press("escape", cx));
+
+    let (handle, shell) = run.open(size(px(2560.), px(1440.)), &schema_df(2_000, 40, 7));
+    run.create(&shell);
+    for _ in 0..30 {
+        run.settle();
+    }
+    run.shot(handle, "overview-2000-wide");
+
+    let (handle, shell) = run.open(size(px(1100.), px(700.)), &long_names());
+    run.create(&shell);
+    run.shot(handle, "overview-long-names");
+    run.select(&shell, "customer-shipping-address-history-archive-03");
+    run.shot(handle, "long-names-light");
 }

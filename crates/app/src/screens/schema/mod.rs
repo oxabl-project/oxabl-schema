@@ -5,6 +5,7 @@ pub mod grid;
 pub mod indexes;
 pub mod inspector;
 pub mod objects;
+pub mod overview;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,21 +17,25 @@ use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Editor, EditorState, Input, InputState};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{IconName, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, Role, SharedString, Subscription, Window,
     div, px,
 };
-use oxabl_schema_api::{Edit, IndexFieldView, IndexView, ObjectKind, ObjectName, TableView};
+use oxabl_schema_api::{
+    Command, Edit, IndexFieldView, IndexView, ObjectKind, ObjectName, Relation, Reply, TableView,
+};
 
 use self::grid::{FieldGrid, GridEvent};
 use self::indexes::{IndexEvent, IndexPanel};
 use self::inspector::{Inspector, Target};
 use self::objects::{ObjectList, ObjectsEvent};
+use self::overview::{Overview, OverviewEvent};
 use crate::actions::{
-    AddField, AddIndex, CopyFields, CopyTableDf, CopyTableJson, CopyTempTable, DuplicateTable,
-    MoveDown, MoveUp, PasteFields, RemoveSelected, RenameSelected, ToggleInspector,
+    AddField, AddIndex, CopyFields, CopyFind, CopyForEach, CopyTableDf, CopyTableJson,
+    CopyTempTable, DuplicateTable, GoBack, GoForward, GoOverview, MoveDown, MoveUp, PasteFields,
+    RemoveSelected, RenameSelected, ToggleInspector,
 };
 use crate::session::{Selected, Session};
 use crate::theme::Look;
@@ -41,6 +46,10 @@ use crate::widgets::{df_highlight, icon_button, quiet};
 const NARROW_OBJECTS_PX: f32 = 900.0;
 /// Below this width the inspector floats over the table.
 const NARROW_INSPECTOR_PX: f32 = 1200.0;
+/// The places that back and forward each remember.
+const HISTORY_MAX: usize = 64;
+/// The joined tables shown above the tabs of a table.
+const JOINS_SHOWN: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableTab {
@@ -86,7 +95,16 @@ pub struct SchemaScreen {
     inspector: Entity<Inspector>,
     text: Entity<EditorState>,
     history: Entity<HistoryPanel>,
+    overview: Entity<Overview>,
     text_source: Option<Rc<TableView>>,
+    back: Vec<Selected>,
+    forward: Vec<Selected>,
+    /// The selection that back and forward last saw.
+    seen: Option<Selected>,
+    /// Whether the next change of selection comes from back or forward.
+    walking: bool,
+    /// The tables that likely join the table in view, best first.
+    joins: Rc<Vec<Join>>,
     tab: TableTab,
     show_objects: bool,
     show_inspector: bool,
@@ -115,7 +133,15 @@ impl SchemaScreen {
             state
         });
         let history = cx.new(|cx| HistoryPanel::new(session.clone(), window, cx));
+        let overview = cx.new(|cx| Overview::new(session.clone(), cx));
         let subscriptions = vec![
+            cx.subscribe_in(
+                &overview,
+                window,
+                |this, _, event: &OverviewEvent, window, cx| match event {
+                    OverviewEvent::Open(object) => this.go_to(object, window, cx),
+                },
+            ),
             cx.subscribe_in(
                 &objects,
                 window,
@@ -146,7 +172,13 @@ impl SchemaScreen {
             inspector,
             text,
             history,
+            overview,
             text_source: None,
+            back: Vec::new(),
+            forward: Vec::new(),
+            seen: None,
+            walking: false,
+            joins: Rc::new(Vec::new()),
             tab: TableTab::Fields,
             show_objects: true,
             show_inspector: true,
@@ -199,8 +231,14 @@ impl SchemaScreen {
             Some(Selected::Table(_)) => {}
             None => self.set_target(Target::None, cx),
         }
+        let to_overview = selected.is_none() && self.seen.is_some();
+        self.remember(selected.clone());
         self.sync_history(cx);
+        if to_overview && !self.objects.focus_handle(cx).contains_focused(window, cx) {
+            self.overview.focus_handle(cx).focus(window, cx);
+        }
         let Some(table) = table else {
+            cx.notify();
             return;
         };
         let fresh = !self
@@ -217,7 +255,9 @@ impl SchemaScreen {
             if !same_table {
                 let field = self.grid.read(cx).cursor_field(cx);
                 self.set_target(field.map_or(Target::Table, Target::Field), cx);
+                self.joins = Rc::new(Vec::new());
             }
+            self.read_joins(table.name.clone(), cx);
         }
         self.resolve_pending(&table, window, cx);
         if std::mem::take(&mut self.focus_on_load) {
@@ -367,6 +407,104 @@ impl SchemaScreen {
         if let Some(table) = self.session.read(cx).table.clone() {
             copy_text(df::temp_table(&table), "Temp-table", window, cx);
         }
+    }
+
+    pub fn copy_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(table) = self.session.read(cx).table.clone() {
+            copy_text(df::find(&table), "FIND", window, cx);
+        }
+    }
+
+    pub fn copy_for_each(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(table) = self.session.read(cx).table.clone() {
+            copy_text(df::for_each(&table), "FOR EACH", window, cx);
+        }
+    }
+
+    /// Keeps the place that the person leaves, for back.
+    fn remember(&mut self, selected: Option<Selected>) {
+        if selected == self.seen {
+            return;
+        }
+        let left = std::mem::replace(&mut self.seen, selected);
+        if std::mem::take(&mut self.walking) {
+            return;
+        }
+        if let Some(left) = left {
+            push_bounded(&mut self.back, left);
+            self.forward.clear();
+        }
+    }
+
+    pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut from = std::mem::take(&mut self.back);
+        let mut to = std::mem::take(&mut self.forward);
+        self.walk(&mut from, &mut to, window, cx);
+        self.back = from;
+        self.forward = to;
+    }
+
+    pub fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut from = std::mem::take(&mut self.forward);
+        let mut to = std::mem::take(&mut self.back);
+        self.walk(&mut from, &mut to, window, cx);
+        self.forward = from;
+        self.back = to;
+    }
+
+    /// Opens the newest place of `from` that still exists, and keeps the
+    /// current one in `to`.
+    fn walk(
+        &mut self,
+        from: &mut Vec<Selected>,
+        to: &mut Vec<Selected>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self.session.read(cx);
+        let current = session.selected.clone();
+        let Some(summary) = session.summary.clone() else {
+            return;
+        };
+        while let Some(place) = from.pop() {
+            let exists = match &place {
+                Selected::Table(name) => summary.tables.iter().any(|t| &t.name == name),
+                Selected::Sequence(name) => summary.sequences.iter().any(|q| &q.name == name),
+            };
+            if !exists || current.as_ref() == Some(&place) {
+                continue;
+            }
+            if let Some(current) = current {
+                push_bounded(to, current);
+            }
+            self.walking = true;
+            self.session.update(cx, |s, cx| s.select(Some(place), cx));
+            self.focus_table(window, cx);
+            return;
+        }
+    }
+
+    pub fn go_overview(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.session.update(cx, |s, cx| s.select(None, cx));
+    }
+
+    fn read_joins(&mut self, table: String, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let command = Command::Relations {
+            table: Some(table.clone()),
+        };
+        self.session.update(cx, |session, cx| {
+            session.send(command, cx, move |session, reply, cx| {
+                let current = session.table.as_ref().is_some_and(|t| t.name == table);
+                if let (true, Reply::Relations(list)) = (current, reply) {
+                    this.update(cx, |screen, cx| {
+                        screen.joins = Rc::new(joins_of(&table, &list));
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+        });
     }
 
     pub fn duplicate_table(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -624,6 +762,45 @@ impl SchemaScreen {
     }
 }
 
+/// A table that likely joins the table in view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Join {
+    table: String,
+    fields: Vec<String>,
+}
+
+fn joins_of(table: &str, relations: &[Relation]) -> Vec<Join> {
+    let mut sorted: Vec<&Relation> = relations.iter().collect();
+    sorted.sort_by_key(|r| std::cmp::Reverse(r.confidence));
+    let mut joins: Vec<Join> = Vec::new();
+    for relation in sorted {
+        let other = if relation.parent == table {
+            &relation.child
+        } else if relation.child == table {
+            &relation.parent
+        } else {
+            continue;
+        };
+        if other != table && !joins.iter().any(|j| &j.table == other) {
+            joins.push(Join {
+                table: other.clone(),
+                fields: relation.fields.clone(),
+            });
+        }
+    }
+    joins
+}
+
+fn push_bounded(places: &mut Vec<Selected>, place: Selected) {
+    if places.last() == Some(&place) {
+        return;
+    }
+    if places.len() >= HISTORY_MAX {
+        places.remove(0);
+    }
+    places.push(place);
+}
+
 fn copy_text(text: String, what: &str, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
     window.push_notification(
@@ -712,6 +889,7 @@ impl SchemaScreen {
                         .on_click(cx.listener(|this, _, w, cx| this.toggle_objects(w, cx))),
                 )
             })
+            .child(self.walk_buttons())
             .child(
                 div()
                     .flex_1()
@@ -743,23 +921,105 @@ impl SchemaScreen {
                 icon_button("table-add-field", IconName::Plus, "Add field")
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(AddField), cx)),
             )
+            .when(!narrow, |this| {
+                this.child(
+                    icon_button("table-add-index", IconName::SortAscending, "Add index")
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(AddIndex), cx)),
+                )
+                .child(
+                    icon_button("table-rename", Icons::Pencil, "Rename")
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(RenameSelected), cx)),
+                )
+                .child(
+                    icon_button("table-remove", Icons::Trash, "Remove")
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(RemoveSelected), cx)),
+                )
+                .child(
+                    icon_button("table-details", IconName::PanelRight, "Details")
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleInspector), cx)),
+                )
+            })
+            .child(more_menu(narrow))
+    }
+
+    fn walk_buttons(&self) -> impl IntoElement {
+        div()
+            .flex_none()
+            .flex()
+            .when(self.back.is_empty() && self.forward.is_empty(), |this| {
+                this.hidden()
+            })
             .child(
-                icon_button("table-add-index", IconName::SortAscending, "Add index")
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(AddIndex), cx)),
+                icon_button("go-back", IconName::ArrowLeft, "Back")
+                    .disabled(self.back.is_empty())
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(GoBack), cx)),
             )
             .child(
-                icon_button("table-rename", Icons::Pencil, "Rename")
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(RenameSelected), cx)),
+                icon_button("go-forward", IconName::ArrowRight, "Forward")
+                    .disabled(self.forward.is_empty())
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(GoForward), cx)),
             )
-            .child(
-                icon_button("table-remove", Icons::Trash, "Remove")
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(RemoveSelected), cx)),
-            )
-            .child(
-                icon_button("table-details", IconName::PanelRight, "Details")
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleInspector), cx)),
-            )
-            .child(more_menu())
+    }
+
+    /// The tables that likely join this one, each a button that opens it.
+    fn joins_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.joins.is_empty() {
+            return None;
+        }
+        let look = *Look::global(cx);
+        let more = self.joins.len().saturating_sub(JOINS_SHOWN);
+        let buttons = self
+            .joins
+            .iter()
+            .take(JOINS_SHOWN)
+            .enumerate()
+            .map(|(at, join)| {
+                let table = join.table.clone();
+                Button::new(gpui_kit::ElementId::NamedInteger("join".into(), at as u64))
+                    .ghost()
+                    .xsmall()
+                    .label(SharedString::from(join.table.clone()))
+                    .accessibility_label(SharedString::from(format!("Open {}", join.table)))
+                    .tooltip(SharedString::from(join.fields.join(", ")))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let object = ObjectName {
+                            kind: ObjectKind::Table,
+                            table: None,
+                            name: table.clone(),
+                        };
+                        this.go_to(&object, window, cx);
+                    }))
+            })
+            .collect::<Vec<_>>();
+        Some(
+            div()
+                .id("joins")
+                .test_support()
+                .role(Role::Group)
+                .aria_label("Likely joins")
+                .flex_none()
+                .px(look.grid(4))
+                .pt(look.grid(1))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(look.grid(1))
+                .child(
+                    div()
+                        .mr(look.grid(1))
+                        .child(crate::widgets::caption("Joins", cx)),
+                )
+                .children(buttons)
+                .when(more > 0, |this| {
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(SharedString::from(format!("+{more}"))),
+                    )
+                })
+                .into_any_element(),
+        )
     }
 
     fn tabs(&self, table: &TableView, cx: &mut Context<Self>) -> impl IntoElement {
@@ -896,25 +1156,48 @@ impl SchemaScreen {
             .into_any_element()
     }
 
+    fn overview_center(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(
+                narrow || !self.back.is_empty() || !self.forward.is_empty(),
+                |this| {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(look.grid(2))
+                            .px(look.grid(4))
+                            .pt(look.grid(3))
+                            .when(narrow, |this| {
+                                this.child(
+                                    icon_button("show-objects", IconName::PanelLeftOpen, "Tables")
+                                        .on_click(
+                                            cx.listener(|this, _, w, cx| {
+                                                this.toggle_objects(w, cx)
+                                            }),
+                                        ),
+                                )
+                            })
+                            .child(self.walk_buttons()),
+                    )
+                },
+            )
+            .child(div().flex_1().min_h_0().child(self.overview.clone()))
+            .into_any_element()
+    }
+
     fn center(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let session = self.session.read(cx);
         let selected = session.selected.clone();
         let table = session.table.clone();
         let look = *Look::global(cx);
         match (selected, table) {
-            (None, _) => div()
-                .flex()
-                .items_center()
-                .gap(look.grid(2))
-                .p(look.grid(3))
-                .when(narrow, |this| {
-                    this.child(
-                        icon_button("show-objects", IconName::PanelLeftOpen, "Tables")
-                            .on_click(cx.listener(|this, _, w, cx| this.toggle_objects(w, cx))),
-                    )
-                })
-                .child(quiet("Pick a table.", cx))
-                .into_any_element(),
+            (None, _) => self.overview_center(narrow, cx),
             (Some(Selected::Sequence(name)), _) => div()
                 .size_full()
                 .flex()
@@ -960,6 +1243,7 @@ impl SchemaScreen {
                     .flex()
                     .flex_col()
                     .child(self.table_header(&table, narrow, cx))
+                    .children(self.joins_row(cx))
                     .child(self.tabs(&table, cx))
                     .child(div().flex_1().min_h_0().child(body))
                     .into_any_element()
@@ -1006,6 +1290,11 @@ impl Render for SchemaScreen {
         div()
             .id("schema")
             .test_support()
+            .on_action(cx.listener(|this, _: &GoBack, w, cx| this.go_back(w, cx)))
+            .on_action(cx.listener(|this, _: &GoForward, w, cx| this.go_forward(w, cx)))
+            .on_action(cx.listener(|this, _: &GoOverview, w, cx| this.go_overview(w, cx)))
+            .on_action(cx.listener(|this, _: &CopyFind, w, cx| this.copy_find(w, cx)))
+            .on_action(cx.listener(|this, _: &CopyForEach, w, cx| this.copy_for_each(w, cx)))
             .relative()
             .size_full()
             .flex()
@@ -1042,11 +1331,22 @@ fn chosen_caption(chosen: usize, look: &Look) -> impl IntoElement + use<> {
         .child(SharedString::from(format!("{chosen} chosen")))
 }
 
-fn more_menu() -> impl IntoElement {
-    icon_button("table-more", IconName::Ellipsis, "More").dropdown_menu(|menu, _, _| {
+fn more_menu(narrow: bool) -> impl IntoElement {
+    icon_button("table-more", IconName::Ellipsis, "More").dropdown_menu(move |menu, _, _| {
+        let menu = if narrow {
+            menu.menu("Add index", Box::new(AddIndex))
+                .menu("Rename", Box::new(RenameSelected))
+                .menu("Remove", Box::new(RemoveSelected))
+                .menu("Details", Box::new(ToggleInspector))
+                .separator()
+        } else {
+            menu
+        };
         menu.menu("Copy as .df", Box::new(CopyTableDf))
             .menu("Copy as temp-table", Box::new(CopyTempTable))
             .menu("Copy as JSON", Box::new(CopyTableJson))
+            .menu("Copy a FIND", Box::new(CopyFind))
+            .menu("Copy a FOR EACH", Box::new(CopyForEach))
             .menu("Duplicate table", Box::new(DuplicateTable))
             .separator()
             .menu("Copy fields", Box::new(CopyFields))

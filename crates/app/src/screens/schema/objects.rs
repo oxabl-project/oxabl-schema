@@ -15,7 +15,7 @@ use oxabl_schema_api::{ChangeKind, SchemaSummary};
 
 use crate::actions::{
     AddSequence, AddTable, CellDown, CellEdit, CellFirst, CellLast, CellNext, CellPrevious, CellUp,
-    GRID,
+    GRID, GoOverview,
 };
 use crate::session::{Selected, Session};
 use crate::theme::Look;
@@ -179,6 +179,10 @@ impl ObjectList {
             .flex()
             .items_center()
             .gap(look.grid(1))
+            .child(
+                icon_button("go-overview", IconName::LayoutDashboard, "Overview")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(GoOverview), cx)),
+            )
             .child(
                 div()
                     .flex_1()

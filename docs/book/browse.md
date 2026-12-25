@@ -1,6 +1,6 @@
 ---
 title: Browse and search
-summary: Find tables, fields, indexes and sequences, read their details, and jump between the tables you use most.
+summary: See the schema at a glance, find tables, fields, indexes and sequences, read their details, and jump between joined tables.
 order: 5
 ---
 
@@ -12,6 +12,14 @@ Here you find your way around a schema: the table list, the tabs of a table, the
 
 Open **Schema** in the rail on the left, or press `Ctrl+1`.
 
+Before you pick a table, the centre shows an overview of the schema:
+
+- its size: tables, fields, indexes and sequences;
+- the next step, when there is one: changes to review and commit, or a first version to keep;
+- the main findings, the last versions and the largest tables. Click one to open it.
+
+**Overview**, the house above the list, brings the overview back.
+
 - The list on the left shows the tables and the sequences. Type in **Filter** above it, or press `Ctrl+F`, to narrow it by name or label.
 - A letter in a box marks a table that differs from the newest version: **A** added, **M** changed, **R** renamed, **D** removed. A dot with a number counts its findings in [Health](health.md).
 - The centre shows the table you picked, in five tabs: **Fields**, **Indexes**, **Triggers**, **Text** and **History**. **History** lists the versions that changed the table; see [Compare](compare.md#history-of-one-object).
@@ -19,7 +27,13 @@ Open **Schema** in the rail on the left, or press `Ctrl+1`.
 
 Move in the list with the arrow keys, `Home` and `End`. `Enter` opens the table.
 
-In a narrow window, the list and the details open on top of the table instead. `Ctrl+B` shows or hides the list, and `Ctrl+I` the details. `Esc` closes them.
+In a narrow window, the list and the details open on top of the table instead. `Ctrl+B` shows or hides the list, and `Ctrl+I` the details. `Esc` closes them. **Add index**, **Rename**, **Remove** and **Details** move into **More** above the table.
+
+## Go back and forward
+
+**Joins**, above the tabs of a table, lists the tables that likely join it. Click one to open it. Its tooltip names the fields of the join. See [Likely joins](browse.md#likely-joins).
+
+Once you have opened a second table, arrows beside its name go back to the table before, and forward again, like a web browser. Press `Alt+Left` and `Alt+Right` for the same.
 
 ## Find anything
 
@@ -40,6 +54,10 @@ Open the **Text** tab to see the table as `.df` text, as a file holds it. You ca
 - **Copy as .df**: the `.df` text of the table.
 - **Copy as temp-table**: an ABL `DEFINE TEMP-TABLE` with the same fields and indexes.
 - **Copy as JSON**: the table, its fields and its indexes as JSON.
+- **Copy a FIND**: an ABL `FIND` of one row by the unique key of the table.
+- **Copy a FOR EACH**: an ABL `FOR EACH` of the table, with a `WHERE` on the first field of an index that is not unique.
+
+Each snippet puts a value of the right type, such as `0` or `""`, where your value goes.
 
 ## Likely joins
 

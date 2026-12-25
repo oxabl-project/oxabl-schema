@@ -50,6 +50,11 @@ gpui_kit::actions!(
         CopyTempTable,
         DuplicateTable,
         PasteFields,
+        GoBack,
+        GoForward,
+        GoOverview,
+        CopyFind,
+        CopyForEach,
     ]
 );
 
@@ -135,6 +140,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-q", Quit, shell),
         KeyBinding::new("escape", Dismiss, shell),
         KeyBinding::new("alt-left", GuideBack, Some("Guide")),
+        KeyBinding::new("alt-left", GoBack, shell),
+        KeyBinding::new("alt-right", GoForward, shell),
         KeyBinding::new("ctrl-v", PasteFields, grid),
         KeyBinding::new("ctrl-d", DuplicateTable, shell),
         KeyBinding::new("up", CellUp, grid),
@@ -253,6 +260,15 @@ pub const PALETTE: &[PaletteEntry] = &[
         true,
     ),
     entry("Copy the table as JSON", || Box::new(CopyTableJson), true),
+    entry("Copy a FIND of the table", || Box::new(CopyFind), true),
+    entry(
+        "Copy a FOR EACH of the table",
+        || Box::new(CopyForEach),
+        true,
+    ),
+    entry("Back to the table before", || Box::new(GoBack), true),
+    entry("Forward to the next table", || Box::new(GoForward), true),
+    entry("Overview of the schema", || Box::new(GoOverview), true),
     entry("Copy the chosen fields", || Box::new(CopyFields), true),
     entry("Move the chosen fields up", || Box::new(MoveUp), true),
     entry("Move the chosen fields down", || Box::new(MoveDown), true),
