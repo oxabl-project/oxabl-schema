@@ -1,4 +1,6 @@
-use oxabl_schema_api::{Command, PageDirection, RowQuery, SearchQuery, VersionId, VersionRef};
+use oxabl_schema_api::{
+    Command, MigrationScript, PageDirection, RowQuery, SearchQuery, VersionId, VersionRef,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -686,7 +688,7 @@ const EDIT_TOOLS: [Tool; 17] = [
             |args| {
                 Ok(Command::SaveMigration {
                     version: args.version_id("version")?,
-                    scripts: args.parsed("scripts")?,
+                    scripts: args.scripts("scripts")?,
                     renames: args.parsed("renames")?,
                 })
             },
@@ -1398,9 +1400,12 @@ fn schema_of(kind: Kind) -> Value {
                             migration list the order.",
                     },
                     "abl": { "type": "string" },
-                    "generated": { "type": "boolean" },
+                    "generated": {
+                        "type": "boolean",
+                        "description": "Ignored: the app works out whether it wrote a script.",
+                    },
                 },
-                "required": ["name", "phase", "abl", "generated"],
+                "required": ["name", "phase", "abl"],
             },
         }),
         Kind::Object => object_schema(),
@@ -1470,6 +1475,22 @@ impl Args<'_> {
             Some(value) => serde_json::from_value(value.clone())
                 .map_err(|error| format!("{name} is not valid: {error}.")),
         }
+    }
+
+    /// Scripts as a client sends them. Whether the app wrote one is the engine's to say.
+    fn scripts(&self, name: &str) -> Result<Vec<MigrationScript>, String> {
+        let Some(value) = self.present(name) else {
+            return Ok(Vec::new());
+        };
+        let mut value = value.clone();
+        if let Value::Array(items) = &mut value {
+            for item in items.iter_mut() {
+                if let Value::Object(fields) = item {
+                    fields.insert("generated".to_string(), Value::Bool(false));
+                }
+            }
+        }
+        serde_json::from_value(value).map_err(|error| format!("{name} is not valid: {error}."))
     }
 
     fn parsed_required<T: DeserializeOwned>(&self, name: &str) -> Result<T, String> {

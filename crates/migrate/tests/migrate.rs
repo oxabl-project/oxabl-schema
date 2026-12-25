@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use common::{check_down, check_scripts, check_sections, load, plan_of, rename};
 use oxabl_schema::{AttrText, DfEdit, Field, ObjectRef, SchemaType, Table};
 use oxabl_schema_api::{
-    Migration, MigrationStep, ObjectKind, RenameHint, ScriptPhase, SectionKind, StepAction,
+    Migration, MigrationScript, MigrationStep, ObjectKind, RenameHint, ScriptPhase, SectionKind,
+    StepAction,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_migrate::{bundle, changes, likely_renames};
@@ -337,6 +338,61 @@ fn an_old_saved_copy_script_runs_after_the_pre_deploy_section() {
     assert_eq!(names[0], "Run check-orders", "{names:?}");
     assert_eq!(names[1], "Load the pre-deploy section", "{names:?}");
     assert_eq!(names[2], "Run copy-item-price", "{names:?}");
+}
+
+/// A script is generated when its text is the one the app writes, whatever a client says.
+#[test]
+fn a_script_is_generated_only_with_the_text_that_the_app_wrote() {
+    let base = load(&read("base.df").expect("the base is there"));
+    let to = load(&read("type-change.df").expect("the case is there"));
+    let planned = |given: &[MigrationScript]| {
+        oxabl_schema_migrate::plan(
+            oxabl_schema_migrate::Side {
+                name: &oxabl_schema_api::VersionRef::Empty,
+                image: &base,
+            },
+            oxabl_schema_migrate::Side {
+                name: &oxabl_schema_api::VersionRef::Empty,
+                image: &to,
+            },
+            &[],
+            given,
+        )
+        .scripts
+    };
+    let written = planned(&[]);
+    let copy = written
+        .iter()
+        .find(|s| s.name == "copy-item-price")
+        .expect("the copy");
+    assert!(copy.generated);
+    let mut edited = copy.clone();
+    edited.abl.push_str("/* changed */\n");
+    let mut same = copy.clone();
+    same.generated = false;
+    let stranger = MigrationScript {
+        name: "check-orders".to_string(),
+        phase: ScriptPhase::Before,
+        abl: "/* Safe to run again. */".to_string(),
+        generated: true,
+    };
+    let flags = |scripts: Vec<MigrationScript>| -> Vec<(String, bool)> {
+        scripts.into_iter().map(|s| (s.name, s.generated)).collect()
+    };
+    assert_eq!(
+        flags(planned(&[edited, stranger.clone()])),
+        vec![
+            ("copy-item-price".to_string(), false),
+            ("check-orders".to_string(), false)
+        ]
+    );
+    assert_eq!(
+        flags(planned(&[same, stranger])),
+        vec![
+            ("copy-item-price".to_string(), true),
+            ("check-orders".to_string(), false)
+        ]
+    );
 }
 
 #[test]

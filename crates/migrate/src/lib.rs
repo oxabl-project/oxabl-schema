@@ -179,7 +179,8 @@ fn with_trailer(text: &str, codepage: Option<&str>) -> String {
 /// The generated scripts, each replaced by a given one of the same name, then
 /// the other given scripts. A given script that a project saved before the
 /// `During` phase existed says `Before`; it takes the phase of the generated
-/// script, which needs the fields of the pre-deploy section.
+/// script, which needs the fields of the pre-deploy section. A given script is
+/// generated only when its text is that of the generated script.
 fn merge(generated: Vec<MigrationScript>, given: &[MigrationScript]) -> Vec<MigrationScript> {
     let mut out: Vec<MigrationScript> = generated
         .into_iter()
@@ -190,6 +191,7 @@ fn merge(generated: Vec<MigrationScript>, given: &[MigrationScript]) -> Vec<Migr
                     if mine.phase == ScriptPhase::Before && script.phase == ScriptPhase::During {
                         mine.phase = ScriptPhase::During;
                     }
+                    mine.generated = mine.abl == script.abl;
                     mine
                 }
                 None => script,
@@ -198,7 +200,9 @@ fn merge(generated: Vec<MigrationScript>, given: &[MigrationScript]) -> Vec<Migr
         .collect();
     for script in given {
         if !out.iter().any(|s| s.name == script.name) {
-            out.push(script.clone());
+            let mut script = script.clone();
+            script.generated = false;
+            out.push(script);
         }
     }
     out
