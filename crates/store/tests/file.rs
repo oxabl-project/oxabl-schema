@@ -213,17 +213,28 @@ fn a_refused_tag_makes_no_version() {
     assert_eq!(versions[0].tags, vec!["v1".to_string()]);
 }
 
+/// A second open of a file that a program holds: on Unix the file opens and
+/// waits for the lock; on Windows the open itself is refused.
+fn second_open(path: &Path) -> Option<FileDisk> {
+    if cfg!(windows) {
+        assert_eq!(FileDisk::open(path).err(), Some(StoreError::Locked));
+        return None;
+    }
+    Some(FileDisk::open(path).must("the file opens"))
+}
+
 #[test]
 fn an_open_reads_what_the_program_before_it_wrote() {
     let (_directory, path) = project();
     two_versions(&path);
     let mut first = open(&path).must("the project opens");
-    let waiting = FileDisk::open(&path).must("the file opens");
+    let waiting = second_open(&path);
     first
         .commit(&Image::default(), &version("third"))
         .must("a commit");
     drop(first);
-    let mut store = FileStore::open(Box::new(waiting), Limits::default()).must("the project opens");
+    let disk = waiting.unwrap_or_else(|| FileDisk::open(&path).must("the file opens"));
+    let mut store = FileStore::open(Box::new(disk), Limits::default()).must("the project opens");
     assert_eq!(store.head(), Some(VersionId(3)));
     store.commit(&sports(), &version("fourth")).must("a commit");
     drop(store);
@@ -241,7 +252,7 @@ fn a_file_that_a_compaction_put_in_place_stays_locked() {
     let mut first = FileShelf { limits }.create(&path).must("a new project");
     let small = Image::from_df("ADD TABLE \"t\"\n\n").must("a schema").image;
     first.commit(&small, &version("first")).must("a commit");
-    let waiting = FileDisk::open(&path).must("the file opens");
+    let waiting = second_open(&path);
     let before = first.stats().file_bytes;
     first.save_draft(Some(&sports())).must("a draft");
     first.save_draft(None).must("a draft");
@@ -249,7 +260,10 @@ fn a_file_that_a_compaction_put_in_place_stays_locked() {
         first.stats().file_bytes <= before,
         "the file did not compact"
     );
-    let second = FileStore::open(Box::new(waiting), limits);
+    let second = match waiting {
+        Some(disk) => FileStore::open(Box::new(disk), limits).map(|_| ()),
+        None => FileDisk::open(&path).map(|_| ()),
+    };
     assert_eq!(second.err(), Some(StoreError::Locked));
     first.tag(VersionId(1), "kept").must("a tag");
     drop(first);
