@@ -60,7 +60,7 @@ runs:
 
     - name: Restore the cargo registry
       id: registry
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       env:
         SEGMENT_DOWNLOAD_TIMEOUT_MINS: "3"
       with:
@@ -78,7 +78,7 @@ runs:
 
     - name: Save the cargo registry
       if: github.ref == 'refs/heads/master' && steps.registry.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: |
           ~/.cargo/registry/index
@@ -116,7 +116,7 @@ runs:
     - name: Restore the cargo binaries
       id: bins-cache
       if: inputs.bins != ''
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       env:
         SEGMENT_DOWNLOAD_TIMEOUT_MINS: "3"
       with:
@@ -138,7 +138,7 @@ runs:
 
     - name: Save the cargo binaries
       if: inputs.bins != '' && github.ref == 'refs/heads/master' && steps.bins-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ steps.bins.outputs.paths }}
         key: ${{ steps.bins.outputs.key }}
