@@ -21,8 +21,23 @@ fn at(rate: Rate) -> usize {
     RATES.iter().position(|r| *r == rate).unwrap_or(0)
 }
 
-fn value_text(value: Option<f64>) -> String {
-    value.map_or_else(|| "not measured".to_string(), series::number)
+/// A hit ratio with no reads in its interval has no value, and is not "not measured".
+fn value_text(rate: Rate, value: Option<f64>) -> String {
+    match (rate, value) {
+        (_, Some(value)) => series::number(value),
+        (Rate::HitRatio, None) => "no reads".to_string(),
+        (_, None) => "not measured".to_string(),
+    }
+}
+
+/// The newest value that the chart draws, or why there is none.
+fn latest(rate: Rate, points: &[Point]) -> String {
+    let drawn = points.iter().filter(|p| p.value.is_some()).count() >= 2;
+    if drawn {
+        value_text(rate, points.iter().rev().find_map(|p| p.value))
+    } else {
+        value_text(rate, points.last().and_then(|p| p.value))
+    }
 }
 
 fn chart(rate: Rate, points: &[Point], pointed: Option<&Point>, cx: &App) -> AnyElement {
@@ -68,7 +83,7 @@ fn chart(rate: Rate, points: &[Point], pointed: Option<&Point>, cx: &App) -> Any
 fn table(rate: Rate, points: &[Point], cx: &App) -> AnyElement {
     let look = *Look::global(cx);
     let rows = points.iter().rev().take(TABLE_ROWS_MAX).map(|p| {
-        let value = value_text(p.value);
+        let value = value_text(rate, p.value);
         div()
             .id(SharedString::from(format!("{}-{}", rate.short(), p.at_ms)))
             .role(Role::Row)
@@ -126,10 +141,15 @@ impl HealthScreen {
         let look = *Look::global(cx);
         let points = series::rate(&self.history, rate);
         let shows_table = self.as_table.contains(&rate);
-        let latest = value_text(points.last().and_then(|p| p.value));
+        let latest = latest(rate, &points);
         let pointed = self.pointed[at(rate)].and_then(|i| points.get(i));
-        let reading =
-            pointed.map(|p| format!("At {}: {}", series::clock(p.at_ms), value_text(p.value)));
+        let reading = pointed.map(|p| {
+            format!(
+                "At {}: {}",
+                series::clock(p.at_ms),
+                value_text(rate, p.value)
+            )
+        });
         let body = if shows_table {
             table(rate, &points, cx)
         } else {
