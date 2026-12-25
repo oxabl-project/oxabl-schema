@@ -73,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [image]
+        crate: [image, store]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-rust

@@ -27,3 +27,120 @@ crates/image/src/canonical.rs: replace && with || in reprint
 crates/image/src/canonical.rs: replace == with != in reprint
 crates/image/src/canonical.rs: replace count -> usize with 1
 crates/image/src/canonical.rs: replace + with - in count
+
+# store: the checks of a record that passed its checksum. Only a writer with a bug makes such a
+# record, and the checksum stops any damage before these checks run.
+crates/store/src/state.rs: replace && with || in State::add_layer
+crates/store/src/state.rs: replace || with && in State::add_layer
+crates/store/src/state.rs: replace || with && in State::add_layer
+crates/store/src/state.rs: replace > with == in State::add_layer
+crates/store/src/state.rs: replace > with >= in State::add_layer
+crates/store/src/state.rs: replace State::add_manifest -> Result<(), Bad> with Ok(())
+crates/store/src/state.rs: replace || with && in State::add_manifest
+crates/store/src/state.rs: replace || with && in State::add_manifest
+crates/store/src/state.rs: replace > with < in State::add_manifest
+crates/store/src/state.rs: replace || with && in State::set_draft
+crates/store/src/state.rs: replace > with < in State::set_draft
+crates/store/src/state.rs: replace || with && in State::add_tag
+crates/store/src/state.rs: replace || with && in State::add_tag
+crates/store/src/state.rs: delete ! in State::add_tag
+crates/store/src/state.rs: replace || with && in State::add_migration
+crates/store/src/state.rs: replace || with && in State::add_applied
+crates/store/src/state.rs: replace State::knows_blobs -> bool with true
+
+# store: the bounds of the record reader, behind the same checksum.
+crates/store/src/codec.rs: replace - with + in Reader<'b>::count
+crates/store/src/codec.rs: replace || with && in Reader<'b>::count
+crates/store/src/codec.rs: replace > with == in Reader<'b>::count
+crates/store/src/codec.rs: replace > with >= in Reader<'b>::count
+crates/store/src/codec.rs: replace / with * in Reader<'b>::count
+crates/store/src/codec.rs: replace > with == in Reader<'b>::str
+crates/store/src/codec.rs: replace > with >= in Reader<'b>::str
+crates/store/src/codec.rs: replace || with && in Reader<'b>::key
+crates/store/src/codec.rs: replace Reader<'b>::end -> Result<(), Bad> with Ok(())
+crates/store/src/format.rs: replace + with -
+crates/store/src/format.rs: delete match arm 1 in read_origin
+crates/store/src/format.rs: replace codepage_fits -> bool with true
+
+# store: limits at sizes that no test builds (64 MB records, 4 billion objects, 100,000 tags),
+# and the byte limit of measurements at exact equality, which compressed records do not hit.
+crates/store/src/file.rs: replace * with +
+crates/store/src/file.rs: replace * with /
+crates/store/src/file.rs: replace + with - in Plan::keep
+crates/store/src/file.rs: replace + with * in Plan::keep
+crates/store/src/file.rs: replace > with == in Plan::keep
+crates/store/src/file.rs: replace > with >= in Plan::keep
+crates/store/src/file.rs: replace + with - in Plan::keep
+crates/store/src/file.rs: replace + with * in Plan::keep
+crates/store/src/file.rs: replace > with == in Plan::keep
+crates/store/src/file.rs: replace > with >= in Plan::keep
+crates/store/src/file.rs: delete ! in Plan::keep
+crates/store/src/file.rs: replace < with <= in Plan::keep
+crates/store/src/file.rs: replace += with *= in Plan::keep
+crates/store/src/frame.rs: replace + with -
+crates/store/src/frame.rs: replace + with *
+crates/store/src/frame.rs: replace + with -
+crates/store/src/frame.rs: replace + with *
+crates/store/src/frame.rs: replace / with %
+crates/store/src/frame.rs: replace / with *
+crates/store/src/frame.rs: replace > with >= in encode
+crates/store/src/frame.rs: replace > with == in encode
+crates/store/src/frame.rs: replace > with == in encode
+crates/store/src/frame.rs: replace > with >= in encode
+crates/store/src/frame.rs: replace + with - in body
+crates/store/src/frame.rs: replace + with * in body
+crates/store/src/ops.rs: delete ! in FileStore::check_tag
+crates/store/src/scan.rs: replace * with +
+crates/store/src/scan.rs: replace * with /
+crates/store/src/state.rs: replace > with >= in State::add_telemetry
+
+# store: compaction at exact equality of its two limits, which no write hits exactly.
+crates/store/src/file.rs: replace < with <= in FileStore::compact_if_due
+crates/store/src/file.rs: replace < with <= in FileStore::compact_if_due
+
+# store: speed only. The header check and the window of the search for the next record skip
+# work; the payload checksum decides. A step that does not grow makes the search loop, which the
+# run reports as a timeout. The cache of objects and the blob packing beyond 1 MiB change no answer.
+crates/store/src/file.rs: replace + with * in FileStore::map_of
+crates/store/src/file.rs: replace != with == in FileStore::build
+crates/store/src/file.rs: replace FileStore::remember with ()
+crates/store/src/file.rs: replace >= with < in FileStore::remember
+crates/store/src/file.rs: replace + with - in FileStore::plan_records
+crates/store/src/file.rs: replace + with - in FileStore::add_blobs
+crates/store/src/frame.rs: replace head_check -> [u8; 4] with [0; 4]
+crates/store/src/frame.rs: replace head_check -> [u8; 4] with [1; 4]
+crates/store/src/scan.rs: replace < with <= in read_record
+crates/store/src/scan.rs: replace < with <= in scan
+crates/store/src/scan.rs: replace + with - in whole_record_after
+crates/store/src/scan.rs: replace + with * in whole_record_after
+crates/store/src/scan.rs: replace + with - in whole_record_after
+crates/store/src/scan.rs: replace + with * in whole_record_after
+crates/store/src/scan.rs: replace && with || in whole_record_after
+crates/store/src/scan.rs: replace - with + in whole_record_after
+crates/store/src/scan.rs: replace - with / in whole_record_after
+crates/store/src/scan.rs: replace - with / in whole_record_after
+crates/store/src/scan.rs: replace += with *= in whole_record_after
+crates/store/src/scan.rs: replace + with - in whole_record_after
+crates/store/src/scan.rs: replace + with * in whole_record_after
+
+# store: the garbage count only moves when compaction comes.
+crates/store/src/state.rs: replace + with - in State::garbage_bytes
+
+# store: durability and file system errors that need a power cut or a broken disk to show.
+crates/store/src/disk.rs: delete match arm ErrorKind::AlreadyExists in FileDisk::create
+crates/store/src/disk.rs: delete match arm ErrorKind::NotFound in FileDisk::open
+crates/store/src/disk.rs: replace <impl Disk for FileDisk>::sync -> Result<(), StoreError> with Ok(())
+crates/store/src/disk.rs: replace <impl Disk for FileDisk>::truncate -> Result<(), StoreError> with Ok(())
+crates/store/src/disk.rs: replace match guard error.kind() != ErrorKind::NotFound with false in <impl Disk for FileDisk>::lock
+crates/store/src/disk.rs: replace <impl Disk for MemoryDisk>::truncate -> Result<(), StoreError> with Ok(())
+crates/store/src/disk.rs: replace <impl Disk for MemoryDisk>::replace -> Result<(), StoreError> with Ok(())
+crates/store/src/disk.rs: replace sync_directory -> Result<(), StoreError> with Ok(())
+crates/store/src/disk.rs: replace match guard !parent.as_os_str().is_empty() with true in sync_directory
+crates/store/src/disk.rs: replace match guard !parent.as_os_str().is_empty() with false in sync_directory
+crates/store/src/disk.rs: delete ! in sync_directory
+crates/store/src/file.rs: replace FileStore::usable -> Result<(), StoreError> with Ok(())
+
+# store: a counter of the history that stops counting down loops for ever; the run times out.
+crates/store/src/history.rs: replace -= with /= in by_images
+crates/store/src/history.rs: replace -= with += in FileStore::history_of
+crates/store/src/history.rs: replace -= with /= in FileStore::history_of
