@@ -4,7 +4,7 @@ summary: Scroll through the rows of a table in the order of an index, copy them,
 order: 11
 ---
 
-Here you read the rows of the connected database and search them. Open **Data** in the rail, or press `Ctrl+5`. You need a [connection](database.md). Reading never locks a row and never changes one.
+Here you read the rows of the connected database and search them. Open **Data** in the rail, or press `Ctrl+5`. You need a [connection](database.md). Without one, the screen says why and offers **Connect…**, **Retry** or **Reconnect**. Reading never locks a row and never changes one.
 
 ![The Data screen](images/data-light.png)
 

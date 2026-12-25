@@ -66,7 +66,7 @@ Choose **Plan migration** to open the [migration](migrations.md) between the sam
 
 ## Compare with the database
 
-Pick **Database** as one side to see how a database differs from a version. This is how you check that a database is what you think it is before you apply a migration. You need a [connection](database.md).
+Pick **Database** as one side to see how a database differs from a version. This is how you check that a database is what you think it is before you apply a migration. You need a [connection](database.md). When the comparison fails, the list says why; **Retry** compares again.
 
 ## History of one object
 
