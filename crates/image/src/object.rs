@@ -94,6 +94,32 @@ impl Object {
         }
     }
 
+    /// The object of a text that a file held, or `None` when the text is not one of `key`.
+    #[must_use]
+    pub fn read(key: ObjectKey, text: String) -> Option<Object> {
+        let keyword = if key.is_table() { "TABLE" } else { "SEQUENCE" };
+        let quoted = text
+            .strip_prefix("ADD ")
+            .and_then(|rest| rest.strip_prefix(keyword))
+            .and_then(|rest| rest.strip_prefix(" \""));
+        let plain = quoted.is_some_and(|rest| {
+            let (name, after) = rest.split_at_checked(key.name().len()).unwrap_or_default();
+            name.eq_ignore_ascii_case(key.name()) && after.starts_with("\"\n")
+        });
+        // A name with a quote or a tilde stands in the text in another way.
+        let named = plain || {
+            let schema = crate::schema_of(std::iter::once(text.as_str()));
+            match &key {
+                ObjectKey::Table(name) => schema.table(name).is_some(),
+                ObjectKey::Sequence(name) => schema
+                    .sequences()
+                    .any(|found| found.display_name.eq_ignore_ascii_case(name)),
+            }
+        };
+        let is_add = text.starts_with("ADD ");
+        (named && is_add && !key.name().is_empty()).then(|| Object::new(key, text))
+    }
+
     #[must_use]
     pub const fn key(&self) -> &ObjectKey {
         &self.key

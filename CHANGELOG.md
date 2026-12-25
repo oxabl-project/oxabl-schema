@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A table or a sequence with a name of more than 4,096 bytes is refused. Before, the project did not open again.
+
 ## 0.1.1
 
 - **Open a `.df` file again:** when its project file is already there, the app asks whether to open the project, or to open it and load the `.df` file into its working copy. Before, it showed only an error.

@@ -3,7 +3,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use oxabl_schema_api::{StoreStats, Telemetry, VersionId, VersionInfo};
-use oxabl_schema_image::{Digest, Image, OBJECTS_MAX, Object, ObjectKey};
+use oxabl_schema_image::{
+    DF_BYTES_MAX, Digest, Image, NAME_BYTES_MAX, OBJECTS_MAX, Object, ObjectKey,
+};
 
 use crate::disk::{Disk, FileDisk, MemoryDisk};
 use crate::format::{self, Delta, Loc, Map, Ref};
@@ -13,6 +15,7 @@ use crate::state::{Span, State};
 use crate::{Limits, Shelf, StoreError};
 
 const CACHE_OBJECTS_MAX: usize = 4 * OBJECTS_MAX;
+const CACHE_BYTES_MAX: usize = 2 * DF_BYTES_MAX;
 
 /// Opens and makes project files on the file system.
 #[derive(Debug, Clone, Default)]
@@ -54,6 +57,7 @@ pub struct FileStore {
     pub(crate) limits: Limits,
     pub(crate) state: State,
     cache: HashMap<Digest, Arc<Object>>,
+    cache_bytes: usize,
     broken: Option<Repair>,
 }
 
@@ -99,6 +103,7 @@ impl FileStore {
             limits,
             state,
             cache: HashMap::new(),
+            cache_bytes: 0,
             broken: None,
         })
     }
@@ -203,13 +208,14 @@ impl FileStore {
                     .push((loc.index, key, digest));
             }
         }
-        let mut found = HashMap::new();
+        let mut found = Found::default();
         for (blob, objects) in wanted {
             self.read_objects(blob, &objects, &mut found)?;
         }
         let mut objects = Vec::with_capacity(map.len());
         for reference in map.values() {
             let object = found
+                .objects
                 .get(&reference.digest)
                 .or_else(|| self.cache.get(&reference.digest));
             let Some(object) = object else {
@@ -219,7 +225,7 @@ impl FileStore {
             };
             objects.push(Arc::clone(object));
         }
-        self.remember(found.into_values());
+        self.remember(found.objects.into_values());
         let image = Image::from_objects(objects, delta.codepage.clone())
             .map_err(|_| StoreError::Damaged("A version has too many objects.".into()))?;
         if image.digest() != delta.digest {
@@ -234,7 +240,7 @@ impl FileStore {
         &mut self,
         blob: u32,
         objects: &[(u32, &ObjectKey, Digest)],
-        found: &mut HashMap<Digest, Arc<Object>>,
+        found: &mut Found,
     ) -> Result<(), StoreError> {
         let Some(span) = self.state.blobs.get(&blob).map(|blob| blob.span) else {
             return Err(StoreError::Damaged(
@@ -244,27 +250,38 @@ impl FileStore {
         let body = self.read_body(span, Kind::Objects)?;
         let texts = format::decode_texts(&body).map_err(|_| damaged(span.at))?;
         for (index, key, digest) in objects {
-            let text = usize::try_from(*index)
-                .ok()
-                .and_then(|index| texts.get(index));
-            let Some(text) = text.filter(|text| text.starts_with("ADD ")) else {
-                return Err(damaged(span.at));
-            };
-            let object = Object::new((*key).clone(), (*text).to_string());
-            if object.digest() != digest {
+            if let Some(object) = found.objects.get(digest) {
+                if object.key() == *key {
+                    continue;
+                }
                 return Err(damaged(span.at));
             }
-            found.insert(*digest, Arc::new(object));
+            let text = usize::try_from(*index)
+                .ok()
+                .and_then(|index| texts.get(index))
+                .ok_or_else(|| damaged(span.at))?;
+            found.bytes += text.len();
+            if found.bytes > DF_BYTES_MAX {
+                return Err(StoreError::Limit("schema size"));
+            }
+            let object = Object::read((*key).clone(), (*text).to_string())
+                .filter(|object| object.digest() == digest)
+                .ok_or_else(|| damaged(span.at))?;
+            found.objects.insert(*digest, Arc::new(object));
         }
         Ok(())
     }
 
     pub(crate) fn remember(&mut self, objects: impl Iterator<Item = Arc<Object>>) {
         for object in objects {
-            if self.cache.len() >= CACHE_OBJECTS_MAX {
+            let bytes = object.text().len();
+            if self.cache.len() >= CACHE_OBJECTS_MAX || self.cache_bytes + bytes > CACHE_BYTES_MAX {
                 self.cache.clear();
+                self.cache_bytes = 0;
             }
-            self.cache.insert(*object.digest(), object);
+            if self.cache.insert(*object.digest(), object).is_none() {
+                self.cache_bytes += bytes;
+            }
         }
     }
 
@@ -272,6 +289,12 @@ impl FileStore {
     pub(crate) fn plan(&self, base: &Map, image: &Image) -> Result<Plan, StoreError> {
         if !format::codepage_fits(image.codepage()) {
             return Err(StoreError::Limit("code page"));
+        }
+        if image
+            .objects()
+            .any(|object| object.key().name().len() > NAME_BYTES_MAX)
+        {
+            return Err(StoreError::Limit("name"));
         }
         let mut plan = Plan::new(self.state.next_blob);
         for object in image.objects() {
@@ -300,6 +323,9 @@ impl FileStore {
             .objects()
             .map(|object| object.text().len() as u64)
             .sum();
+        if plan.df_bytes > DF_BYTES_MAX as u64 {
+            return Err(StoreError::Limit("schema size"));
+        }
         Ok(plan)
     }
 
@@ -376,6 +402,13 @@ impl FileStore {
         let body = self.read_body(span, Kind::Telemetry)?;
         serde_json::from_slice(&body).map_err(|_| damaged(span.at))
     }
+}
+
+/// The objects that were read for one answer, with the bytes of their texts.
+#[derive(Default)]
+pub(crate) struct Found {
+    pub(crate) objects: HashMap<Digest, Arc<Object>>,
+    bytes: usize,
 }
 
 /// The records that a delta needs.

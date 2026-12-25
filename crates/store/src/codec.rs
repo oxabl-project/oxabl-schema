@@ -1,6 +1,4 @@
-use oxabl_schema_image::{Digest, ObjectKey};
-
-pub(crate) const NAME_BYTES_MAX: usize = 4096;
+use oxabl_schema_image::{Digest, NAME_BYTES_MAX, ObjectKey};
 
 #[derive(Debug)]
 pub(crate) struct Bad;

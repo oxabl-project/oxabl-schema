@@ -1,7 +1,7 @@
 //! A schema goes in and out of an image without a loss.
 
 use oxabl_schema::{AttrText, DfEdit, ObjectRef, RenameHints};
-use oxabl_schema_image::{Image, ObjectKey};
+use oxabl_schema_image::{Image, NAME_BYTES_MAX, ObjectKey};
 
 const SPORTS: &str = include_str!("fixtures/sp2k.df");
 
@@ -591,4 +591,17 @@ fn a_short_text_changes_an_image_as_a_long_one_does() {
     }
     assert!(image.table("newer").is_some() || image.table("new").is_some());
     assert_eq!(image.codepage(), Some("ISO8859-15"));
+}
+
+#[test]
+fn a_name_that_no_project_can_hold_is_left_out_and_told() {
+    let named = |bytes: usize| format!("ADD TABLE \"{}\"\n\n", "n".repeat(bytes));
+    for (bytes, tables) in [(NAME_BYTES_MAX, 1), (NAME_BYTES_MAX + 1, 0)] {
+        let loaded = match Image::from_df(&named(bytes)) {
+            Ok(loaded) => loaded,
+            Err(error) => panic!("{error}"),
+        };
+        assert_eq!(loaded.image.len(), tables);
+        assert_eq!(loaded.problems.len(), 1 - tables, "{:?}", loaded.problems);
+    }
 }

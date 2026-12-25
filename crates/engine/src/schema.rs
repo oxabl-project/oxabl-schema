@@ -114,10 +114,7 @@ pub fn storage(error: StoreError) -> Failure {
             FailureKind::Storage,
             "Another window has this project open.",
         ),
-        StoreError::Limit(what) => Failure::new(
-            FailureKind::Storage,
-            format!("The project has too many {what}."),
-        ),
+        StoreError::Limit(_) => Failure::new(FailureKind::Storage, error.to_string()),
     }
 }
 

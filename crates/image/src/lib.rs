@@ -32,6 +32,9 @@ pub use object::{Digest, Object, ObjectKey};
 /// The most objects of one image.
 pub const OBJECTS_MAX: usize = 100_000;
 
+/// The most bytes of the name of an object.
+pub const NAME_BYTES_MAX: usize = 4096;
+
 /// The most bytes of one `.df` text.
 pub const DF_BYTES_MAX: usize = 256 * 1024 * 1024;
 
@@ -270,6 +273,9 @@ const THREADS_MAX: usize = 8;
 /// The fewest objects that are worth a thread.
 const THREAD_OBJECTS_MIN: usize = 64;
 
+/// How much of a name that is too long a problem shows.
+const NAME_SHOWN_CHARS: usize = 32;
+
 #[derive(Clone, Copy)]
 enum Source<'s> {
     Sequence(&'s Sequence),
@@ -288,6 +294,10 @@ impl Source<'_> {
         };
         if key.name().is_empty() {
             return Err("An object without a name was left out.".to_owned());
+        }
+        if key.name().len() > NAME_BYTES_MAX {
+            let start: String = key.name().chars().take(NAME_SHOWN_CHARS).collect();
+            return Err(format!("{start}... was left out: its name is too long."));
         }
         match canonical::settle(&key, text, careful) {
             Some(text) => Ok(Object::new(key, text)),
