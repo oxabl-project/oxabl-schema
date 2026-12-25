@@ -178,8 +178,7 @@ fn an_allowed_folder_works_at_once_and_a_removed_one_is_refused(cx: &mut TestApp
     let allowed = base.join("allowed");
     let missing = base.join("missing");
     std::fs::create_dir_all(&allowed).unwrap_or_else(|error| panic!("a folder: {error}"));
-    let target = allowed
-        .canonicalize()
+    let target = oxabl_schema_mcp::real_path(&allowed)
         .unwrap_or_else(|error| panic!("a real folder: {error}"))
         .join("out.df");
 
@@ -316,7 +315,9 @@ fn the_folders_in_the_settings_are_allowed_when_the_server_starts(cx: &mut TestA
             mcp.token.clone().unwrap_or_default(),
         )
     });
-    let target = allowed.join("out.df");
+    let target = oxabl_schema_mcp::real_path(&allowed)
+        .unwrap_or_else(|error| panic!("a real folder: {error}"))
+        .join("out.df");
     let (worked, said) = export(&address, &token, &target);
     assert!(worked, "{said}");
     assert!(world.get(&target.display().to_string()).is_some());
