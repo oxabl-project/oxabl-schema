@@ -221,8 +221,13 @@ impl SchemaSide {
         if let Some(problem) = loaded.problems.into_iter().next() {
             return Err(invalid(format!("The file has an error: {problem}")).into());
         }
-        let note = not_kept_sentence(&loaded.image.not_kept(&text));
-        self.replace_draft(loaded.image, Origin::File(path.to_string()), events)?;
+        let image = loaded.image;
+        let note = std::thread::scope(|scope| {
+            let note = scope.spawn(|| not_kept_sentence(&image.not_kept(&text)));
+            let origin = Origin::File(path.to_string());
+            let replaced = self.replace_draft(image.clone(), origin, events);
+            replaced.map(|()| note.join().ok().flatten())
+        })?;
         self.notes.loaded = if delta {
             note.or(self.notes.loaded.take())
         } else {
