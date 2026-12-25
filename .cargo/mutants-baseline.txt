@@ -332,3 +332,71 @@ crates/advise/src/usage.rs: replace > with >= in full
 crates/advise/src/usage.rs: replace > with >= in lock_waits
 crates/advise/src/usage.rs: replace > with >= in scans
 crates/advise/src/usage.rs: replace > with >= in splits
+
+# link: the mutant loops forever or never ends the runtime, so its test can only time out.
+crates/link/src/child.rs: replace + with * in split_lines
+crates/link/src/child.rs: replace + with - in split_lines
+crates/link/src/child.rs: replace group::end with ()
+crates/link/src/frame.rs: replace += with *= in decode
+crates/link/src/frame.rs: replace += with -= in decode
+crates/link/src/link.rs: replace * with /
+crates/link/src/link.rs: replace += with *= in encoded
+crates/link/src/link.rs: replace -= with /= in bytes_request
+crates/link/src/session.rs: replace * with /
+crates/link/src/session.rs: replace -= with /= in text_request
+crates/link/src/session.rs: replace > with < in text_request
+
+# link: code of Windows, compiled out where the mutants run.
+crates/link/src/child.rs: replace group::adopt -> Group with Default::default()
+crates/link/src/child.rs: replace group::end with ()
+crates/link/src/program.rs: delete ! in owned::check
+crates/link/src/program.rs: replace base_directory -> Option<PathBuf> with None
+crates/link/src/program.rs: replace base_directory -> Option<PathBuf> with Some(Default::default())
+crates/link/src/program.rs: replace owned::check -> Result<(), LinkError> with Ok(())
+crates/link/src/program.rs: replace owned::create -> Result<(), LinkError> with Ok(())
+crates/link/src/program.rs: replace owned::options -> std::fs::OpenOptions with Default::default()
+
+# link: a folder of this user gets the mode 0700 again although it has it.
+crates/link/src/program.rs: replace & with ^ in owned::check
+crates/link/src/program.rs: replace & with | in owned::check
+
+# link: the size of a buffer that grows anyway.
+crates/link/src/reply.rs: replace + with * in text
+
+# link: a limit at its boundary: a line, a request or a wait of exactly the longest size.
+crates/link/src/child.rs: replace < with <= in Child::quit
+crates/link/src/link.rs: replace += with -= in encoded
+crates/link/src/link.rs: replace > with >= in bytes_request
+crates/link/src/session.rs: replace > with >= in Session::request
+
+# link: a wait that no test can wait for: a year, or the time of a whole search.
+crates/link/src/link.rs: replace * with +
+crates/link/src/link.rs: replace * with +
+crates/link/src/link.rs: replace * with /
+crates/link/src/link.rs: replace * with /
+crates/link/src/link.rs: replace + with - in <impl Link for AblLink>::search
+
+# link: the fallback reads UTF-8 too, and the bits of a character never overlap.
+crates/link/src/frame.rs: replace | with ^ in decode
+crates/link/src/link.rs: delete match arm "utf-8" | "utf8" in codepage::encoding
+
+# link: a check for the fuzz target alone.
+crates/link/src/decode.rs: replace && with || in line_round_trip
+crates/link/src/decode.rs: replace > with < in line_round_trip
+crates/link/src/decode.rs: replace > with == in line_round_trip
+crates/link/src/decode.rs: replace > with >= in line_round_trip
+crates/link/src/decode.rs: replace line_round_trip -> bool with true
+
+# link: a Windows check reads the word after `-P`; the message for Windows is compiled out here.
+crates/link/src/secret.rs: replace + with * in hide
+crates/link/src/secret.rs: replace + with - in hide
+
+# link: not held by a test: the runtime ends by itself when its pipe closes, so the kill on drop is a second guard.
+crates/link/src/child.rs: replace <impl Drop for Child>::drop with ()
+crates/link/src/child.rs: replace || with && in Child::settle
+
+# link: a line over the limit is also told by its length, which goes one byte past the limit.
+crates/link/src/child.rs: replace + with * in split_lines
+crates/link/src/child.rs: replace > with == in split_lines
+crates/link/src/child.rs: replace > with >= in split_lines
+crates/link/src/child.rs: replace |= with &= in split_lines
