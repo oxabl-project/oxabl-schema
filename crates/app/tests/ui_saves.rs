@@ -347,7 +347,7 @@ fn a_repaired_project_says_so_when_it_opens(cx: &mut TestAppContext) {
     let said = ui.failures.borrow().clone();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
-        said[0].starts_with("The last change in the project file was not written whole."),
+        said[0].starts_with("The project file was damaged."),
         "{said:?}"
     );
 }

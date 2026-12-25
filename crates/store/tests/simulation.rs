@@ -23,6 +23,9 @@ const LIMITS: Limits = Limits {
     garbage_bytes: 512,
 };
 
+/// Small, so that a record is several pages and a page holds several records.
+const PAGE_BYTES: usize = 64;
+
 struct Rng(u64);
 
 impl Rng {
@@ -105,26 +108,31 @@ impl SimDisk {
         std::mem::take(&mut platter.faulted)
     }
 
-    /// The bytes that a crash leaves: what was synced, then a torn part of the rest,
-    /// whose last record may hold garbage where its bytes did not reach the disk.
+    /// The bytes that a crash leaves: what was synced, then a part of the rest. The disk
+    /// writes pages in any order, so each page of the rest may read as zeros, and the last
+    /// bytes may be garbage.
     fn survivor(&self) -> Vec<u8> {
         let mut platter = self.platter();
+        let durable = platter.durable.len();
         let mut bytes = platter.durable.clone();
-        if platter.data.starts_with(&platter.durable) {
-            let extra = platter.data[platter.durable.len()..].to_vec();
-            let keep = platter.rng.below(extra.len() + 1);
-            bytes.extend_from_slice(&extra[..keep]);
-            let torn = torn_payload(&extra, keep);
-            if let Some(torn) = torn.clone().filter(|_| platter.rng.chance(30)) {
-                let start = platter.durable.len() + torn.start;
-                let garbled = platter.rng.below((torn.end - torn.start).min(16)) + 1;
-                let len = bytes.len();
-                for byte in &mut bytes[(len - garbled).max(start)..] {
-                    *byte = u8::try_from(platter.rng.below(256)).must("a byte");
+        if !platter.data.starts_with(&platter.durable) {
+            return bytes;
+        }
+        let rest = platter.data.len() - durable;
+        let keep = durable + platter.rng.below(rest + 1);
+        bytes.extend_from_slice(&platter.data[durable..keep]);
+        if platter.rng.chance(50) {
+            for page in durable / PAGE_BYTES..keep.div_ceil(PAGE_BYTES) {
+                if platter.rng.chance(20) {
+                    let start = (page * PAGE_BYTES).max(durable);
+                    bytes[start..((page + 1) * PAGE_BYTES).min(keep)].fill(0);
                 }
             }
-            if let Some(end) = unwritten_end(&extra, torn).filter(|_| platter.rng.chance(30)) {
-                bytes.resize(platter.durable.len() + end, 0);
+        }
+        if platter.rng.chance(20) {
+            let garbled = platter.rng.below(16) + 1;
+            for byte in &mut bytes[durable.max(keep.saturating_sub(garbled))..] {
+                *byte = u8::try_from(platter.rng.below(256)).must("a byte");
             }
         }
         bytes
@@ -159,32 +167,6 @@ impl SimDisk {
             None => Ok(Hit::Nothing),
         }
     }
-}
-
-/// The bytes of the payload of the record that a cut at `keep` tears, in bytes
-/// that hold whole records.
-fn torn_payload(records: &[u8], keep: usize) -> Option<std::ops::Range<usize>> {
-    let mut at = 0;
-    while at + 25 <= records.len() {
-        let len = u32::from_le_bytes(records[at..at + 4].try_into().must("four bytes"));
-        let end = at + 25 + len as usize;
-        if end > keep {
-            return (at + 25 < keep).then_some(at + 25..keep);
-        }
-        at = end;
-    }
-    None
-}
-
-/// The end of the record whose payload a cut tore, when the size of the file
-/// may have reached the disk before its last bytes: the rest reads as zeros, at
-/// least 16 of them or the whole payload.
-fn unwritten_end(records: &[u8], torn: Option<std::ops::Range<usize>>) -> Option<usize> {
-    let torn = torn?;
-    let at = torn.start - 25;
-    let len = u32::from_le_bytes(records[at..at + 4].try_into().must("four bytes")) as usize;
-    let end = torn.start + len;
-    (end - torn.end >= 16.min(len)).then_some(end)
 }
 
 fn full() -> StoreError {
@@ -590,19 +572,29 @@ fn step(
     Ok(())
 }
 
-/// Flips a bit of a record, the last one too; the open must name the damage.
-fn check_damage(rng: &mut Rng, bytes: &[u8]) -> Result<(), String> {
+/// Flips a bit of a record: the open says so, and each version before it is as it was.
+fn check_damage(rng: &mut Rng, bytes: &[u8], model: &Model) -> Result<(), String> {
     if bytes.len() <= 16 {
         return Ok(());
     }
     let mut damaged = bytes.to_vec();
     let at = 16 + rng.below(bytes.len() - 16);
     damaged[at] ^= 1 << rng.below(8);
-    match FileStore::open(Box::new(SimDisk::new(damaged, 0)), LIMITS) {
-        Err(StoreError::Damaged(_)) => Ok(()),
-        Err(error) => Err(format!("a flip at byte {at} reads as {error:?}")),
-        Ok(_) => Err(format!("a flip at byte {at} was not seen")),
+    let mut store = FileStore::open(Box::new(SimDisk::new(damaged, 0)), LIMITS)
+        .map_err(|error| format!("a flip at byte {at} stops the open: {error:?}"))?;
+    let versions = store.versions().len();
+    let said = store.repaired().unwrap_or_default();
+    if !said.contains("damaged") || versions > model.versions.len() {
+        return Err(format!(
+            "a flip at byte {at} gives {versions} and says {said:?}"
+        ));
     }
+    for (id, (_, image)) in (1..).zip(&model.versions[..versions]) {
+        if store.image(VersionId(id)).as_ref() != Ok(image) {
+            return Err(format!("a flip at byte {at} changed version {id}"));
+        }
+    }
+    Ok(())
 }
 
 fn simulate(seed: u64, steps: usize) -> Result<(), String> {
@@ -621,7 +613,7 @@ fn simulate(seed: u64, steps: usize) -> Result<(), String> {
             .map_err(|e| format!("step {at}: {e}"))?;
     }
     let bytes = disk.platter().data.clone();
-    check_damage(&mut rng, &bytes)
+    check_damage(&mut rng, &bytes, &model)
 }
 
 fn variable(name: &str) -> Option<u64> {

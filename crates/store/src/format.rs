@@ -47,6 +47,13 @@ impl Delta {
             map.remove(key);
         }
     }
+
+    /// How many objects a map holds after this delta, at most.
+    pub(crate) fn count_over(&self, map: &Map) -> usize {
+        let new = |(key, _): &&(ObjectKey, Ref)| !map.contains_key(key);
+        let gone = self.removed.iter().filter(|key| map.contains_key(key));
+        (map.len() + self.entries.iter().filter(new).count()).saturating_sub(gone.count())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

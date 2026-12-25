@@ -7,9 +7,8 @@ use crate::frame::{self, HEAD_BYTES, Head, Kind};
 use crate::state::{HEADER_BYTES, Span, State};
 use crate::{Limits, StoreError};
 
-const MAGIC: [u8; 8] = *b"OXSCHEMA";
+pub(crate) const MAGIC: [u8; 8] = *b"OXSCHEMA";
 const FORMAT: u32 = 1;
-const SEARCH_CHUNK_BYTES: usize = 1024 * 1024;
 
 /// Whether bytes are the start of a project file.
 #[must_use]
@@ -40,6 +39,9 @@ pub(crate) fn read_record(
     }
     let mut head_bytes = [0; HEAD_BYTES];
     disk.read_at(at, &mut head_bytes)?;
+    if frame::is_of_newer_app(&head_bytes) {
+        return Err(StoreError::TooNew);
+    }
     let Some(head) = frame::parse_head(&head_bytes) else {
         return Ok(None);
     };
@@ -55,100 +57,65 @@ pub(crate) fn read_record(
     Ok(Some((head, payload)))
 }
 
-/// Reads every record. A last record that runs past the end of the file is the
-/// torn end of a write and is cut off. A last record that fills the file but
-/// ends in zeros may be one too: it is cut off and set aside beside the file.
-/// Any other bad record is damage.
+/// Reads every record. The file ends at the first bytes that are not a whole
+/// record that fits the ones before it: they and all after them are cut off,
+/// after a copy of the file was put beside it.
 pub(crate) fn scan(disk: &mut dyn Disk, limits: &Limits) -> Result<State, StoreError> {
+    let mut state = read(disk, limits)?;
+    if state.end < disk.size() {
+        state.repaired = Some(set_aside(disk, &state)?);
+        disk.truncate(state.end)?;
+        disk.sync()?;
+    }
+    Ok(state)
+}
+
+/// Reads every record of a file that this program wrote just now: a bad one is damage.
+pub(crate) fn scan_whole(disk: &mut dyn Disk, limits: &Limits) -> Result<State, StoreError> {
+    let state = read(disk, limits)?;
+    if state.end < disk.size() {
+        return Err(damaged(state.end));
+    }
+    Ok(state)
+}
+
+/// The state of the whole records at the start of the file.
+fn read(disk: &mut dyn Disk, limits: &Limits) -> Result<State, StoreError> {
     check_header(disk)?;
     let len = disk.size();
-    let mut state = State::default();
-    let mut at = HEADER_BYTES;
-    while at < len {
+    let mut state = State {
+        end: HEADER_BYTES,
+        ..State::default()
+    };
+    while state.end < len {
+        let at = state.end;
         let Some((head, payload)) = read_record(disk, at)? else {
-            match torn(disk, at)? {
-                Tail::Damaged => return Err(damaged(at)),
-                Tail::Torn => {}
-                Tail::Unwritten => state.set_aside = Some(set_aside(disk, at)?),
-            }
-            disk.truncate(at)?;
-            disk.sync()?;
             break;
         };
         let span = Span {
             at,
             len: (HEAD_BYTES + head.payload_bytes) as u64,
         };
-        apply(&mut state, head.kind, &payload, span, limits).map_err(|Bad| damaged(at))?;
-        at += span.len;
+        if apply(&mut state, head.kind, &payload, span, limits).is_err() {
+            break;
+        }
+        state.end = at + span.len;
     }
-    state.end = at;
     Ok(state)
 }
 
-/// What a bad last record is.
-enum Tail {
-    /// A crash cut it: it runs past the end of the file, or it is all zeros.
-    Torn,
-    /// It fills the file, but its last bytes are zeros, as when the size of the
-    /// file reached the disk and its last pages did not.
-    Unwritten,
-    Damaged,
-}
-
-/// The fewest zeros at the end of a record that did not reach the disk whole.
-const UNWRITTEN_ZEROS_MIN: usize = 16;
-
-fn torn(disk: &mut dyn Disk, at: u64) -> Result<Tail, StoreError> {
-    let len = disk.size();
-    let rest = len - at;
-    if rest < HEAD_BYTES as u64 {
-        return Ok(Tail::Torn);
-    }
-    let mut head_bytes = [0; HEAD_BYTES];
-    disk.read_at(at, &mut head_bytes)?;
-    let Some(head) = frame::parse_head(&head_bytes) else {
-        return Ok(if zeros(disk, at)? {
-            Tail::Torn
-        } else {
-            Tail::Damaged
-        });
+/// Keeps the file as it is before a cut, and says so.
+fn set_aside(disk: &mut dyn Disk, state: &State) -> Result<String, StoreError> {
+    let kept = match state.head() {
+        0 => "no version".to_string(),
+        1 => "1 whole version".to_string(),
+        count => format!("{count} whole versions"),
     };
-    let record = (HEAD_BYTES + head.payload_bytes) as u64;
-    if rest < record {
-        return Ok(Tail::Torn);
-    }
-    let zeros_min = UNWRITTEN_ZEROS_MIN.min(head.payload_bytes);
-    if rest == record && zeros(disk, len - zeros_min as u64)? {
-        return Ok(Tail::Unwritten);
-    }
-    Ok(Tail::Damaged)
-}
-
-/// Whether every byte from `at` to the end of the file is zero.
-fn zeros(disk: &mut dyn Disk, at: u64) -> Result<bool, StoreError> {
-    let len = disk.size();
-    let mut start = at;
-    let mut chunk = Vec::new();
-    while start < len {
-        let chunk_bytes = (len - start).min(SEARCH_CHUNK_BYTES as u64);
-        chunk.resize(usize::try_from(chunk_bytes).unwrap_or(0), 0);
-        disk.read_at(start, &mut chunk)?;
-        if chunk.iter().any(|byte| *byte != 0) {
-            return Ok(false);
-        }
-        start += chunk_bytes;
-    }
-    Ok(true)
-}
-
-/// Keeps the bytes of a record that is cut off, and says so.
-fn set_aside(disk: &mut dyn Disk, at: u64) -> Result<String, StoreError> {
-    Ok(match disk.set_aside(at)? {
+    Ok(match disk.set_aside(state.end)? {
         Some(path) => format!(
-            "The last change in the project file was not written whole. The app opened the file without it and kept its bytes in {path}."
+            "The project file was damaged. The app opened it with {kept} and kept the damaged file as {path}."
         ),
-        None => "The last change in the project file was not written whole. The app opened the file without it.".to_string(),
+        None => format!("The project file was damaged. The app opened it with {kept}."),
     })
 }
 

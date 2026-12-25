@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A damaged project file opens** with every whole version before the damage. The app says how many there are and keeps a copy of the file as it was.
 - A table or a sequence with a name of more than 4,096 bytes is refused. Before, the project did not open again.
 
 ## 0.1.1

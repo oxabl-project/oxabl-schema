@@ -257,7 +257,7 @@ impl Store for FileStore {
     }
 
     fn repaired(&self) -> Option<String> {
-        self.state.set_aside.clone()
+        self.state.repaired.clone()
     }
 
     fn applied(&mut self) -> Result<Vec<AppliedMigration>, StoreError> {

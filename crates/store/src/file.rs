@@ -122,10 +122,17 @@ impl FileStore {
                 self.disk.truncate(self.state.end)?;
                 self.disk.sync()?;
             }
-            Some(Repair::Scan) => self.state = scan::scan(&mut *self.disk, &self.limits)?,
+            Some(Repair::Scan) => self.state = self.scan_again()?,
         }
         self.broken = None;
         Ok(())
+    }
+
+    /// The state of a file that this store wrote, with what its open said.
+    fn scan_again(&mut self) -> Result<State, StoreError> {
+        let state = scan::scan_whole(&mut *self.disk, &self.limits)?;
+        let repaired = self.state.repaired.take();
+        Ok(State { repaired, ..state })
     }
 
     pub(crate) fn known(&self, version: VersionId) -> Result<(), StoreError> {
@@ -359,12 +366,13 @@ impl FileStore {
         for span in self.state.live_spans() {
             let start = bytes.len();
             bytes.resize(start + usize::try_from(span.len).unwrap_or(0), 0);
-            if self.disk.read_at(span.at, &mut bytes[start..]).is_err() {
+            let read = self.disk.read_at(span.at, &mut bytes[start..]);
+            if read.is_err() || !frame::record_is_whole(&bytes[start..]) {
                 return;
             }
         }
         self.disk.replace(&bytes).ok();
-        match scan::scan(&mut *self.disk, &self.limits) {
+        match self.scan_again() {
             Ok(state) => self.state = state,
             Err(_) => self.broken = Some(Repair::Scan),
         }

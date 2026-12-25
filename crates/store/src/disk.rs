@@ -10,8 +10,9 @@ const LOCK_ATTEMPTS: u32 = 20;
 const LOCK_RETRY: Duration = Duration::from_millis(50);
 /// How often an open follows the path to a file that took the place of the one it locked.
 const REOPEN_ATTEMPTS: u32 = 8;
-/// How many names a cut change tries beside the project file.
+/// How many names the copy of a damaged file tries beside the project file.
 const ASIDE_NAMES_MAX: u32 = 64;
+const COPY_CHUNK_BYTES: usize = 1024 * 1024;
 
 /// On Windows the open is the lock: other programs may read the file, and may
 /// not write it. A lock of a range would keep a backup from reading it.
@@ -30,8 +31,8 @@ pub trait Disk: Send {
     fn truncate(&mut self, len: u64) -> Result<(), StoreError>;
     /// Puts `bytes` in place of the whole file at once, durably.
     fn replace(&mut self, bytes: &[u8]) -> Result<(), StoreError>;
-    /// Copies the bytes from `at` to the end into a file beside this one, and
-    /// names it. A disk that has no place beside it keeps nothing.
+    /// Copies the whole file, which is to be cut at `at`, into a file beside it,
+    /// and names the copy. A disk that has no place beside it keeps nothing.
     fn set_aside(&mut self, at: u64) -> Result<Option<String>, StoreError> {
         let _ = at;
         Ok(None)
@@ -176,13 +177,14 @@ impl Disk for FileDisk {
     }
 
     fn set_aside(&mut self, at: u64) -> Result<Option<String>, StoreError> {
-        let mut bytes = vec![0; usize::try_from(self.len.saturating_sub(at)).unwrap_or(0)];
-        self.read_at(at, &mut bytes)?;
         let (path, mut file) = self.new_aside(at)?;
-        if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+        let copied = self
+            .copy_to(&mut file)
+            .and_then(|()| file.sync_all().map_err(|error| not_kept(&error)));
+        if let Err(error) = copied {
             drop(file);
             std::fs::remove_file(&path).ok();
-            return Err(not_kept(&error));
+            return Err(error);
         }
         sync_directory(&path)?;
         Ok(Some(path.display().to_string()))
@@ -211,6 +213,26 @@ impl Disk for FileDisk {
 }
 
 impl FileDisk {
+    fn copy_to(&mut self, copy: &mut File) -> Result<(), StoreError> {
+        let permissions = self
+            .file
+            .metadata()
+            .map_err(|error| not_kept(&error))?
+            .permissions();
+        copy.set_permissions(permissions)
+            .map_err(|error| not_kept(&error))?;
+        let mut at = 0;
+        let mut chunk = vec![0; COPY_CHUNK_BYTES];
+        while at < self.len {
+            let bytes = (self.len - at).min(COPY_CHUNK_BYTES as u64);
+            chunk.truncate(usize::try_from(bytes).unwrap_or(COPY_CHUNK_BYTES));
+            self.read_at(at, &mut chunk)?;
+            copy.write_all(&chunk).map_err(|error| not_kept(&error))?;
+            at += bytes;
+        }
+        Ok(())
+    }
+
     /// Makes a file beside this one under a name that no file has yet.
     fn new_aside(&self, at: u64) -> Result<(PathBuf, File), StoreError> {
         for attempt in 0..ASIDE_NAMES_MAX {
@@ -227,7 +249,7 @@ impl FileDisk {
             }
         }
         Err(StoreError::Io(format!(
-            "The last change in the project file was not written whole, and the app could not keep its bytes: {ASIDE_NAMES_MAX} files named {}.cut-at-{at} are there already. Move them out of the folder, then open the project again. The project file was not changed.",
+            "The project file is damaged, and the app could not keep a copy of it: {ASIDE_NAMES_MAX} files named {}.cut-at-{at} are there already. Move them out of the folder, then open the project again. The project file was not changed.",
             self.path.file_name().unwrap_or_default().to_string_lossy()
         )))
     }
@@ -402,7 +424,7 @@ fn sync_directory(_path: &Path) -> Result<(), StoreError> {
 
 fn not_kept(error: &std::io::Error) -> StoreError {
     StoreError::Io(format!(
-        "The last change in the project file was not written whole, and the app could not keep its bytes beside the file: {error}. Free some disk space, or allow new files in the folder, then open the project again. The project file was not changed."
+        "The project file is damaged, and the app could not keep a copy beside it: {error}. Free some disk space, or allow new files in the folder, then open the project again. The project file was not changed."
     ))
 }
 

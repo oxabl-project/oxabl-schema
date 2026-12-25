@@ -9,6 +9,7 @@ use oxabl_schema_store::{FileShelf, NewVersion, Shelf, Store, StoreError, read_b
 
 const OBJECTS: u8 = 1;
 const LAYER: u8 = 2;
+const UNKNOWN: u8 = 99;
 
 /// An object of a layer: its key, the digest of its text, and the blob and place of the text.
 type Entry = (String, [u8; 32], u32, u32);
@@ -162,6 +163,13 @@ fn a_text_of_another_object_is_damage() {
     }
 }
 
+#[test]
+fn a_kind_of_record_that_the_app_does_not_know_is_of_a_newer_app() {
+    let mut file = header();
+    file.extend(record(UNKNOWN, 0, b"something new"));
+    assert_eq!(read_bytes(&file).err(), Some(StoreError::TooNew));
+}
+
 fn named(name: &str) -> Image {
     let object = Object::new(
         ObjectKey::table(name),
@@ -196,6 +204,7 @@ fn a_project_reads_every_name_that_it_writes() {
     }
     drop(store);
     let mut store = FileShelf::default().open(&path).must("the project opens");
+    assert_eq!(store.repaired(), None);
     assert_eq!(store.versions().len(), names.len());
     for (at, name) in names.iter().enumerate() {
         let version = VersionId(u32::try_from(at + 1).must("a small number"));

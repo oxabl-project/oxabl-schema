@@ -1,5 +1,4 @@
-//! A project file that a disk, a crash or a person damaged opens to what it held, to what it held
-//! before its last write, or not at all; a file that keeps changing stays small; and the texts of
+//! A project file that a disk, a crash or a person damaged opens to what it held before the damage; a file that keeps changing stays small; and the texts of
 //! a version have limits.
 
 mod common;
@@ -171,39 +170,28 @@ impl Disk for SharedDisk {
 }
 
 #[test]
-fn every_damaged_byte_of_a_record_is_found_and_kept() {
+fn every_damaged_byte_of_a_record_is_found_and_costs_only_what_follows() {
     let bytes = every_kind();
     let whole = seen_in(&bytes).must("the file opens");
-    assert_eq!(whole.measurements, 2);
+    assert_eq!((whole.versions.len(), whole.measurements), (2, 2));
+    let mut counts = std::collections::BTreeSet::new();
     for at in 16..bytes.len() {
         let mut damaged = bytes.clone();
         damaged[at] ^= 0x20;
         let disk = SharedDisk::default();
         disk.0.lock().must("the bytes").clone_from(&damaged);
-        let opened = FileStore::open(Box::new(disk.clone()), Limits::default());
-        assert!(
-            matches!(opened, Err(StoreError::Damaged(_))),
-            "byte {at} of {} gives {:?}",
-            bytes.len(),
-            opened.map(|_| ())
-        );
-        assert!(
-            *disk.0.lock().must("the bytes") == damaged,
-            "byte {at}: the bytes changed"
-        );
+        let mut store = FileStore::open(Box::new(disk.clone()), Limits::default())
+            .must("the damaged file opens");
+        assert!(store.repaired().is_some(), "byte {at} was not seen");
+        let left = seen(&mut store).must("what is left reads");
+        let count = left.versions.len();
+        counts.insert(count);
+        assert_eq!(left.images, whole.images[..count], "byte {at}");
+        assert!(left != whole, "byte {at} lost nothing");
+        let cut = disk.0.lock().must("the bytes").clone();
+        assert!(cut.len() <= at && bytes.starts_with(&cut), "byte {at}");
     }
-}
-
-#[test]
-fn a_damaged_last_record_names_its_place() {
-    let bytes = every_kind();
-    let mut damaged = bytes.clone();
-    let last = damaged.len() - 3;
-    damaged[last] ^= 1;
-    let Err(StoreError::Damaged(message)) = read_bytes(&damaged).map(|_| ()) else {
-        panic!("the damage was not found")
-    };
-    assert!(message.contains("at byte"), "{message}");
+    assert_eq!(counts.into_iter().collect::<Vec<_>>(), [0, 1, 2]);
 }
 
 #[test]
@@ -430,10 +418,9 @@ fn damage_before_a_large_record_is_found() {
     assert!(bytes.len() > 3 * 1024 * 1024 / 2, "{} bytes", bytes.len());
     let at = usize::try_from(start + (end - start) / 2).must("a small file");
     bytes[at] ^= 0x20;
-    assert!(matches!(
-        read_bytes(&bytes).err(),
-        Some(StoreError::Damaged(_))
-    ));
+    let store = read_bytes(&bytes).must("the file opens");
+    assert_eq!(store.versions().len(), 1);
+    assert!(store.repaired().is_some());
 }
 
 #[test]
