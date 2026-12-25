@@ -8,6 +8,7 @@ use crate::child::{Child, Spawn};
 use crate::command::Launch;
 use crate::explain::{self, Cause};
 use crate::frame::{self, Frame};
+use crate::secret;
 use crate::{Cancel, LinkError};
 
 /// How long the runtime has to start and connect.
@@ -48,8 +49,9 @@ impl Session {
         wait: Duration,
         cancel: &Cancel,
     ) -> Result<Session, LinkError> {
+        let (argv, parameters) = secret::hide(&launch.argv, &launch.directory, token)?;
         let child = Child::spawn(&Spawn {
-            argv: &launch.argv,
+            argv: &argv,
             environment: &launch.environment,
             directory: &launch.directory,
             secrets: &launch.secrets,
@@ -61,6 +63,7 @@ impl Session {
             None => Ok(()),
         };
         let started = sent.and_then(|()| session.greet(token, access, deadline, cancel));
+        drop(parameters);
         let cause = match started {
             Ok(()) => return Ok(session),
             Err(LinkError::Lost(_)) => Cause::Ended,

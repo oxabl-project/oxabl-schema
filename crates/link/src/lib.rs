@@ -11,6 +11,7 @@ mod frame;
 mod link;
 mod program;
 mod reply;
+mod secret;
 mod session;
 mod suggest;
 

@@ -11,18 +11,22 @@ use common::Must;
 use oxabl_schema_api::{Access, Connection, RowQuery};
 use oxabl_schema_link::{AblDialer, Cancel, Dialer, LinkError};
 
-const FAKE: &str = "OXSFAKE=";
-const SPACE: &str = "%20";
+/// The word after `--` that makes this program the fake. The test runner
+/// takes the words after `--` as names of tests, and runs only `fake_avm`.
+const FAKE: &str = "OXSFAKE";
 
 #[test]
 fn fake_avm() {
-    let Some(args) = std::env::args().find_map(|arg| arg.strip_prefix(FAKE).map(str::to_string))
+    let words: Vec<String> = std::env::args().collect();
+    let Some(at) = words
+        .windows(2)
+        .position(|pair| pair[0] == "--" && pair[1] == FAKE)
     else {
         return;
     };
-    let args: Vec<String> = args.split(' ').map(|arg| arg.replace(SPACE, " ")).collect();
+    let args = &words[at + 2..];
     let code =
-        oxabl_schema_fake_avm::serve(&args, std::io::stdin().lock(), std::io::stdout().lock());
+        oxabl_schema_fake_avm::serve(args, std::io::stdin().lock(), std::io::stdout().lock());
     std::process::exit(code);
 }
 
@@ -41,6 +45,14 @@ fn folder(name: &str) -> PathBuf {
 
 /// This test program under another name, such as `bin/_progres`.
 fn named(path: &str) -> String {
+    static FRESH: std::sync::Once = std::sync::Once::new();
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    FRESH.call_once(|| {
+        std::fs::remove_dir_all(folder("programs")).ok();
+    });
+    let _one = ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let link = folder("programs").join(path);
     if !link.exists() {
         let exe = std::env::current_exe().must("the test program");
@@ -57,13 +69,9 @@ fn named(path: &str) -> String {
 fn command(program: &str, before: &[&str], args: &[&str]) -> Connection {
     let mut words = vec![program.to_string()];
     words.extend(before.iter().map(|word| (*word).to_string()));
-    let args: Vec<String> = args.iter().map(|arg| arg.replace(' ', SPACE)).collect();
-    words.extend([
-        "fake_avm".into(),
-        "--exact".into(),
-        "--nocapture".into(),
-        format!("{FAKE}{} -p {{program}}", args.join(" ")),
-    ]);
+    words.extend(["fake_avm", "--exact", "--nocapture", "--", FAKE].map(String::from));
+    words.extend(args.iter().map(|arg| (*arg).to_string()));
+    words.extend(["-p".into(), "{program}".into()]);
     Connection {
         name: "failing".into(),
         command: words,
@@ -150,8 +158,8 @@ fn what_openedge_prints_says_what_failed() {
             "The database server at db1 port 20500 cannot be reached.",
         ),
         (
-            "-db /db/nope",
-            "** Cannot find or open file /db/nope.db, errno = 2. (43)",
+            "-db nope",
+            "** Cannot find or open file nope.db, errno = 2. (43)",
             "The database file is not there.",
         ),
         (
@@ -245,4 +253,42 @@ fn a_slow_line_is_no_failure_and_a_silent_database_starts_again() {
         ..RowQuery::default()
     };
     link.rows(&query, &Cancel::default()).must("a new runtime");
+}
+
+#[test]
+fn a_password_goes_in_a_file_that_only_this_user_reads() {
+    let secret = "s3cret Pa55";
+    let mut connection = command(
+        &named("dlc/bin/_progres"),
+        &[],
+        &[
+            "-U",
+            "ana",
+            "-P",
+            "{env:OXS_TEST_PASSWORD}",
+            "--fault",
+            "crash@START",
+        ],
+    );
+    connection.name = "password".into();
+    let dialer = AblDialer::with_variables(move |name| {
+        (name == "OXS_TEST_PASSWORD").then(|| secret.to_string())
+    });
+    let text = match dialer.dial(&connection, &Cancel::default()) {
+        Err(LinkError::Start(text)) => text,
+        other => panic!("{:?}", other.map(|_| ())),
+    };
+    let words = text
+        .lines()
+        .find_map(|line| line.split_once("Its words: "))
+        .map(|(_, words)| words.to_string())
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(words.contains("-U ana -pf "), "{words}");
+    assert!(!words.contains("-P") && !words.contains("Pa55"), "{words}");
+    let left: Vec<_> = std::fs::read_dir(folder("work"))
+        .must("the folder")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".pf"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
