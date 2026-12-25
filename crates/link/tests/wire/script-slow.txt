@@ -1,0 +1,11 @@
+@ ROWS
+@sleep 300
+OXS1	OK
+@ SEARCH
+@sleep 300
+OXS1	OK
+@ RUN
+@sleep 300
+OXS1	OK	yes
+@ MEASURE
+OXS1	OK

@@ -1,0 +1,195 @@
+## local
+Connection {
+    name: "shop",
+    command: [
+        "/opt/dlc/bin/_progres",
+        "-b",
+        "-db",
+        "/db/shop",
+        "-p",
+        "{program}",
+    ],
+    directory: None,
+    runtime_directory: None,
+    access: ReadOnly,
+    scratch_command: [
+        "/opt/dlc/bin/_progres",
+        "-b",
+        "-p",
+        "{program}",
+    ],
+}
+
+## windows
+Connection {
+    name: "shop",
+    command: [
+        "C:\\dlc\\bin\\_progres.exe",
+        "-b",
+        "-db",
+        "C:\\db\\shop",
+        "-p",
+        "{program}",
+    ],
+    directory: None,
+    runtime_directory: None,
+    access: ReadOnly,
+    scratch_command: [
+        "C:\\dlc\\bin\\_progres.exe",
+        "-b",
+        "-p",
+        "{program}",
+    ],
+}
+
+## a server with host and port
+Connection {
+    name: "shop",
+    command: [
+        "/opt/dlc/bin/_progres",
+        "-b",
+        "-db",
+        "shop",
+        "-H",
+        "db1",
+        "-S",
+        "20000",
+        "-U",
+        "ana",
+        "-P",
+        "{env:SHOP_PASSWORD}",
+        "-p",
+        "{program}",
+    ],
+    directory: None,
+    runtime_directory: None,
+    access: ReadOnly,
+    scratch_command: [
+        "/opt/dlc/bin/_progres",
+        "-b",
+        "-p",
+        "{program}",
+    ],
+}
+
+## a server with a port only
+Connection {
+    name: "shop",
+    command: [
+        "/opt/dlc/bin/_progres",
+        "-b",
+        "-db",
+        "shop",
+        "-S",
+        "20000",
+        "-p",
+        "{program}",
+    ],
+    directory: None,
+    runtime_directory: None,
+    access: ReadOnly,
+    scratch_command: [
+        "/opt/dlc/bin/_progres",
+        "-b",
+        "-p",
+        "{program}",
+    ],
+}
+
+## a host without a port
+Connection {
+    name: "shop",
+    command: [
+        "/opt/dlc/bin/_progres",
+        "-b",
+        "-db",
+        "/db/shop",
+        "-p",
+        "{program}",
+    ],
+    directory: None,
+    runtime_directory: None,
+    access: ReadOnly,
+    scratch_command: [
+        "/opt/dlc/bin/_progres",
+        "-b",
+        "-p",
+        "{program}",
+    ],
+}
+
+## a container
+Connection {
+    name: "shop",
+    command: [
+        "docker",
+        "exec",
+        "-i",
+        "-e",
+        "DLC=/opt/dlc/",
+        "-e",
+        "SHOP_PASSWORD",
+        "oe db",
+        "sh",
+        "-c",
+        "cd /tmp && F={program}; head -c {program_bytes} > \"$F\" && (umask 077; printf '%s \"%s\"\\n' -P \"$(printf '%s' \"$SHOP_PASSWORD\" | sed 's/[\\\\\"]/\\\\&/g')\" > \"$F.pf\") && \"$DLC/bin/_progres\" -b '-db' 'it'\\''s' '-U' 'ana' '-pf' \"$F.pf\" -p \"$F\"; rm -f \"$F\" \"$F.pf\"",
+    ],
+    directory: None,
+    runtime_directory: Some(
+        "/tmp",
+    ),
+    access: ReadOnly,
+    scratch_command: [
+        "docker",
+        "exec",
+        "-i",
+        "-e",
+        "DLC=/opt/dlc/",
+        "-e",
+        "SHOP_PASSWORD",
+        "oe db",
+        "sh",
+        "-c",
+        "cd /tmp && F={program}; head -c {program_bytes} > \"$F\" && \"$DLC/bin/_progres\" -b -p \"$F\"; rm -f \"$F\" \"$F.pf\"",
+    ],
+}
+
+## a container without a password
+Connection {
+    name: "shop",
+    command: [
+        "docker",
+        "exec",
+        "-i",
+        "-e",
+        "DLC=/opt/dlc/",
+        "oe",
+        "sh",
+        "-c",
+        "cd /tmp && F={program}; head -c {program_bytes} > \"$F\" && \"$DLC/bin/_progres\" -b '-db' '/db/shop' -p \"$F\"; rm -f \"$F\" \"$F.pf\"",
+    ],
+    directory: None,
+    runtime_directory: Some(
+        "/tmp",
+    ),
+    access: ReadOnly,
+    scratch_command: [
+        "docker",
+        "exec",
+        "-i",
+        "-e",
+        "DLC=/opt/dlc/",
+        "oe",
+        "sh",
+        "-c",
+        "cd /tmp && F={program}; head -c {program_bytes} > \"$F\" && \"$DLC/bin/_progres\" -b -p \"$F\"; rm -f \"$F\" \"$F.pf\"",
+    ],
+}
+
+variable "": /opt/dlc/bin/_progres -b -db shop -p {program}
+variable "1BAD": /opt/dlc/bin/_progres -b -db shop -p {program}
+variable "bad name": /opt/dlc/bin/_progres -b -db shop -p {program}
+variable "bad-name": /opt/dlc/bin/_progres -b -db shop -p {program}
+variable "_OK1": /opt/dlc/bin/_progres -b -db shop -P {env:_OK1} -p {program}
+variable "128 characters": /opt/dlc/bin/_progres -b -db shop -P {env:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA} -p {program}
+variable "129 characters": /opt/dlc/bin/_progres -b -db shop -p {program}

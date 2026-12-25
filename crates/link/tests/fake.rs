@@ -13,6 +13,12 @@ use oxabl_schema_api::{
 use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, LinkError, Suggestion, suggest};
 
 const FAKE: &str = "OXSFAKE=";
+/// How long a test lets a runtime stay silent: a link that waits for ever fails the test instead.
+const DEADLINE: Duration = Duration::from_secs(10);
+
+fn dialer() -> AblDialer {
+    AblDialer::new().waiting_at_most(DEADLINE)
+}
 const SEPARATOR: char = '\u{1f}';
 
 /// The words that start this program as the fake with `args`.
@@ -67,7 +73,7 @@ fn directory_of(test: &str) -> PathBuf {
 }
 
 fn connection(test: &str, extra: &[&str]) -> Connection {
-    let mut command: Vec<String> = Vec::new();
+    let mut command: Vec<String> = extra.iter().map(|word| (*word).to_string()).collect();
     command.extend([
         "--df".into(),
         fixture("shop.df"),
@@ -75,7 +81,6 @@ fn connection(test: &str, extra: &[&str]) -> Connection {
         fixture("shop.rows"),
     ]);
     command.extend(["--state".into(), "{directory}/state".into()]);
-    command.extend(extra.iter().map(|word| (*word).to_string()));
     command.extend(["-p".into(), "{program}".into()]);
     Connection {
         name: test.into(),
@@ -88,7 +93,7 @@ fn connection(test: &str, extra: &[&str]) -> Connection {
 }
 
 fn dial(connection: &Connection) -> Box<dyn Link> {
-    AblDialer::new()
+    dialer()
         .dial(connection, &Cancel::default())
         .must("the link starts")
 }
@@ -319,7 +324,7 @@ fn a_load_in_iso8859_1_refuses_a_character_that_the_code_page_lacks() {
 
 #[test]
 fn a_scratch_database_starts_empty() {
-    let mut link = AblDialer::new()
+    let mut link = dialer()
         .dial_scratch(&connection("scratch", &[]), &Cancel::default())
         .unwrap();
     assert_eq!(link.facts().logical_name, "scratch");
@@ -376,7 +381,7 @@ fn faults_lose_the_link() {
         ("crash@START", true),
         ("garbage@HELLO", true),
     ] {
-        let found = AblDialer::new().dial(
+        let found = dialer().dial(
             &connection("faults", &["--fault", fault]),
             &Cancel::default(),
         );
@@ -413,7 +418,8 @@ fn a_password_never_shows_in_an_error() {
     let words = connection("secret", &extra);
     let dialer = AblDialer::with_variables(move |name| {
         (name == "OXS_TEST_PASSWORD").then(|| secret.to_string())
-    });
+    })
+    .waiting_at_most(DEADLINE);
     let error = dialer
         .dial(&words, &Cancel::default())
         .map(|_| ())
@@ -424,7 +430,9 @@ fn a_password_never_shows_in_an_error() {
         "{text}"
     );
     assert!(!text.contains(secret), "{text}");
-    let missing = AblDialer::with_variables(|_| None).dial(&words, &Cancel::default());
+    let missing = AblDialer::with_variables(|_| None)
+        .waiting_at_most(DEADLINE)
+        .dial(&words, &Cancel::default());
     assert!(matches!(missing, Err(LinkError::Start(text)) if text.contains("OXS_TEST_PASSWORD")));
 }
 
@@ -438,7 +446,7 @@ fn the_program_can_come_over_standard_input() {
         link.rows(&query("Item", None, None, false), &Cancel::default())
             .is_ok()
     );
-    let missing = AblDialer::new().dial(
+    let missing = dialer().dial(
         &Connection {
             runtime_directory: Some("/nowhere".into()),
             directory: None,

@@ -1,0 +1,11 @@
+@ FACTS
+OXS1	FACT	logical_name	=big
+OXS1	OK
+@ DUMP
+@fill TEXT 60000 40
+OXS1	OK
+@ ROWS
+OXS1	FIELD	A
+OXS1	ROW	r1
+@fill V 60000 40
+OXS1	OK

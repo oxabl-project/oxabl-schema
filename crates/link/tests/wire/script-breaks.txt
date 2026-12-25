@@ -1,0 +1,11 @@
+@ FACTS
+OXS1	REFUSED	no facts
+@ ROWS
+OXS1	ERROR	boom
+@ SEARCH
+OXS1	text
+@ MEASURE
+@fill TEXT 70000 1
+@ RUN
+@fill TEXT 60000 1200
+OXS1	OK	yes

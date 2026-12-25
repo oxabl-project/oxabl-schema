@@ -1,0 +1,5 @@
+"_progres -b -db shop -H host -S 20 -p {program}" -> ["_progres", "-b", "-p", "{program}"]
+"-db" -> []
+"-1 -RO -b" -> ["-b"]
+"-ld l -N TCP -U u -P p -pf f -dt d -ct c" -> []
+"ssh host docker exec -i c sh -c 'x -db y'" -> ["ssh", "host", "docker", "exec", "-i", "c", "sh", "-c", "'x"]

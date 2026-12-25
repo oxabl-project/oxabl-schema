@@ -1,0 +1,108 @@
+## placeholders
+   # started
+   # words: /runtime | /runtime/oxs-agent-T1.p | hello | {env:bad name} | {unknown} | { | a{b | }/runtime/oxs-agent-T1.p{ | /runtime/oxs-agent-T1.p/runtime
+   # program file present
+   # DLC=<work>/dlc
+
+## variable not set
+   refused: The variable NOPE is not set.
+
+## password
+   # started
+   # words: -U | ana | -pf | <work>/oxs-T1.pf | -S | 20
+   # parameter file: -P "plain"
+   # DLC=<work>/dlc
+
+## password with quotes
+   # started
+   # words: -U | ana | -pf | <work>/oxs-T1.pf | -S | 20
+   # parameter file: -P "a~~b~"c~\d"
+   # DLC=<work>/dlc
+
+## password on two lines
+   # started
+   # words: -U | ana | -P | two\nlines | -S | 20
+   # DLC=<work>/dlc
+
+## password without a value
+   # started
+   # words: -P
+   # DLC=<work>/dlc
+
+## password, runtime not local
+   # started
+   # words: -P | x
+
+## database missing
+   refused: There is no database /nonexistent/shop.db on this computer. Check the database path.
+
+## database missing with its extension
+   refused: There is no database /nonexistent/shop.db on this computer. Check the database path.
+
+## database missing in capitals
+   refused: There is no database /nonexistent/shop.DB on this computer. Check the database path.
+
+## database that is there
+   # started
+   # words: -db | <work>/present
+   # DLC=<work>/dlc
+
+## database that is relative
+   # started
+   # words: -db | shop
+   # DLC=<work>/dlc
+
+## database of a host
+   # started
+   # words: -db | /nonexistent/shop | -H | h
+   # DLC=<work>/dlc
+
+## database of a port
+   # started
+   # words: -db | /nonexistent/shop | -S | 1
+   # DLC=<work>/dlc
+
+## database with no name
+   # started
+   # words: -db
+   # DLC=<work>/dlc
+
+## database of another program
+   # started
+   # words: -db | /nonexistent/shop
+
+## program file that is there
+   # started
+   # DLC=<work>/dlc
+
+## environment of dlc/bin/prowin
+   # started
+   # DLC=<work>/dlc
+
+## environment of dlc/BIN/_PROGRES
+   # started
+   # DLC=<work>/dlc
+
+## environment of dlc/bin/PROWIN32.exe
+   # started
+
+## environment of dlc/other/_progres
+   # started
+
+## environment of dlc/bin/tool
+   # started
+
+## 256 words
+   # started
+   # 248 words, the last is w247
+   # DLC=<work>/dlc
+
+## 257 words
+   refused: The connection has no command.
+
+## a scratch database
+   # started
+   # words: -b | -p | /runtime/oxs-agent-T1.p
+   # program file present
+   # DLC=<work>/dlc
+

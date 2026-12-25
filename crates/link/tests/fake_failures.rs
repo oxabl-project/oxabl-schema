@@ -14,6 +14,12 @@ use oxabl_schema_link::{AblDialer, Cancel, Dialer, LinkError};
 /// The word after `--` that makes this program the fake. The test runner
 /// takes the words after `--` as names of tests, and runs only `fake_avm`.
 const FAKE: &str = "OXSFAKE";
+/// How long a test lets a runtime stay silent: a link that waits for ever fails the test instead.
+const DEADLINE: Duration = Duration::from_secs(10);
+
+fn dialer() -> AblDialer {
+    AblDialer::new().waiting_at_most(DEADLINE)
+}
 
 #[test]
 fn fake_avm() {
@@ -81,7 +87,7 @@ fn command(program: &str, before: &[&str], args: &[&str]) -> Connection {
 }
 
 fn start_failure(connection: &Connection) -> String {
-    match AblDialer::new().dial(connection, &Cancel::default()) {
+    match dialer().dial(connection, &Cancel::default()) {
         Err(LinkError::Start(text)) => text,
         Err(error) => panic!("{error:?}"),
         Ok(_) => panic!("the link started"),
@@ -269,7 +275,8 @@ fn a_password_goes_in_a_file_that_only_this_user_reads() {
     connection.name = "password".into();
     let dialer = AblDialer::with_variables(move |name| {
         (name == "OXS_TEST_PASSWORD").then(|| secret.to_string())
-    });
+    })
+    .waiting_at_most(DEADLINE);
     let text = match dialer.dial(&connection, &Cancel::default()) {
         Err(LinkError::Start(text)) => text,
         other => panic!("{:?}", other.map(|_| ())),
@@ -304,4 +311,293 @@ fn a_password_with_a_backslash_is_refused_on_windows() {
         Err(LinkError::Start(text)) => assert!(text.contains("backslash"), "{text}"),
         other => panic!("{:?}", other.map(|_| ())),
     }
+}
+
+#[test]
+fn more_of_what_openedge_prints_says_what_failed() {
+    let runtime = named("dlc/bin/_progres");
+    for (words, printed, summary) in [
+        (
+            "-db sports -S 20599",
+            "** There is no server active for database sports on -S 20599. (1423)",
+            "No database server answers at port 20599. Start the database",
+        ),
+        (
+            "-db sports",
+            "** Could not connect to server for database sports. (5486)",
+            "The database server at the host and port cannot be reached.",
+        ),
+        (
+            "-db other -H db1 -S 20500",
+            "** Database name is incorrect. (700)",
+            "The server at db1 port 20500 serves another database.",
+        ),
+        (
+            "-db sports -U ana",
+            "** Userid/Password is incorrect. (711)",
+            "The database refused the user or the password.",
+        ),
+        (
+            "-db sports -U ana",
+            "** Database takes no users. (16395)",
+            "This database takes no user and password. Leave them empty.",
+        ),
+        (
+            "-db sports",
+            "** The database is in use in single-user mode. (263)",
+            "Another program holds the database alone.",
+        ),
+        (
+            "-db sports",
+            "** Cannot read the program. (293)",
+            "OpenEdge cannot read the program of the app.",
+        ),
+        (
+            "-db sports",
+            "** Something that nobody planned for. (9999)",
+            "OpenEdge said: Something that nobody planned for. (9999)",
+        ),
+        (
+            "-db sports",
+            "no number at all",
+            "OpenEdge ended before it answered.",
+        ),
+    ] {
+        let mut args: Vec<&str> = words.split(' ').collect();
+        args.extend(["--fail-with", printed]);
+        says(&command(&runtime, &[], &args), &[printed], summary);
+    }
+}
+
+#[test]
+fn more_of_what_ssh_docker_and_the_shell_print_says_what_failed() {
+    let ssh = named("ssh");
+    for (printed, summary) in [
+        (
+            "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!",
+            "The SSH key of db1 has changed.",
+        ),
+        (
+            "Received disconnect: Too many authentication failures",
+            "db1 refused the SSH login.",
+        ),
+        (
+            "This account is currently not available.",
+            "db1 does not let this user log in.",
+        ),
+        (
+            "ssh: connect to host db1 port 22: Connection timed out",
+            "SSH cannot reach db1.",
+        ),
+        (
+            "ssh: connect to host db1 port 22: No route to host",
+            "SSH cannot reach db1.",
+        ),
+        (
+            "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.",
+            "Docker does not run, or this user may not use it.",
+        ),
+        (
+            "bash: line 1: podman: command not found",
+            "Docker is not installed where the command runs.",
+        ),
+        (
+            "sh: 1: tool: not found",
+            "A program of the command is missing: sh: 1: tool: not found",
+        ),
+        (
+            "bash: /usr/dlc/bin/prowin: No such file or directory",
+            "OpenEdge is not at /usr/dlc where the command runs.",
+        ),
+    ] {
+        let args = ["BatchMode=yes", "--fail-with", printed];
+        says(&command(&ssh, &["ana@db1"], &args), &[printed], summary);
+    }
+}
+
+/// A program of the name `program` that drops its first `drop` words and then runs the fake:
+/// libtest takes no option words, which a command of a person has before its host or container.
+#[cfg(unix)]
+fn wrapper(program: &str, drop: usize) -> String {
+    let exe = std::env::current_exe().must("the test program");
+    let thread = std::thread::current();
+    let path = folder("wrappers")
+        .join(thread.name().must("the name of the test"))
+        .join(program);
+    std::fs::create_dir_all(path.parent().must("a folder")).must("a folder");
+    let script = format!("#!/bin/sh\nshift {drop}\nexec '{}' \"$@\"\n", exe.display());
+    std::fs::write(&path, script).must("a script");
+    let mut permissions = std::fs::metadata(&path).must("the script").permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(&path, permissions).must("the script");
+    path.display().to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_options_before_a_host_or_a_container_are_skipped() {
+    let printed = "Host key verification failed.";
+    let mut connection = command(&wrapper("ssh", 8), &[], &["--fail-with", printed]);
+    let options = [
+        "-x",
+        "-p",
+        "22",
+        "-l",
+        "ana",
+        "-o",
+        "ConnectTimeout=5",
+        "ana@db1",
+    ];
+    connection.command.splice(1..1, options.map(String::from));
+    says(
+        &connection,
+        &[printed],
+        "The SSH key of db1 is not known yet.",
+    );
+    let printed = "Error response from daemon: No such container: oe-db";
+    let options = ["exec", "-i", "-e", "DLC=/opt/oe", "-u", "root", "oe-db"];
+    for program in ["docker", "podman"] {
+        let mut connection = command(&wrapper(program, 7), &[], &["--fail-with", printed]);
+        connection.command.splice(1..1, options.map(String::from));
+        says(&connection, &[printed], "There is no container oe-db.");
+    }
+}
+
+#[test]
+fn a_command_that_names_a_container_is_read_for_the_message() {
+    let printed = "Error response from daemon: No such container: oe-db";
+    for program in ["docker", "podman"] {
+        let connection = command(
+            &named(program),
+            &["exec", "oe-db"],
+            &["--fail-with", printed],
+        );
+        says(&connection, &[printed], "There is no container oe-db.");
+    }
+}
+
+#[test]
+fn a_runtime_that_never_answers_ends_within_the_wait_and_says_so() {
+    let shop = fixture("shop.df");
+    let wait = Duration::from_secs(1);
+    let dialer = AblDialer::new().waiting_at_most(wait);
+    let silent = command(
+        &named("dlc/bin/_progres"),
+        &[],
+        &["--df", &shop, "--fault", "slow@START"],
+    );
+    let started = Instant::now();
+    let text = match dialer.dial(&silent, &Cancel::default()) {
+        Err(LinkError::Start(text)) => text,
+        other => panic!("{:?}", other.map(|_| ())),
+    };
+    assert!(started.elapsed() >= wait, "{:?}", started.elapsed());
+    assert!(started.elapsed() < wait * 8, "{:?}", started.elapsed());
+    let first = text.split("\n\n").next().unwrap_or_default();
+    assert_eq!(
+        first,
+        "OpenEdge did not answer in 1 seconds. Check that the database is up, and the host and the port."
+    );
+    let remote = command(
+        &named("ssh"),
+        &["ana@db1"],
+        &["BatchMode=yes", "--df", &shop, "--fault", "slow@START"],
+    );
+    let text = start_failure_with(&dialer, &remote);
+    assert!(
+        text.starts_with("OpenEdge did not answer in 1 seconds. If SSH asks"),
+        "{text}"
+    );
+    let facts = command(
+        &named("slow-facts"),
+        &[],
+        &["--df", &shop, "--fault", "slow@FACTS"],
+    );
+    let text = start_failure_with(&dialer, &facts);
+    assert!(
+        text.starts_with("The database took too long to answer."),
+        "{text}"
+    );
+}
+
+fn start_failure_with(dialer: &AblDialer, connection: &Connection) -> String {
+    match dialer.dial(connection, &Cancel::default()) {
+        Err(LinkError::Start(text)) => text,
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+}
+
+#[test]
+fn what_is_printed_is_not_read_for_more_than_it_says() {
+    let runtime = named("dlc/bin/_progres");
+    let said =
+        "OpenEdge ended before it answered. Check the command; the details show what it printed.";
+    for (printed, summary) in [
+        ("connect: Connection refused", said),
+        ("the server is not running", said),
+        ("bash: /opt/oe/bin/_progres: Permission denied", said),
+        ("docker: something else happened", said),
+        (
+            "tool: not found",
+            "A program of the command is missing: tool: not found",
+        ),
+        (
+            "dial unix /var/run/docker.sock: connect: permission denied",
+            "Docker does not run, or this user may not use it.",
+        ),
+        (
+            "Error: container x is not running",
+            "The container of the command is not running. Start it.",
+        ),
+    ] {
+        let args = [
+            "-db",
+            "sports",
+            "-H",
+            "db1",
+            "-S",
+            "1",
+            "--fail-with",
+            printed,
+        ];
+        let connection = command(&runtime, &[], &args);
+        let text = start_failure(&connection);
+        assert!(text.starts_with(summary), "{printed:?}: {text}");
+        let first = text.split("\n\n").next().unwrap_or_default();
+        assert!(!first.contains('\n'), "{text}");
+    }
+}
+
+#[test]
+fn only_a_docker_exec_names_a_container() {
+    let printed = "Error response from daemon: No such container: foo";
+    let other = "There is no container of the command. Check its name.";
+    let tool = command(&named("tool"), &["exec", "foo"], &["--fail-with", printed]);
+    says(&tool, &[printed], other);
+    let run = command(&named("docker"), &["run", "foo"], &["--fail-with", printed]);
+    says(&run, &[printed], other);
+}
+
+#[test]
+fn a_folder_without_the_runtime_is_told_from_one_that_is_not_there() {
+    let dlc = folder("present").join("dlc");
+    std::fs::create_dir_all(dlc.join("bin")).must("a folder");
+    let runtime = dlc.join("bin/_progres");
+    let missing = Connection {
+        name: "missing".into(),
+        command: vec![
+            runtime.display().to_string(),
+            "-p".into(),
+            "{program}".into(),
+        ],
+        ..Connection::default()
+    };
+    assert_eq!(
+        start_failure(&missing),
+        format!(
+            "The folder {} has no OpenEdge runtime ({} is missing). Check the OpenEdge folder.",
+            dlc.display(),
+            runtime.display()
+        )
+    );
 }

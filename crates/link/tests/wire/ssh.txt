@@ -1,0 +1,4 @@
+ssh: -o BatchMode=yes
+ssh-capital: -o BatchMode=yes
+ssh-told: (none)
+not-ssh: (none)
