@@ -49,7 +49,8 @@ pub(crate) fn read_record(
     Ok(Some((head, payload)))
 }
 
-/// Reads every record. A tail that a crash tore is cut off.
+/// Reads every record. A last record that runs past the end of the file is the
+/// torn end of a write and is cut off; any other bad record is damage.
 pub(crate) fn scan(disk: &mut dyn Disk, limits: &Limits) -> Result<State, StoreError> {
     check_header(disk)?;
     let len = disk.size();
@@ -57,7 +58,7 @@ pub(crate) fn scan(disk: &mut dyn Disk, limits: &Limits) -> Result<State, StoreE
     let mut at = HEADER_BYTES;
     while at < len {
         let Some((head, payload)) = read_record(disk, at)? else {
-            if whole_record_after(disk, at)? {
+            if !torn(disk, at)? {
                 return Err(damaged(at));
             }
             disk.truncate(at)?;
@@ -73,6 +74,38 @@ pub(crate) fn scan(disk: &mut dyn Disk, limits: &Limits) -> Result<State, StoreE
     }
     state.end = at;
     Ok(state)
+}
+
+/// Whether the bad record at `at` is what a crash leaves: a record that runs
+/// past the end of the file, or a tail of zeros.
+fn torn(disk: &mut dyn Disk, at: u64) -> Result<bool, StoreError> {
+    let len = disk.size();
+    let rest = len - at;
+    if rest < HEAD_BYTES as u64 {
+        return Ok(true);
+    }
+    let mut head_bytes = [0; HEAD_BYTES];
+    disk.read_at(at, &mut head_bytes)?;
+    if let Some(head) = frame::parse_head(&head_bytes) {
+        return Ok(rest < (HEAD_BYTES + head.payload_bytes) as u64);
+    }
+    zeros(disk, at)
+}
+
+fn zeros(disk: &mut dyn Disk, at: u64) -> Result<bool, StoreError> {
+    let len = disk.size();
+    let mut start = at;
+    let mut chunk = Vec::new();
+    while start < len {
+        let chunk_bytes = (len - start).min(SEARCH_CHUNK_BYTES as u64);
+        chunk.resize(usize::try_from(chunk_bytes).unwrap_or(0), 0);
+        disk.read_at(start, &mut chunk)?;
+        if chunk.iter().any(|byte| *byte != 0) {
+            return Ok(false);
+        }
+        start += chunk_bytes;
+    }
+    Ok(true)
 }
 
 fn check_header(disk: &mut dyn Disk) -> Result<(), StoreError> {
@@ -129,28 +162,4 @@ fn apply(
             state.add_tag(subject, decode_text(&body)?, span)
         }
     }
-}
-
-/// Whether a whole record starts anywhere after `at`: then the bad record at
-/// `at` is damage, not the torn end of a write.
-fn whole_record_after(disk: &mut dyn Disk, at: u64) -> Result<bool, StoreError> {
-    let len = disk.size();
-    let mut start = at + 1;
-    let mut chunk = Vec::new();
-    while start + HEAD_BYTES as u64 <= len {
-        let chunk_bytes = (len - start).min((SEARCH_CHUNK_BYTES + HEAD_BYTES) as u64);
-        chunk.resize(usize::try_from(chunk_bytes).unwrap_or(0), 0);
-        disk.read_at(start, &mut chunk)?;
-        for (offset, window) in chunk.windows(HEAD_BYTES).enumerate() {
-            let mut head = [0; HEAD_BYTES];
-            head.copy_from_slice(window);
-            if frame::parse_head(&head).is_some()
-                && read_record(disk, start + offset as u64)?.is_some()
-            {
-                return Ok(true);
-            }
-        }
-        start += (chunk.len() + 1 - HEAD_BYTES) as u64;
-    }
-    Ok(false)
 }

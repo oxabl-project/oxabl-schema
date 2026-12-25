@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use common::Must;
 use oxabl_schema_api::{AppliedMigration, Origin, SimulationStep, VersionId};
 use oxabl_schema_image::Image;
-use oxabl_schema_store::{FileShelf, NewVersion, Shelf, Store, StoreError};
+use oxabl_schema_store::{
+    FileDisk, FileShelf, FileStore, Limits, NewVersion, Shelf, Store, StoreError,
+};
 
 const SPORTS: &str = include_str!("../../image/tests/fixtures/sp2k.df");
 
@@ -72,6 +74,15 @@ fn a_second_open_is_refused() {
     two_versions(&path);
     let _store = open(&path).must("the project opens");
     assert_eq!(open(&path).err(), Some(StoreError::Locked));
+}
+
+#[test]
+fn another_program_can_read_an_open_project() {
+    let (_directory, path) = project();
+    two_versions(&path);
+    let _store = open(&path).must("the project opens");
+    let bytes = std::fs::read(&path).must("a copy reads the file");
+    assert!(bytes.starts_with(b"OXSCHEMA"));
 }
 
 #[test]
@@ -200,4 +211,48 @@ fn a_refused_tag_makes_no_version() {
     let versions = store.versions();
     assert_eq!(versions.len(), 1);
     assert_eq!(versions[0].tags, vec!["v1".to_string()]);
+}
+
+#[test]
+fn an_open_reads_what_the_program_before_it_wrote() {
+    let (_directory, path) = project();
+    two_versions(&path);
+    let mut first = open(&path).must("the project opens");
+    let waiting = FileDisk::open(&path).must("the file opens");
+    first
+        .commit(&Image::default(), &version("third"))
+        .must("a commit");
+    drop(first);
+    let mut store = FileStore::open(Box::new(waiting), Limits::default()).must("the project opens");
+    assert_eq!(store.head(), Some(VersionId(3)));
+    store.commit(&sports(), &version("fourth")).must("a commit");
+    drop(store);
+    let store = open(&path).must("the project opens");
+    assert_eq!(store.versions().len(), 4);
+}
+
+#[test]
+fn a_file_that_a_compaction_put_in_place_stays_locked() {
+    let (_directory, path) = project();
+    let limits = Limits {
+        garbage_bytes: 1,
+        ..Limits::default()
+    };
+    let mut first = FileShelf { limits }.create(&path).must("a new project");
+    let small = Image::from_df("ADD TABLE \"t\"\n\n").must("a schema").image;
+    first.commit(&small, &version("first")).must("a commit");
+    let waiting = FileDisk::open(&path).must("the file opens");
+    let before = first.stats().file_bytes;
+    first.save_draft(Some(&sports())).must("a draft");
+    first.save_draft(None).must("a draft");
+    assert!(
+        first.stats().file_bytes <= before,
+        "the file did not compact"
+    );
+    let second = FileStore::open(Box::new(waiting), limits);
+    assert_eq!(second.err(), Some(StoreError::Locked));
+    first.tag(VersionId(1), "kept").must("a tag");
+    drop(first);
+    let store = open(&path).must("the project opens");
+    assert_eq!(store.versions()[0].tags, vec!["kept".to_string()]);
 }

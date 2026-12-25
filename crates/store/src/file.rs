@@ -54,7 +54,22 @@ pub struct FileStore {
     pub(crate) limits: Limits,
     pub(crate) state: State,
     cache: HashMap<Digest, Arc<Object>>,
-    pub(crate) broken: bool,
+    broken: Option<Repair>,
+}
+
+/// What puts a store whose write failed back in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Repair {
+    /// Cut the bytes of a write that failed after the last whole record.
+    Cut,
+    /// Read the file again, after a compaction that may or may not have happened.
+    Scan,
+}
+
+impl Drop for FileStore {
+    fn drop(&mut self) {
+        self.repair().ok();
+    }
 }
 
 impl FileStore {
@@ -84,16 +99,27 @@ impl FileStore {
             limits,
             state,
             cache: HashMap::new(),
-            broken: false,
+            broken: None,
         })
     }
 
-    pub(crate) fn usable(&self) -> Result<(), StoreError> {
-        if self.broken {
-            return Err(StoreError::Io(
-                "A write to the project file failed. Open the project again.".to_string(),
-            ));
+    /// Puts the file back in order after a write that failed, or fails again.
+    pub(crate) fn usable(&mut self) -> Result<(), StoreError> {
+        self.repair().map_err(|error| {
+            StoreError::Io(format!("The project file cannot be written now. {error}"))
+        })
+    }
+
+    fn repair(&mut self) -> Result<(), StoreError> {
+        match self.broken {
+            None => return Ok(()),
+            Some(Repair::Cut) => {
+                self.disk.truncate(self.state.end)?;
+                self.disk.sync()?;
+            }
+            Some(Repair::Scan) => self.state = scan::scan(&mut *self.disk, &self.limits)?,
         }
+        self.broken = None;
         Ok(())
     }
 
@@ -118,13 +144,10 @@ impl FileStore {
             });
             bytes.extend_from_slice(record);
         }
-        if let Err(error) = self.disk.append(&bytes) {
-            let undone = self.disk.truncate(start).and_then(|()| self.disk.sync());
-            self.broken = undone.is_err();
-            return Err(error);
-        }
-        if let Err(error) = self.disk.sync() {
-            self.broken = true;
+        let written = self.disk.append(&bytes).and_then(|()| self.disk.sync());
+        if let Err(error) = written {
+            self.broken = Some(Repair::Cut);
+            self.repair().ok();
             return Err(error);
         }
         self.state.end = start + bytes.len() as u64;
@@ -299,31 +322,25 @@ impl FileStore {
         self.remember(plan.blobs.iter().flatten().cloned());
     }
 
-    /// Rewrites the file without garbage when there is enough of it.
-    pub(crate) fn compact_if_due(&mut self) -> Result<(), StoreError> {
+    /// Rewrites the file without garbage when there is enough of it. The records
+    /// are durable already, so a compaction that fails changes nothing for them.
+    pub(crate) fn compact_if_due(&mut self) {
         let garbage = self.state.garbage_bytes();
         if garbage < self.limits.garbage_bytes || garbage < self.state.end / 2 {
-            return Ok(());
+            return;
         }
         let mut bytes = scan::header();
         for span in self.state.live_spans() {
             let start = bytes.len();
             bytes.resize(start + usize::try_from(span.len).unwrap_or(0), 0);
-            self.disk.read_at(span.at, &mut bytes[start..])?;
+            if self.disk.read_at(span.at, &mut bytes[start..]).is_err() {
+                return;
+            }
         }
-        if let Err(error) = self.disk.replace(&bytes) {
-            self.broken = true;
-            return Err(error);
-        }
+        self.disk.replace(&bytes).ok();
         match scan::scan(&mut *self.disk, &self.limits) {
-            Ok(state) => {
-                self.state = state;
-                Ok(())
-            }
-            Err(error) => {
-                self.broken = true;
-                Err(error)
-            }
+            Ok(state) => self.state = state,
+            Err(_) => self.broken = Some(Repair::Scan),
         }
     }
 
