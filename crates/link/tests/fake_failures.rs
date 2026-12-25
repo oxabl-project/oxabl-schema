@@ -43,17 +43,16 @@ fn folder(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// This test program under another name, such as `bin/_progres`.
+/// This test program under another name, such as `bin/_progres`, in a folder of this test alone:
+/// the tests run at the same time, in one process or in many.
 fn named(path: &str) -> String {
-    static FRESH: std::sync::Once = std::sync::Once::new();
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    FRESH.call_once(|| {
-        std::fs::remove_dir_all(folder("programs")).ok();
-    });
-    let _one = ONE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let link = folder("programs").join(path);
+    thread_local!(static FRESH: std::cell::Cell<bool> = const { std::cell::Cell::new(true) });
+    let thread = std::thread::current();
+    let programs = folder("programs").join(thread.name().must("the name of the test"));
+    if FRESH.replace(false) {
+        std::fs::remove_dir_all(&programs).ok();
+    }
+    let link = programs.join(path);
     if !link.exists() {
         let exe = std::env::current_exe().must("the test program");
         std::fs::create_dir_all(link.parent().must("a folder")).must("a folder");
