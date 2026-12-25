@@ -70,6 +70,8 @@ pub struct StoredMigration {
 pub enum StoreError {
     /// The file system refused; the text is for a person.
     Io(String),
+    /// A new project would replace the file with this path.
+    Exists(String),
     NotAProject,
     /// A newer app wrote the file.
     TooNew,
@@ -84,6 +86,7 @@ impl std::fmt::Display for StoreError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             StoreError::Io(message) | StoreError::Damaged(message) => formatter.write_str(message),
+            StoreError::Exists(path) => write!(formatter, "{path} is already there."),
             StoreError::NotAProject => formatter.write_str("The file is not a schema project."),
             StoreError::TooNew => {
                 formatter.write_str("A newer version of the app wrote the project. Update the app.")

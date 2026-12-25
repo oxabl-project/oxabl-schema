@@ -1080,3 +1080,54 @@ fn what_is_typed_while_a_save_runs_is_still_not_saved(cx: &mut TestAppContext) {
     let kept = |s: &MigrationScript| s.name == script && s.abl.contains("/* later */");
     assert!(stored_scripts(&ui).iter().any(kept));
 }
+
+/// Opens `/work/sp2k.df` again after its project was closed, and answers the question with `button`.
+fn open_the_df_again(cx: &mut TestAppContext, button: &'static str) -> Ui {
+    let ui = open(cx);
+    ui.edit(
+        cx,
+        vec![Edit::Remove {
+            object: field("Customer", "Fax"),
+        }],
+    );
+    ui.commit(cx, "Drop the fax");
+    close_project(&ui, cx);
+    ui.wait(cx, "the start page", |window, _| {
+        window.try_find("start").is_some()
+    });
+    let shell = ui.shell.clone();
+    ui.act(cx, move |window, cx| {
+        let path = std::path::Path::new("/work/sp2k.df");
+        shell.update(cx, |shell, cx| shell.open_path(path, window, cx));
+    });
+    ui.wait(cx, "the question", |window, _| {
+        Ui::label_of(window, "existing-text") == "Load sp2k.df into its working copy?"
+    });
+    ui.act(cx, |window, cx| window.click(button, cx));
+    ui.wait(cx, "the project", |window, _| {
+        window.try_find("existing-text").is_none()
+            && window.try_find_by_label("Department").is_some()
+    });
+    ui.settle(cx);
+    ui
+}
+
+fn changed_objects(ui: &Ui, cx: &mut TestAppContext) -> u32 {
+    let session = ui.session(cx);
+    cx.update(|cx| {
+        let project = session.read(cx).project.clone();
+        project.map_or(0, |p| p.changed_objects)
+    })
+}
+
+#[gpui_kit::test]
+fn a_df_file_opened_again_goes_into_the_project_that_it_made(cx: &mut TestAppContext) {
+    let ui = open_the_df_again(cx, "existing-load");
+    assert_eq!(changed_objects(&ui, cx), 1, "the file has the fax still");
+}
+
+#[gpui_kit::test]
+fn a_df_file_opened_again_can_only_open_its_project(cx: &mut TestAppContext) {
+    let ui = open_the_df_again(cx, "existing-open");
+    assert_eq!(changed_objects(&ui, cx), 0);
+}

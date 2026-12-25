@@ -113,7 +113,7 @@ pub fn version(root: &Path, arguments: &[String]) -> Result<(), Failure> {
     set_manifest_version(root, &next.to_string()).map_err(Failure::Failed)?;
     set_lock_versions(root, &workspace, &current, &next.to_string()).map_err(Failure::Failed)?;
     add_changelog(root, &next.to_string(), &notes).map_err(Failure::Failed)?;
-    println!("Version {next}: Cargo.toml, Cargo.lock and {CHANGELOG} are updated.");
+    println!("Version {next}: Cargo.toml, both lock files and {CHANGELOG} are updated.");
     Ok(())
 }
 
@@ -128,15 +128,30 @@ fn set_manifest_version(root: &Path, version: &str) -> Result<(), String> {
     std::fs::write(&path, joined).map_err(|error| error.to_string())
 }
 
-/// The lock file names each workspace package with its version: move those to the new one.
+/// Moves the versions in both lock files: the fuzz crate is a workspace of its own.
 fn set_lock_versions(
     root: &Path,
     workspace: &Workspace,
     old: &str,
     new: &str,
 ) -> Result<(), String> {
-    let path = root.join("Cargo.lock");
-    let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    let moved = move_lock(&root.join("Cargo.lock"), workspace, old, new)?;
+    if moved != workspace.packages.len() {
+        return Err(format!(
+            "Cargo.lock names {moved} of the {} workspace packages at {old}; run cargo check first",
+            workspace.packages.len()
+        ));
+    }
+    let fuzz = root.join("fuzz").join("Cargo.lock");
+    if fuzz.exists() {
+        move_lock(&fuzz, workspace, old, new)?;
+    }
+    Ok(())
+}
+
+/// Moves each workspace package that the lock file names, and gives their count.
+fn move_lock(path: &Path, workspace: &Workspace, old: &str, new: &str) -> Result<usize, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let mut moved = 0_usize;
     for index in 1..lines.len() {
@@ -149,15 +164,10 @@ fn set_lock_versions(
             moved += 1;
         }
     }
-    if moved != workspace.packages.len() {
-        return Err(format!(
-            "Cargo.lock names {moved} of the {} workspace packages at {old}; run cargo check first",
-            workspace.packages.len()
-        ));
-    }
     let mut joined = lines.join("\n");
     joined.push('\n');
-    std::fs::write(&path, joined).map_err(|error| error.to_string())
+    std::fs::write(path, joined).map_err(|error| error.to_string())?;
+    Ok(moved)
 }
 
 /// The changelog text of the commits since the tag of `current`, or of every commit when the

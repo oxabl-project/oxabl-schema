@@ -58,10 +58,7 @@ impl Shelf for DiskShelf {
         {
             let mut files = hold(&self.files);
             if files.contains_key(path) {
-                return Err(StoreError::Io(format!(
-                    "{} is already there.",
-                    path.display()
-                )));
+                return Err(StoreError::Exists(path.display().to_string()));
             }
             files.insert(path.to_path_buf(), Arc::clone(&platter));
         }

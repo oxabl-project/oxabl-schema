@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- **Open a `.df` file again:** when its project file is already there, the app asks whether to open the project, or to open it and load the `.df` file into its working copy. Before, it showed only an error.
+- The guide says what to do when the window stays black, which old software Vulkan drivers cause.
+
 ## 0.1.0
 
 The first release: a desktop app for OpenEdge schema on Linux and Windows.

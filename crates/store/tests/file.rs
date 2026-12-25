@@ -114,7 +114,7 @@ fn other_files_are_refused() {
     assert!(matches!(missing, Err(StoreError::Io(_))));
     assert!(matches!(
         FileShelf::default().create(&newer),
-        Err(StoreError::Io(_))
+        Err(StoreError::Exists(_))
     ));
 }
 

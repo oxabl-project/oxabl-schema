@@ -5119,7 +5119,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl-schema"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ashpd 0.14.3",
  "embed-resource",
@@ -5199,7 +5199,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_advise"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "oxabl_common",
  "oxabl_lexer",
@@ -5211,14 +5211,14 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "oxabl_schema_cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "oxabl_schema_api",
  "oxabl_schema_engine",
@@ -5232,7 +5232,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_docs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "oxabl_schema_advise",
  "oxabl_schema_api",
@@ -5242,7 +5242,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "encoding_rs",
  "oxabl_common",
@@ -5260,7 +5260,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_fake_avm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "oxabl_common",
  "oxabl_schema",
@@ -5268,7 +5268,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_image"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "oxabl_ast",
@@ -5278,7 +5278,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_link"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "encoding_rs",
  "oxabl_schema_api",
@@ -5290,7 +5290,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "getrandom 0.3.4",
@@ -5305,7 +5305,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_migrate"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "oxabl_parser",
  "oxabl_schema",
@@ -5317,7 +5317,7 @@ dependencies = [
 
 [[package]]
 name = "oxabl_schema_store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "oxabl_schema",
@@ -9168,7 +9168,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "tempfile",

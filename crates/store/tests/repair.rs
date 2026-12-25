@@ -334,8 +334,11 @@ fn a_file_that_cannot_be_made_or_opened_is_named() {
         Some(StoreError::Io(said)) => said,
         other => panic!("not a message of the disk: {other:?}"),
     };
-    let there = said(FileDisk::create(&path).err());
-    assert!(there.ends_with("small.oxs is already there."), "{there}");
+    let there = FileDisk::create(&path).err();
+    let named = path.display().to_string();
+    assert_eq!(there, Some(StoreError::Exists(named.clone())));
+    let there = there.map(|e| e.to_string());
+    assert_eq!(there, Some(format!("{named} is already there.")));
     let nowhere = directory.path().join("missing").join("a.oxs");
     let made = said(FileDisk::create(&nowhere).err());
     assert!(
