@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- When two servers run, `mcp-stdio` keeps using the first one until it stops, then the other. Before, a second server hid the first one, and left no address when it ended.
 - Programs that connect to the MCP server without the token no longer keep an assistant out: the oldest such connection closes when all places are taken.
 - `mcp-stdio` checks that the server is yours on the same connection as each request, not once at the start. Before, a program that took the port after the app had closed could get the token.
 - `migrate` ends with exit code 1 when it cannot make a change, and names the change on standard error. **`migrate --json` now prints an object** with `files`, `blockers` and `risks`, not a list of files.

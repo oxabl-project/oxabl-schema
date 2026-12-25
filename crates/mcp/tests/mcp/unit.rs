@@ -1,8 +1,10 @@
 //! The public functions that need no server: switches, version words, tokens, and the list of
 //! tools.
 
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use oxabl_schema_api::{VersionId, VersionRef};
 use oxabl_schema_mcp::{DEVELOP_MAX, Develop, Permissions, token, version_ref};
@@ -589,4 +591,25 @@ fn a_server_writes_the_address_that_a_bridge_reads() {
     let file = rig.folder.join("mcp-address");
     rig.server.publish_address(file.clone()).must("the address");
     assert_eq!(token::read_address(&file), Some(rig.server.url()));
+}
+
+#[test]
+fn a_second_server_leaves_the_address_of_the_first_and_takes_over_when_it_ends() {
+    let mut first = shop(NONE);
+    let mut second = shop(NONE);
+    let file = second.folder.join("mcp-address");
+    let gone = TcpListener::bind("127.0.0.1:0").must("a port");
+    let stale = format!("http://{}/mcp", gone.local_addr().must("an address"));
+    drop(gone);
+    std::fs::write(&file, stale).must("the address of a server that crashed");
+    first.server.publish_address(file.clone()).must("the file");
+    assert_eq!(token::read_address(&file), Some(first.server.url()));
+    second.server.publish_address(file.clone()).must("the file");
+    assert_eq!(token::read_address(&file), Some(first.server.url()));
+    drop(first);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while token::read_address(&file) != Some(second.server.url()) {
+        assert!(Instant::now() < deadline, "nobody can find the second one");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

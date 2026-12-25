@@ -5,6 +5,7 @@
 //! [`Client`], so an assistant can do what the window does, as far as the
 //! person's [`Permissions`] allow.
 
+mod address;
 mod answer;
 mod base64;
 pub mod bridge;
@@ -267,13 +268,16 @@ impl Server {
     }
 
     /// Writes the address of the server to `path`, which only this person can read, for the
-    /// bridge. The file is removed when the server stops.
+    /// bridge, or waits for that while the file names another server of this person that runs.
+    /// The file is removed when the server stops.
     ///
     /// # Errors
     ///
     /// When the file cannot be written.
     pub fn publish_address(&mut self, path: std::path::PathBuf) -> std::io::Result<()> {
-        token::write_address(&path, &self.url())?;
+        address::publish(&path, &self.url(), &self.shared.token())?;
+        let keeper = address::keep(Arc::clone(&self.shared), path.clone(), self.url())?;
+        self.threads.push(keeper);
         self.address_file = Some(path);
         Ok(())
     }
@@ -291,12 +295,12 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if let Some(path) = &self.address_file {
-            token::remove_address(path, &self.url());
-        }
         server::stop(&self.shared, self.address);
         for thread in self.threads.drain(..) {
             thread.join().ok();
+        }
+        if let Some(path) = &self.address_file {
+            token::remove_address(path, &self.url());
         }
     }
 }
