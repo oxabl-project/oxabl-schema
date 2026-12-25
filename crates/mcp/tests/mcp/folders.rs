@@ -564,6 +564,16 @@ impl oxabl_schema_mcp::Disk for Recorder {
     }
 }
 
+/// What a refusal says of a path that is outside. On Windows, a path from the root of no drive is
+/// refused before it is placed.
+fn refusal_outside(path: &str) -> &'static str {
+    if cfg!(windows) && path.starts_with('/') && !path.starts_with("//") {
+        "with its drive"
+    } else {
+        "is outside the folders"
+    }
+}
+
 #[test]
 fn a_path_outside_is_never_looked_at() {
     use oxabl_schema_mcp::Disk as _;
@@ -598,14 +608,7 @@ fn a_path_outside_is_never_looked_at() {
             "schema_summary",
             &json!({ "version": format!("file:{path}") }),
         );
-        // A path from the root of no drive is refused before it is placed.
-        let placed = !cfg!(windows) || path.starts_with("//") || !path.starts_with('/');
-        let wanted = if placed {
-            "is outside the folders"
-        } else {
-            "with its drive"
-        };
-        assert!(refusal.contains(wanted), "{refusal}");
+        assert!(refusal.contains(refusal_outside(path)), "{refusal}");
     }
     let missing = refused(
         &rig,
