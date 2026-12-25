@@ -306,6 +306,18 @@ fn a_load_changes_the_schema_and_old_rows_take_the_initial_value() {
 }
 
 #[test]
+fn a_load_in_iso8859_1_refuses_a_character_that_the_code_page_lacks() {
+    let mut develop = connection("latin1", &[]);
+    develop.access = Access::Develop;
+    let mut link = dial(&develop);
+    let delta = "ADD FIELD \"Size\" OF \"Item\" AS character\n  FORMAT \"x(4)\"\n  INITIAL \"M\"\n  LABEL \"Price \u{20ac}\"\n  ORDER 50\n\n.\nPSC\ncpstream=ISO8859-1\n.\n0000000000\n";
+    match link.load(delta, &Cancel::default()) {
+        Err(LinkError::Refused(message)) => assert!(message.contains("U+20AC"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn a_scratch_database_starts_empty() {
     let mut link = AblDialer::new()
         .dial_scratch(&connection("scratch", &[]), &Cancel::default())

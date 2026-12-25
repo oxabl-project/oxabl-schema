@@ -16,6 +16,8 @@ Here you find what to check when something does not work.
 
 The file names its code page in its last lines. If that is wrong or missing, text with accents can look wrong. Fix the end of the file, or dump it again from the Data Dictionary with the right code page.
 
+A character that the code page lacks, such as the euro sign in `ISO8859-1`, is refused by name when the app writes or loads the text. Take the character out, or move the project to UTF-8.
+
 ## The connection fails
 
 Read the message in the connection dialog, in **Settings**, or under the status bar's `Could not connect to`. It names what failed. **Details** shows what OpenEdge printed, and **Copy details** copies it for a colleague. It never shows a password.

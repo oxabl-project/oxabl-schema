@@ -480,6 +480,12 @@ fn encoded(df: &str) -> Result<Vec<u8>, LinkError> {
     let mut bytes = match codepage::encoding(name) {
         codepage::Target::Utf8 => return Ok(df.as_bytes().to_vec()),
         codepage::Target::Ibm850 => codepage::ibm850(&df[..at]).ok_or_else(unwritable)?,
+        codepage::Target::Latin1 => codepage::latin1(&df[..at]).map_err(|c| {
+            LinkError::Refused(format!(
+                "The character {} cannot be written in the code page {name}.",
+                codepage::describe(c)
+            ))
+        })?,
         codepage::Target::Other(encoding) => {
             let (bytes, _, had_errors) = encoding.encode(&df[..at]);
             if had_errors {
@@ -505,6 +511,7 @@ pub mod codepage {
     pub enum Target {
         Utf8,
         Ibm850,
+        Latin1,
         Other(&'static Encoding),
         Unknown,
     }
@@ -526,6 +533,7 @@ pub mod codepage {
         let label = match lower.as_str() {
             "utf-8" | "utf8" => return Target::Utf8,
             "ibm850" | "850" => return Target::Ibm850,
+            _ if is_latin1(name) => return Target::Latin1,
             "big-5" => "big5".to_string(),
             "1250" | "1251" | "1252" | "1253" | "1254" | "1255" | "1256" | "1257" | "1258" => {
                 format!("windows-{lower}")
@@ -536,6 +544,38 @@ pub mod codepage {
             Some(found) if found == encoding_rs::UTF_8 => Target::Utf8,
             Some(found) => Target::Other(found),
             None => Target::Unknown,
+        }
+    }
+
+    /// Whether `name` is ISO 8859-1, where each of the first 256 characters
+    /// is one byte of the same value. The web encoding of that name is
+    /// windows-1252, which is not the same.
+    #[must_use]
+    pub fn is_latin1(name: &str) -> bool {
+        ["iso8859-1", "iso-8859-1", "latin1"]
+            .iter()
+            .any(|label| name.eq_ignore_ascii_case(label))
+    }
+
+    /// The bytes of `text` in ISO 8859-1, or the first character that it
+    /// cannot hold.
+    ///
+    /// # Errors
+    ///
+    /// The first character above U+00FF.
+    pub fn latin1(text: &str) -> Result<Vec<u8>, char> {
+        text.chars()
+            .map(|c| u8::try_from(u32::from(c)).map_err(|_| c))
+            .collect()
+    }
+
+    /// A character for a message: itself and its number.
+    #[must_use]
+    pub fn describe(c: char) -> String {
+        if c.is_control() {
+            format!("U+{:04X}", u32::from(c))
+        } else {
+            format!("{c} (U+{:04X})", u32::from(c))
         }
     }
 

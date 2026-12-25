@@ -31,6 +31,9 @@ pub fn decode(bytes: &[u8]) -> Result<String, Failure> {
     if is_ibm850(&name) {
         return Ok(bytes.iter().map(|byte| ibm850_char(*byte)).collect());
     }
+    if oxabl_schema_link::is_latin1(&name) {
+        return Ok(bytes.iter().map(|byte| char::from(*byte)).collect());
+    }
     let encoding = encoding(&name)?;
     let (text, had_errors) = encoding.decode_without_bom_handling(bytes);
     if had_errors {
@@ -72,6 +75,17 @@ pub fn encode(text: &str, name: Option<&str>) -> Result<Vec<u8>, Failure> {
     };
     if is_ibm850(name) {
         return text.chars().map(|c| ibm850_byte(c, name)).collect();
+    }
+    if oxabl_schema_link::is_latin1(name) {
+        return oxabl_schema_link::latin1(text).map_err(|c| {
+            Failure::new(
+                FailureKind::Invalid,
+                format!(
+                    "The character {} cannot be written in {name}.",
+                    oxabl_schema_link::describe(c)
+                ),
+            )
+        });
     }
     let encoding = encoding(name)?;
     if encoding == encoding_rs::UTF_8 {
