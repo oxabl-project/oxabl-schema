@@ -264,6 +264,21 @@ pub struct Telemetry {
     pub sequences: Vec<(String, i64)>,
 }
 
+impl Telemetry {
+    /// Whether the server started again after `earlier`, so that the counters
+    /// of the two do not belong together.
+    #[must_use]
+    pub fn restarted_since(&self, earlier: &Telemetry) -> bool {
+        if self.uptime_s < earlier.uptime_s {
+            return true;
+        }
+        // The uptime counts whole seconds. Zero is also a server that gives none.
+        let up_s = i64::try_from(self.uptime_s).unwrap_or(i64::MAX);
+        let up_ms = up_s.saturating_add(1).saturating_mul(1_000);
+        self.uptime_s > 0 && self.taken_ms.saturating_sub(up_ms) > earlier.taken_ms
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScriptRun {
     pub passed: bool,

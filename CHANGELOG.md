@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The advice from measurements starts again after a restart of the server that happened between two measurements. Before, an index could be called unused in days that the app did not see.
+
 ## 0.1.1
 
 - **Open a `.df` file again:** when its project file is already there, the app asks whether to open the project, or to open it and load the `.df` file into its working copy. Before, it showed only an error.

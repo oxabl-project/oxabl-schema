@@ -114,8 +114,16 @@ fn created(history: &[Telemetry]) -> Vec<u64> {
 fn new_records_add_up_across_restarts_and_resets_of_a_counter() {
     let steady = creating(&[(10, 0, 5), (20, 1, 6), (20, 2, 7), (35, 3, 8), (40, 4, 9)]);
     assert_eq!(created(&steady), [10, 20, 20, 35, 40]);
-    let same_uptime = creating(&[(10, 0, 5), (20, 1, 5), (30, 2, 5), (40, 3, 5), (50, 4, 5)]);
-    assert_eq!(created(&same_uptime), [10, 20, 30, 40, 50]);
+    let no_uptime = creating(&[(10, 0, 0), (20, 1, 0), (30, 2, 0), (40, 3, 0), (50, 4, 0)]);
+    assert_eq!(created(&no_uptime), [10, 20, 30, 40, 50]);
+    let restarted_unseen = creating(&[
+        (10, 0, 1),
+        (20, 9, 2),
+        (25, 10, 3),
+        (30, 11, 4),
+        (31, 12, 5),
+    ]);
+    assert_eq!(created(&restarted_unseen), [10, 30, 35, 40, 41]);
     let restarted = creating(&[(10, 0, 5), (20, 1, 6), (3, 2, 0), (8, 3, 1), (9, 4, 2)]);
     assert_eq!(created(&restarted), [10, 20, 23, 28, 29]);
     let restarted_high = creating(&[(10, 0, 5), (20, 1, 6), (50, 2, 0), (60, 3, 1), (70, 4, 2)]);

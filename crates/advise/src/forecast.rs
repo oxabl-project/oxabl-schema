@@ -110,10 +110,10 @@ fn find_sequence<'a>(sequences: &[&'a Sequence], name: &str) -> Option<&'a Seque
 
 fn creates(history: &[Telemetry]) -> Vec<Forecast> {
     let mut totals: HashMap<String, (u64, u64, Series)> = HashMap::new();
-    let mut previous_uptime: Option<u64> = None;
+    let mut previous: Option<&Telemetry> = None;
     for sample in history {
-        let restarted = previous_uptime.is_some_and(|before| sample.uptime_s < before);
-        previous_uptime = Some(sample.uptime_s);
+        let restarted = previous.is_some_and(|before| sample.restarted_since(before));
+        previous = Some(sample);
         for table in &sample.tables {
             let Some(count) = table.creates else {
                 continue;
