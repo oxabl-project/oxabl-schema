@@ -55,7 +55,9 @@ When a switch is off, the assistant gets an answer that names the switch, so it 
 
 An assistant reads and writes files only in the folder of the open project and in the folders that you allow. A short path means a path in the folder of the project. A path that leads out, with `..` or through a link, is refused, and so is anything that is not a plain file, such as a pipe. The answer names the folder that is allowed.
 
-To allow another folder when you run the server with no window, give `--allow-folder DIR`, as often as you need. See [Command line](command-line.md).
+To allow another folder, open **Settings**, turn the server on, and under **AI assistants** choose **Add folder…** or type the whole path and press `Enter`. It works at once, with no restart. **Remove** takes a folder out again. You can allow up to 64 folders, and the app keeps the list for the next run. A folder that is gone shows **Not found**; the others still work.
+
+When you run the server with no window, give `--allow-folder DIR`, as often as you need. See [Command line](command-line.md).
 
 An assistant sees the name of each saved connection and whether it is read-only or Develop. It never sees the command of a connection or a password in it.
 

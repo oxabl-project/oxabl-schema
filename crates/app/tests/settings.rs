@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use oxabl_schema_api::{FilterOp, RowFilter};
-use oxabl_schema_app::settings::{Keeper, PINS_MAX, PROJECTS_MAX, SAVED_MAX, Settings};
+use oxabl_schema_app::settings::{
+    FOLDERS_MAX, Keeper, PINS_MAX, PROJECTS_MAX, SAVED_MAX, Settings,
+};
 use oxabl_schema_app::theme::Appearance;
 
 fn file(test: &str) -> PathBuf {
@@ -115,6 +117,37 @@ fn two_runs_keep_each_others_changes_and_a_removal_stays_removed() {
     assert_eq!(back.appearance, Appearance::Light);
     assert_eq!(pins(&back, "/work/shop.oxs"), ["Order", "Part"]);
     assert_eq!(pins(&back, "/work/other.oxs"), ["Visit"]);
+}
+
+#[test]
+fn two_runs_keep_each_others_allowed_folders_and_a_removed_one_stays_removed() {
+    let path = file("settings-folders");
+    let mut start = Settings::default();
+    assert!(start.allow_folder("/work/shop"));
+    assert!(start.allow_folder("/work/old"));
+    assert!(!start.allow_folder("/work/shop"));
+    start.save(Some(&path));
+
+    let (first, mut mine) = Keeper::open(path.clone());
+    let (second, mut theirs) = Keeper::open(path.clone());
+    mine.mcp_folders.retain(|folder| folder != "/work/old");
+    assert!(mine.allow_folder("/work/mine"));
+    first.write(1, &mine);
+    assert!(theirs.allow_folder("/work/theirs"));
+    second.write(1, &theirs);
+
+    let back = Settings::load(Some(&path));
+    assert_eq!(
+        back.mcp_folders,
+        ["/work/shop", "/work/mine", "/work/theirs"]
+    );
+
+    let mut crowded = Settings::default();
+    for at in 0..FOLDERS_MAX + 5 {
+        crowded.allow_folder(&format!("/work/{at}"));
+    }
+    assert_eq!(crowded.mcp_folders.len(), FOLDERS_MAX);
+    assert!(!crowded.allow_folder("/work/one-more"));
 }
 
 #[test]

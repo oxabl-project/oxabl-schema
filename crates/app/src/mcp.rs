@@ -7,6 +7,8 @@ use gpui_kit::{AppContext as _, Context};
 use oxabl_schema_engine::Client;
 use oxabl_schema_mcp::{DEFAULT_PORT, Permissions, Server, ServerOptions, token};
 
+use crate::settings::{Prefs, Settings};
+
 /// The program of the command line on this system.
 pub const CLI_PROGRAM: &str = if cfg!(windows) {
     "oxabl-schema-cli"
@@ -24,6 +26,8 @@ pub struct Mcp {
     pub url: Option<String>,
     pub token: Option<String>,
     pub permissions: Permissions,
+    /// The folders, besides the folder of the project, where an assistant may use files.
+    pub folders: Vec<PathBuf>,
     /// Why the server did not start, for a person.
     pub error: Option<String>,
     pub starting: bool,
@@ -38,6 +42,7 @@ impl Mcp {
             url: None,
             token: None,
             permissions: Permissions::default(),
+            folders: Vec::new(),
             error: None,
             starting: false,
         }
@@ -56,6 +61,8 @@ impl Mcp {
         cx: &mut Context<Self>,
     ) {
         self.permissions = permissions;
+        self.folders = folders_of(Prefs::get(cx));
+        let folders = self.folders.clone();
         if self.server.is_some() || self.starting {
             return;
         }
@@ -64,7 +71,7 @@ impl Mcp {
         let client = self.client.clone();
         let task = cx.background_spawn(async move {
             catch_unwind(AssertUnwindSafe(|| {
-                start_server(client, permissions, token_path)
+                start_server(client, (permissions, folders), token_path)
             }))
             .unwrap_or_else(|_| Err("The server stopped while it started.".to_string()))
         });
@@ -104,6 +111,14 @@ impl Mcp {
         if let Some(server) = &self.server {
             server.set_permissions(permissions);
         }
+        cx.notify();
+    }
+
+    pub fn set_folders(&mut self, folders: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if let Some(server) = &self.server {
+            server.set_folders(folders.clone());
+        }
+        self.folders = folders;
         cx.notify();
     }
 
@@ -152,9 +167,15 @@ impl Mcp {
     }
 }
 
+/// The folders of the settings that an assistant may use.
+#[must_use]
+pub fn folders_of(settings: &Settings) -> Vec<PathBuf> {
+    settings.mcp_folders.iter().map(PathBuf::from).collect()
+}
+
 fn start_server(
     client: Client,
-    permissions: Permissions,
+    (permissions, folders): (Permissions, Vec<PathBuf>),
     token_path: Option<PathBuf>,
 ) -> Result<(Server, String), String> {
     let path = token_path.ok_or("There is no settings folder for the token.")?;
@@ -173,5 +194,6 @@ fn start_server(
         }
         Err(error) => return Err(format!("The server did not start: {error}")),
     };
+    server.set_folders(folders);
     Ok((server, token))
 }

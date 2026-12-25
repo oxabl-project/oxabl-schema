@@ -24,6 +24,10 @@ const CONDITIONS_MAX: usize = oxabl_schema_link::FILTERS_MAX;
 pub const NAME_CHARS_MAX: usize = 64;
 /// The longest value of a condition, in characters.
 const VALUE_CHARS_MAX: usize = oxabl_schema_link::FILTER_CHARS_MAX;
+/// The folders that an assistant may use besides the folder of the open project.
+pub const FOLDERS_MAX: usize = oxabl_schema_mcp::FOLDERS_MAX;
+/// The longest path of an allowed folder, in characters.
+pub const FOLDER_CHARS_MAX: usize = 1024;
 /// The largest settings file that the app reads. The limits above keep a file
 /// that the app wrote far below it.
 const FILE_BYTES_MAX: u64 = 2 * 1024 * 1024;
@@ -61,6 +65,9 @@ pub struct Settings {
     pub mcp: bool,
     /// What an assistant may do besides reading, as `edit,database,rows`.
     pub mcp_allow: String,
+    /// The folders, besides the folder of the open project, where an assistant may read and
+    /// write files.
+    pub mcp_folders: Vec<String>,
     /// The projects of the person, the latest first.
     pub projects: Vec<ProjectPrefs>,
 }
@@ -74,6 +81,7 @@ impl Default for Settings {
             recent: Vec::new(),
             mcp: false,
             mcp_allow: String::new(),
+            mcp_folders: Vec::new(),
             projects: Vec::new(),
         }
     }
@@ -119,6 +127,9 @@ impl Settings {
         self.recent.truncate(RECENT_MAX);
         self.projects.truncate(PROJECTS_MAX);
         self.projects.iter_mut().for_each(ProjectPrefs::clamp);
+        self.mcp_folders
+            .retain(|folder| folder.chars().count() <= FOLDER_CHARS_MAX);
+        self.mcp_folders.truncate(FOLDERS_MAX);
         self
     }
 
@@ -147,6 +158,14 @@ impl Settings {
         }
         if self.mcp_allow != base.mcp_allow {
             out.mcp_allow.clone_from(&self.mcp_allow);
+        }
+        if self.mcp_folders != base.mcp_folders {
+            out.mcp_folders = merge_keyed(
+                &base.mcp_folders,
+                &self.mcp_folders,
+                out.mcp_folders,
+                Clone::clone,
+            );
         }
         if self.recent != base.recent {
             let others = out
@@ -177,6 +196,20 @@ impl Settings {
         };
         out.extend(disk.into_iter().filter(|other| !removed(other)));
         out
+    }
+
+    /// Allows a folder for an assistant. `false` when it is there already or there are too many.
+    pub fn allow_folder(&mut self, folder: &str) -> bool {
+        let folder = folder.trim();
+        if folder.is_empty()
+            || folder.chars().count() > FOLDER_CHARS_MAX
+            || self.mcp_folders.len() >= FOLDERS_MAX
+            || self.mcp_folders.iter().any(|kept| kept == folder)
+        {
+            return false;
+        }
+        self.mcp_folders.push(folder.to_string());
+        true
     }
 
     pub fn remember(&mut self, project: &str) {

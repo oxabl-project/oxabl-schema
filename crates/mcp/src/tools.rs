@@ -274,7 +274,8 @@ const READ_TOOLS: [Tool; 17] = [
                 "compare",
                 "Compare",
                 "The changes from one version to another: tables, fields, indexes and sequences \
-                 that were added, removed, renamed or changed, attribute by attribute.",
+                 that were added, removed, renamed or changed, attribute by attribute. The \
+                 answer has not_kept when something was not kept.",
             ),
             &[
                 param("from", Kind::Version, VERSION_TEXT),
@@ -619,7 +620,8 @@ const EDIT_TOOLS: [Tool; 17] = [
             tool(
                 "import_df",
                 "Import a .df file",
-                "Replaces the working copy by a full .df file, or applies a delta .df file to it.",
+                "Replaces the working copy by a full .df file, or applies a delta .df file to it. \
+                 The answer has not_kept when something was not kept.",
             ),
             &[param("path", Kind::Text, "The path of the .df file.")],
             |args| {
@@ -882,7 +884,8 @@ const DATABASE_TOOLS: [Tool; 11] = [
             tool(
                 "import_database",
                 "Import the database schema",
-                "Replaces the working copy by the schema of the connected database.",
+                "Replaces the working copy by the schema of the connected database. The answer \
+                 has not_kept when something was not kept.",
             ),
             &[],
             |_| Ok(Command::ImportDatabase),

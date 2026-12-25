@@ -173,6 +173,11 @@ fn main() {
         println!("done in {} ms", started.elapsed().as_millis());
         return;
     }
+    if std::env::args().any(|a| a == "--folders") {
+        folders_part(&mut run);
+        println!("done in {} ms", started.elapsed().as_millis());
+        return;
+    }
     if std::env::args().any(|a| a == "--overview") {
         overview_part(&mut run);
         println!("done in {} ms", started.elapsed().as_millis());
@@ -189,6 +194,7 @@ fn main() {
     second_part(&mut run);
     third_part(&mut run);
     choose_part(&mut run);
+    folders_part(&mut run);
     println!("done in {} ms", started.elapsed().as_millis());
 }
 
@@ -336,6 +342,46 @@ fn third_part(run: &mut Run) {
         window.press("shift-tab", cx);
     });
     run.shot(handle, "focus-light");
+}
+
+/// Settings, scrolled to the folders that an assistant may use, with one folder there and one gone.
+fn folders_part(run: &mut Run) {
+    let file = run.directory.join("config").join("settings.json");
+    std::fs::create_dir_all(file.parent().unwrap_or(&file))
+        .unwrap_or_else(|error| panic!("the settings folder is made: {error}"));
+    for (width, tag) in [(1280., "1280"), (800., "800")] {
+        std::fs::write(
+            &file,
+            r#"{"mcp_folders": ["/tmp", "/home/you/old-schemas"]}"#,
+        )
+        .unwrap_or_else(|error| panic!("the settings are written: {error}"));
+        let (handle, _) = run.open(size(px(width), px(800.)), SP2K);
+        run.act(handle, |window, cx| window.click("go-settings", cx));
+        run.act(handle, |window, cx| window.click("mcp-on", cx));
+        for _ in 0..50 {
+            run.settle();
+        }
+        run.act(handle, |window, cx| {
+            for _ in 0..40 {
+                window.render_frame(cx);
+                let input = window.find("mcp-folder-input");
+                if input.bounds().origin.y + input.bounds().size.height < px(720.) {
+                    break;
+                }
+                window.scroll(
+                    "settings",
+                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-100.))),
+                    cx,
+                );
+            }
+        });
+        run.shot(handle, &format!("settings-folders-light-{tag}"));
+        run.dark(true);
+        run.shot(handle, &format!("settings-folders-dark-{tag}"));
+        run.dark(false);
+        run.act(handle, |window, cx| window.click("mcp-on", cx));
+        run.settle();
+    }
 }
 
 fn choose_fields(run: &mut Run, handle: AnyWindowHandle) {

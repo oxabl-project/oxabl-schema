@@ -2,16 +2,20 @@
 //!
 //! Interface: `SettingsScreen::new(session, window, cx)`.
 
+use std::collections::HashSet;
+use std::path::Path;
+
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, AnyElement, App, ClipboardItem, Context, ElementId, Entity, Role, SharedString,
-    Subscription, Window, div,
+    Action, AnyElement, App, ClipboardItem, Context, ElementId, Entity, PathPromptOptions, Role,
+    SharedString, Subscription, Window, div,
 };
 use oxabl_schema_api::{Access, Connection, ConnectionState};
 use oxabl_schema_mcp::Permissions;
@@ -20,7 +24,7 @@ use crate::actions::{UseDark, UseLight, UseSystem, ZoomIn, ZoomOut, ZoomReset};
 use crate::mcp::Mcp;
 use crate::screens::connect;
 use crate::session::{Session, failure_parts};
-use crate::settings::Prefs;
+use crate::settings::{FOLDER_CHARS_MAX, FOLDERS_MAX, Prefs, Settings};
 use crate::theme::{self, Appearance, Contrast, Look};
 use crate::widgets::{caption, icon_button, quiet};
 
@@ -28,22 +32,45 @@ pub struct SettingsScreen {
     session: Entity<Session>,
     /// Whether the token shows in clear.
     reveal: bool,
+    folder_input: Entity<InputState>,
+    /// The allowed folders that are not there, found off the window's thread.
+    gone: HashSet<String>,
+    folder_notice: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsScreen {
-    pub fn new(session: Entity<Session>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mcp = session.read(cx).mcp.clone();
+        let folder_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Or type a folder path")
+                .validate(|text, _| text.chars().count() <= FOLDER_CHARS_MAX)
+        });
         let subscriptions = vec![
             cx.observe(&session, |_, _, cx| cx.notify()),
             cx.observe(&mcp, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &folder_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter { .. } => this.add_typed_folder(window, cx),
+                    _ => {}
+                },
+            ),
         ];
         session.update(cx, |s, cx| s.load_connections(cx));
-        SettingsScreen {
+        let mut screen = SettingsScreen {
             session,
             reveal: false,
+            folder_input,
+            gone: HashSet::new(),
+            folder_notice: None,
             _subscriptions: subscriptions,
-        }
+        };
+        screen.find_gone(cx);
+        screen
     }
 
     fn mcp(&self, cx: &App) -> Entity<Mcp> {
@@ -63,6 +90,87 @@ impl SettingsScreen {
         });
     }
 
+    /// Looks for the allowed folders that are gone, off the window's thread.
+    fn find_gone(&mut self, cx: &mut Context<Self>) {
+        let folders = Prefs::get(cx).mcp_folders.clone();
+        let task = cx.background_spawn(async move {
+            folders
+                .into_iter()
+                .filter(|folder| !Path::new(folder).is_dir())
+                .collect::<HashSet<String>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let gone = task.await;
+            this.update(cx, |this, cx| {
+                this.gone = gone;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn folders_changed(&mut self, cx: &mut Context<Self>) {
+        let folders = crate::mcp::folders_of(Prefs::get(cx));
+        self.mcp(cx)
+            .update(cx, |mcp, cx| mcp.set_folders(folders, cx));
+        self.find_gone(cx);
+        cx.notify();
+    }
+
+    /// Allows a folder for assistants, or says why not.
+    pub fn allow_folder(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let text = text.trim();
+        self.folder_notice = folder_problem(text, Prefs::get(cx));
+        if self.folder_notice.is_none() {
+            Prefs::update(cx, |s| {
+                s.allow_folder(text);
+            });
+            self.folders_changed(cx);
+        }
+        cx.notify();
+        self.folder_notice.is_none()
+    }
+
+    fn add_typed_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.folder_input.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        if self.allow_folder(&text, cx) {
+            self.folder_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
+    fn browse_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Allow".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.allow_folder(&path.to_string_lossy(), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn remove_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        self.folder_notice = None;
+        Prefs::update(cx, |s| s.mcp_folders.retain(|kept| kept != folder));
+        self.folders_changed(cx);
+    }
+
     fn set_switch(&mut self, set: fn(&mut Permissions, bool), on: bool, cx: &mut Context<Self>) {
         let mut permissions = allowed(cx);
         set(&mut permissions, on);
@@ -80,6 +188,22 @@ type SwitchRow = (
     bool,
     fn(&mut Permissions, bool),
 );
+
+fn folder_problem(text: &str, settings: &Settings) -> Option<String> {
+    if text.chars().count() > FOLDER_CHARS_MAX {
+        return Some("That path is too long.".into());
+    }
+    if !Path::new(text).is_absolute() {
+        return Some("Give the whole path of the folder.".into());
+    }
+    if settings.mcp_folders.iter().any(|kept| kept == text) {
+        return Some("That folder is allowed already.".into());
+    }
+    if settings.mcp_folders.len() >= FOLDERS_MAX {
+        return Some(format!("You can allow {FOLDERS_MAX} folders."));
+    }
+    None
+}
 
 /// The switches that the person turned on, from the settings.
 #[must_use]
@@ -342,6 +466,7 @@ impl SettingsScreen {
                 cx,
             ))
             .child(self.switches(permissions, cx))
+            .child(self.folders(cx))
             .child(
                 div().flex().child(
                     Button::new("mcp-token")
@@ -413,6 +538,141 @@ impl SettingsScreen {
                             ),
                     )
             }))
+    }
+
+    fn folders(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let folders = Prefs::get(cx).mcp_folders.clone();
+        let rows: Vec<AnyElement> = folders
+            .iter()
+            .enumerate()
+            .map(|(at, folder)| self.folder_row(at, folder, cx))
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(look.grid(2))
+            .child(caption(
+                "An assistant may use files in the folder of the open project and in:",
+                cx,
+            ))
+            .when(rows.is_empty(), |this| {
+                this.child(quiet("No other folders.", cx))
+            })
+            .when(!rows.is_empty(), |this| {
+                this.child(
+                    div()
+                        .id("mcp-folder-list")
+                        .test_support()
+                        .role(Role::List)
+                        .aria_label("Allowed folders")
+                        .flex()
+                        .flex_col()
+                        .rounded(look.grid(2))
+                        .border_1()
+                        .border_color(look.c(|p| p.border))
+                        .children(rows),
+                )
+            })
+            .child(self.folder_adder(cx))
+            .children(self.folder_notice.clone().map(|text| {
+                div()
+                    .id("mcp-folder-notice")
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .text_color(look.c(|p| p.removed))
+                    .child(SharedString::from(text))
+            }))
+    }
+
+    fn folder_adder(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let typed = !self.folder_input.read(cx).value().trim().is_empty();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(look.grid(2))
+            .child(
+                Button::new("mcp-folder-add")
+                    .label("Add folder…")
+                    .small()
+                    .outline()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.browse_folder(window, cx);
+                    })),
+            )
+            .child(
+                div().flex_1().min_w(look.grid(60)).child(
+                    Input::new(&self.folder_input)
+                        .id("mcp-folder-input")
+                        .aria_label("Folder path"),
+                ),
+            )
+            .child(
+                Button::new("mcp-folder-type")
+                    .label("Add")
+                    .small()
+                    .outline()
+                    .disabled(!typed)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.add_typed_folder(window, cx);
+                    })),
+            )
+    }
+
+    fn folder_row(&self, at: usize, folder: &str, cx: &mut Context<Self>) -> AnyElement {
+        let look = *Look::global(cx);
+        let gone = self.gone.contains(folder);
+        let id = |what: &str| {
+            ElementId::NamedInteger(SharedString::from(format!("mcp-folder-{what}")), at as u64)
+        };
+        let name = if gone {
+            format!("{folder}, not found")
+        } else {
+            folder.to_string()
+        };
+        let remove = folder.to_string();
+        div()
+            .id(id("row"))
+            .test_support()
+            .role(Role::ListItem)
+            .aria_label(SharedString::from(name))
+            .px(look.grid(3))
+            .py(look.grid(1))
+            .flex()
+            .items_center()
+            .gap(look.grid(2))
+            .when(at > 0, |this| {
+                this.border_t_1().border_color(look.c(|p| p.border))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .truncate()
+                    .child(SharedString::from(folder.to_string())),
+            )
+            .when(gone, |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(look.c(|p| p.removed))
+                        .child("Not found"),
+                )
+            })
+            .child(
+                Button::new(id("remove"))
+                    .label("Remove")
+                    .small()
+                    .ghost()
+                    .accessibility_label(format!("Remove {folder}"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove_folder(&remove, cx))),
+            )
+            .into_any_element()
     }
 
     fn connections(&self, cx: &mut Context<Self>) -> AnyElement {
