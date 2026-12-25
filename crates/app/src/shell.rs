@@ -11,8 +11,8 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, PathPromptOptions,
-    Role, SharedString, Subscription, Window, div, px,
+    AnyElement, AnyView, App, Context, Entity, ExternalPaths, FocusHandle, Focusable,
+    PathPromptOptions, Role, SharedString, StyleRefinement, Subscription, Window, div, px,
 };
 use oxabl_schema_api::{Command, ConnectionState, VersionRef};
 use oxabl_schema_engine::Client;
@@ -109,6 +109,7 @@ impl Shell {
                     theme::apply(Appearance::System, scale, Some(window), cx);
                 }
             }),
+            cx.observe_global_in::<theme::Look>(window, |_, window, _| window.refresh()),
         ];
         Self::ask_before_close(window, cx);
         let focus = cx.focus_handle();
@@ -977,18 +978,26 @@ impl Shell {
         }
         self.ensure_screen(window, cx);
         let s = &self.screens;
-        let view = match self.screen {
-            Screen::Schema => s.schema.clone().map(|v| v.into_any_element()),
-            Screen::Changes => s.changes.clone().map(|v| v.into_any_element()),
-            Screen::Versions => s.versions.clone().map(|v| v.into_any_element()),
-            Screen::Migration => s.migration.clone().map(|v| v.into_any_element()),
-            Screen::Diagram => s.diagram.clone().map(|v| v.into_any_element()),
-            Screen::Data => s.data.clone().map(|v| v.into_any_element()),
-            Screen::Health => s.health.clone().map(|v| v.into_any_element()),
-            Screen::Guide => s.guide.clone().map(|v| v.into_any_element()),
-            Screen::Settings => s.settings.clone().map(|v| v.into_any_element()),
+        let view: Option<AnyView> = match self.screen {
+            Screen::Schema => s.schema.clone().map(AnyView::from),
+            Screen::Changes => s.changes.clone().map(AnyView::from),
+            Screen::Versions => s.versions.clone().map(AnyView::from),
+            Screen::Migration => s.migration.clone().map(AnyView::from),
+            Screen::Diagram => s.diagram.clone().map(AnyView::from),
+            Screen::Data => s.data.clone().map(AnyView::from),
+            Screen::Health => s.health.clone().map(AnyView::from),
+            Screen::Guide => s.guide.clone().map(AnyView::from),
+            Screen::Settings => s.settings.clone().map(AnyView::from),
         };
-        view.unwrap_or_else(|| div().into_any_element())
+        let Some(view) = view else {
+            return div().into_any_element();
+        };
+        if self.palette_open {
+            view.cached(StyleRefinement::default().size_full())
+                .into_any_element()
+        } else {
+            view.into_any_element()
+        }
     }
 }
 

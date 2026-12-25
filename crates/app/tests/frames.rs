@@ -129,6 +129,38 @@ fn main() {
     redraws(&mut run);
     moves(&mut run);
     typing(&mut run);
+    typing_as_drawn(&mut run);
+}
+
+/// The time of one input and of the frame that the window then draws because something changed,
+/// as a platform draws it: not again from scratch.
+fn as_drawn(run: &mut Run, input: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App)) -> u128 {
+    let started = Instant::now();
+    run.cx
+        .update_window(run.handle, |_, window, cx| input(window, cx))
+        .unwrap_or_else(|error| panic!("the window is open: {error}"));
+    started.elapsed().as_micros()
+}
+
+fn typing_as_drawn(run: &mut Run) {
+    let text = "tab01234 fld003 ";
+    let mut keys = Vec::with_capacity(FRAMES);
+    for step in 0..FRAMES {
+        let letter = text.chars().nth(step % text.len()).unwrap_or('a');
+        keys.push(as_drawn(run, |window, cx| {
+            if step % text.len() == 0 {
+                press(window, "ctrl-a", cx);
+                press(window, "backspace", cx);
+            }
+            let os = cx.platform_info().os;
+            let mut key = Keystroke::parse_with_os(&letter.to_string(), os)
+                .unwrap_or_else(|_| panic!("a letter is a key"));
+            key.key_char = Some(letter.to_string());
+            window.dispatch_keystroke(key, cx);
+        }));
+        run.cx.run_until_parked();
+    }
+    percentiles("type in Find: the key, drawn as a platform draws", keys);
 }
 
 fn idle(run: &mut Run, name: &str) {

@@ -24,6 +24,15 @@ const EVENT_POLL: Duration = Duration::from_millis(250);
 pub const RECENT_TABLES_MAX: usize = 8;
 /// After this long, a command shows that it works and can be stopped.
 pub const SLOW: Duration = Duration::from_millis(300);
+
+/// When the session tells the screens that a command answered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Notify {
+    Always,
+    /// Only when the wait was long enough to show.
+    WhenSlow,
+}
+
 /// The most commands that `stop` reaches at once.
 const RUNNING_MAX: usize = 64;
 /// How often a command that runs is asked for its reply. Waiting on a timer
@@ -299,9 +308,25 @@ impl Session {
     where
         F: FnOnce(&mut Session, Reply, &mut Context<Session>) + 'static,
     {
+        self.send_as(command, Notify::Always, cx, done);
+    }
+
+    /// Sends a command whose answer changes nothing that the session holds, such as a search.
+    /// The screens hear of it only when the wait was long enough to show.
+    fn send_read<F>(&mut self, command: Command, cx: &mut Context<Self>, done: F)
+    where
+        F: FnOnce(&mut Session, Reply, &mut Context<Session>) + 'static,
+    {
+        self.send_as(command, Notify::WhenSlow, cx, done);
+    }
+
+    fn send_as<F>(&mut self, command: Command, notify: Notify, cx: &mut Context<Self>, done: F)
+    where
+        F: FnOnce(&mut Session, Reply, &mut Context<Session>) + 'static,
+    {
         self.next_request = self.next_request.wrapping_add(1);
         let id = self.next_request;
-        let cancel = self.send_cancellable(command, cx, move |this, result, cx| {
+        let cancel = self.send_with(command, notify, cx, move |this, result, cx| {
             this.in_flight.retain(|(running, _)| *running != id);
             match result {
                 Ok(reply) => done(this, reply, cx),
@@ -340,6 +365,19 @@ impl Session {
     where
         F: FnOnce(&mut Session, Result<Reply, Failure>, &mut Context<Session>) + 'static,
     {
+        self.send_with(command, Notify::Always, cx, done)
+    }
+
+    fn send_with<F>(
+        &mut self,
+        command: Command,
+        notify: Notify,
+        cx: &mut Context<Self>,
+        done: F,
+    ) -> Cancel
+    where
+        F: FnOnce(&mut Session, Result<Reply, Failure>, &mut Context<Session>) + 'static,
+    {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let cancel = self.client.send_with(command, move |answer| {
             sender.send(answer).ok();
@@ -359,9 +397,12 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let result = reply.await;
             this.update(cx, |this, cx| {
+                let shown = this.busy_for().is_some_and(|waited| waited >= SLOW);
                 this.busy_end();
                 done(this, result, cx);
-                cx.notify();
+                if notify == Notify::Always || shown {
+                    cx.notify();
+                }
             })
             .ok();
         })
@@ -588,7 +629,7 @@ impl Session {
         if self.project.is_none() {
             return;
         }
-        self.send(Command::Find { text, limit }, cx, |_, reply, cx| {
+        self.send_read(Command::Find { text, limit }, cx, |_, reply, cx| {
             if let Reply::Matches(matches) = reply {
                 done(matches, cx);
             }
