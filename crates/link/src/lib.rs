@@ -24,6 +24,7 @@ use oxabl_schema_api::{
 
 pub use command::without_database;
 pub use decode::{Decoded, decode_output, line_round_trip};
+pub use link::codepage::{ibm850_byte, ibm850_char};
 pub use link::{
     AblDialer, AblLink, FILTER_CHARS_MAX, FILTERS_MAX, HITS_MAX, ROWS_MAX, SEARCH_RECORDS_MAX,
     SEARCH_TIME,

@@ -120,3 +120,46 @@ fn a_read_never_waits_on_a_pipe() {
     let failure = answer.err().must();
     assert!(failure.message.contains("is not a file"), "{failure}");
 }
+
+/// The bytes of a `.df` text in ISO8859-1, with the count of its trailer.
+fn latin1(body: &str) -> Vec<u8> {
+    let mut bytes: Vec<u8> = body
+        .chars()
+        .map(|c| u8::try_from(u32::from(c)).must())
+        .collect();
+    let count = bytes.len() + 2;
+    bytes.extend_from_slice(format!(".\nPSC\ncpstream=ISO8859-1\n.\n{count:010}\n").as_bytes());
+    bytes
+}
+
+#[test]
+fn an_export_in_another_code_page_counts_its_own_bytes() {
+    let directory = folder("codepage");
+    let df = directory.join("cafe.df");
+    let body =
+        "ADD TABLE \"Item\"\n  AREA \"Data\"\n  LABEL \"Café crème\"\n  DUMP-NAME \"item\"\n\n";
+    std::fs::write(&df, latin1(body)).must();
+    let app = real_client();
+    app.call(Command::CreateProject {
+        path: text(&directory.join("cafe.oxs")),
+        df: Some(text(&df)),
+    })
+    .must();
+    let out = directory.join("out.df");
+    app.call(export(&out)).must();
+    let bytes = std::fs::read(&out).must();
+    assert!(bytes.contains(&0xe9), "the export is not in ISO8859-1");
+    let at = bytes
+        .windows(7)
+        .rposition(|window| window == b"\n.\nPSC\n")
+        .must()
+        + 1;
+    let tail = String::from_utf8(bytes[at..].to_vec()).must();
+    let count: usize = tail.lines().last().must().trim().parse().must();
+    assert_eq!(count, at + 2, "the count is not that of the bytes");
+    app.call(Command::ImportDf { path: text(&out) }).must();
+    let Reply::Project(Some(project)) = app.call(Command::Project).must() else {
+        panic!("no project")
+    };
+    assert_eq!(project.changed_objects, 0, "the export does not load back");
+}

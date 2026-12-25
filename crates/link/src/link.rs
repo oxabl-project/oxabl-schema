@@ -499,7 +499,7 @@ fn encoded(df: &str) -> Result<Vec<u8>, LinkError> {
 }
 
 /// The code pages of OpenEdge as encodings.
-mod codepage {
+pub mod codepage {
     use encoding_rs::Encoding;
 
     pub enum Target {
@@ -540,14 +540,25 @@ mod codepage {
     }
 
     pub fn ibm850(text: &str) -> Option<Vec<u8>> {
-        text.chars()
-            .map(|c| {
-                if c.is_ascii() {
-                    return u8::try_from(u32::from(c)).ok();
-                }
-                let at = IBM850_HIGH.iter().position(|high| *high == c)?;
-                u8::try_from(at + 0x80).ok()
-            })
-            .collect()
+        text.chars().map(ibm850_byte).collect()
+    }
+
+    /// The byte of a character in IBM850, when it has one.
+    #[must_use]
+    pub fn ibm850_byte(c: char) -> Option<u8> {
+        if c.is_ascii() {
+            return u8::try_from(u32::from(c)).ok();
+        }
+        let at = IBM850_HIGH.iter().position(|high| *high == c)?;
+        u8::try_from(at + 0x80).ok()
+    }
+
+    /// The character of a byte in IBM850.
+    #[must_use]
+    pub fn ibm850_char(byte: u8) -> char {
+        match byte.checked_sub(0x80) {
+            Some(high) => IBM850_HIGH[usize::from(high)],
+            None => char::from(byte),
+        }
     }
 }

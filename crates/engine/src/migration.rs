@@ -30,21 +30,6 @@ fn refused(message: String) -> Miss {
     Miss::Failure(Failure::new(FailureKind::Refused, message))
 }
 
-/// The text of a file in the code page that its trailer names, with the
-/// count of the trailer for those bytes.
-fn encoded(text: &str) -> Result<Vec<u8>, Failure> {
-    let Some(name) = crate::codepage::named(text.as_bytes()) else {
-        return Ok(text.as_bytes().to_vec());
-    };
-    let Some(at) = text.rfind("\n.\nPSC\n").map(|at| at + 1) else {
-        return crate::codepage::encode(text, Some(&name));
-    };
-    let mut bytes = crate::codepage::encode(&text[..at], Some(&name))?;
-    let count = bytes.len().saturating_add(2);
-    bytes.extend_from_slice(format!(".\nPSC\ncpstream={name}\n.\n{count:010}\n").as_bytes());
-    Ok(bytes)
-}
-
 /// "a, b, c and 2 more".
 fn names_text(names: &[String]) -> String {
     const SHOWN_MAX: usize = 5;
@@ -209,7 +194,7 @@ impl SchemaSide {
             let path = Path::new(directory).join(relative);
             self.shared
                 .world()
-                .write(&path, &encoded(&file.text)?)
+                .write(&path, &crate::codepage::encode_df(&file.text)?)
                 .map_err(|message| Failure::new(FailureKind::Storage, message))?;
             written.push(path.to_string_lossy().into_owned());
         }

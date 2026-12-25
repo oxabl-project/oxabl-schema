@@ -3,18 +3,6 @@ use oxabl_schema_api::{Failure, FailureKind};
 
 const TRAILER_BYTES_MAX: usize = 1024;
 
-#[rustfmt::skip]
-const IBM850_HIGH: [char; 128] = [
-    'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å',
-    'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', 'ø', '£', 'Ø', '×', 'ƒ',
-    'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '®', '¬', '½', '¼', '¡', '«', '»',
-    '░', '▒', '▓', '│', '┤', 'Á', 'Â', 'À', '©', '╣', '║', '╗', '╝', '¢', '¥', '┐',
-    '└', '┴', '┬', '├', '─', '┼', 'ã', 'Ã', '╚', '╔', '╩', '╦', '╠', '═', '╬', '¤',
-    'ð', 'Ð', 'Ê', 'Ë', 'È', 'ı', 'Í', 'Î', 'Ï', '┘', '┌', '█', '▄', '¦', 'Ì', '▀',
-    'Ó', 'ß', 'Ô', 'Ò', 'õ', 'Õ', 'µ', 'þ', 'Þ', 'Ú', 'Û', 'Ù', 'ý', 'Ý', '¯', '´',
-    '\u{ad}', '±', '‗', '¾', '¶', '§', '÷', '¸', '°', '¨', '·', '¹', '³', '²', '■', '\u{a0}',
-];
-
 /// The code page that the trailer of `bytes` names, as written there.
 #[must_use]
 pub fn named(bytes: &[u8]) -> Option<String> {
@@ -52,6 +40,25 @@ pub fn decode(bytes: &[u8]) -> Result<String, Failure> {
         ));
     }
     Ok(text.into_owned())
+}
+
+/// Writes a `.df` text in the code page that its trailer names, with the count
+/// of the trailer for those bytes rather than for the UTF-8 text.
+///
+/// # Errors
+///
+/// A [`Failure`] when the code page is not known or lacks a character.
+pub fn encode_df(text: &str) -> Result<Vec<u8>, Failure> {
+    let Some(name) = named(text.as_bytes()) else {
+        return Ok(text.as_bytes().to_vec());
+    };
+    let Some(at) = text.rfind("\n.\nPSC\n").map(|at| at + 1) else {
+        return encode(text, Some(&name));
+    };
+    let mut bytes = encode(&text[..at], Some(&name))?;
+    let count = bytes.len().saturating_add(2);
+    bytes.extend_from_slice(format!(".\nPSC\ncpstream={name}\n.\n{count:010}\n").as_bytes());
+    Ok(bytes)
 }
 
 /// Writes `text` in the code page `name`; UTF-8 when there is none.
@@ -104,21 +111,11 @@ fn is_ibm850(name: &str) -> bool {
 }
 
 fn ibm850_char(byte: u8) -> char {
-    match byte.checked_sub(0x80) {
-        Some(high) => IBM850_HIGH[usize::from(high)],
-        None => char::from(byte),
-    }
+    oxabl_schema_link::ibm850_char(byte)
 }
 
 fn ibm850_byte(c: char, name: &str) -> Result<u8, Failure> {
-    if c.is_ascii() {
-        return u8::try_from(u32::from(c)).map_err(|_| unwritable(name));
-    }
-    let at = IBM850_HIGH
-        .iter()
-        .position(|high| *high == c)
-        .ok_or_else(|| unwritable(name))?;
-    u8::try_from(at + 0x80).map_err(|_| unwritable(name))
+    oxabl_schema_link::ibm850_byte(c).ok_or_else(|| unwritable(name))
 }
 
 fn unwritable(name: &str) -> Failure {
