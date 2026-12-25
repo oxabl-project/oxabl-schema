@@ -133,6 +133,44 @@ impl SchemaSide {
         Ok((migration, from_image, to_image))
     }
 
+    /// The scripts, each marked generated only when its text is the one that the app writes.
+    fn flagged(
+        &mut self,
+        version: VersionId,
+        scripts: &[MigrationScript],
+        renames: &[RenameHint],
+    ) -> Result<Vec<MigrationScript>, Failure> {
+        let from = self.parent_of(version)?;
+        let from_image = match &from {
+            VersionRef::Version(id) => self.version_image(*id)?,
+            _ => Image::default(),
+        };
+        let to_image = self.version_image(version)?;
+        let planned = plan(
+            Side {
+                name: &from,
+                image: &from_image,
+            },
+            Side {
+                name: &VersionRef::Version(version),
+                image: &to_image,
+            },
+            renames,
+            scripts,
+        );
+        Ok(scripts
+            .iter()
+            .map(|given| {
+                let mut script = given.clone();
+                script.generated = planned
+                    .scripts
+                    .iter()
+                    .any(|mine| mine.name == script.name && mine.generated);
+                script
+            })
+            .collect())
+    }
+
     pub fn save_migration(
         &mut self,
         version: VersionId,
@@ -145,7 +183,7 @@ impl SchemaSide {
         }
         let stored = StoredMigration {
             renames: renames.to_vec(),
-            scripts: scripts.to_vec(),
+            scripts: self.flagged(version, scripts, renames)?,
         };
         self.work()?
             .store()
@@ -368,7 +406,7 @@ impl SchemaSide {
         }
         let now = self.shared.world().now_ms();
         record.steps.push(SimulationStep {
-            name: "End the apply".to_string(),
+            name: crate::apply::ENDED.to_string(),
             passed: true,
             elapsed_ms: 0,
             message: Some(format!("Ended by you. {found}")),

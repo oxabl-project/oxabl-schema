@@ -1033,11 +1033,28 @@ fn a_stopped_apply_ends_when_the_person_types_the_name() {
     };
     assert!(records[0].done, "{records:?}");
     let color = version_with(&client, "Color", None);
-    let Reply::Simulation(_) = call(&client, apply(color, None)) else {
-        panic!("a run")
-    };
+    let behind = refused(&client, apply(color, None));
+    assert!(behind.message.contains("not at version 2"), "{behind}");
+    assert!(behind.message.contains("These differ: Note."), "{behind}");
+    assert!(behind.message.contains("Import from database"), "{behind}");
     let again = refused(&client, end("dev"));
     assert!(again.message.contains("did not stop"), "{again}");
+
+    call(&client, Command::ImportDatabase);
+    let as_it_is = commit(&client, "As the database is");
+    let recorded = applied(&client, as_it_is, None);
+    assert!(recorded.passed, "{recorded:?}");
+    assert!(
+        recorded.steps[0]
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("nothing ran")),
+        "{recorded:?}"
+    );
+    let Reply::Applied(records) = call(&client, Command::Applied) else {
+        panic!("the records")
+    };
+    assert_eq!((records[0].to, records[0].done), (as_it_is, true));
 }
 
 #[test]
@@ -1110,6 +1127,52 @@ fn a_script_that_the_app_wrote_to_be_safe_runs_again_with_no_question() {
     let again = applied(&client, version, None);
     assert!(again.passed, "{again:?}");
     assert_eq!(spy_ran(&spy, "Safe to run again.").len(), 2);
+}
+
+#[test]
+fn a_script_that_a_client_edited_is_asked_about_whatever_it_says() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let spy = Arc::new(Spy::default());
+    let client = areas_spied(&shop, false, Arc::clone(&spy), Box::new(MemoryWorld::new()));
+    let edit = Command::Edit {
+        edits: vec![Edit::Set {
+            object: ObjectName {
+                kind: ObjectKind::Field,
+                table: Some("Item".into()),
+                name: "Note".into(),
+            },
+            attribute: AttributeEdit {
+                keyword: "MANDATORY".into(),
+                value: None,
+            },
+        }],
+    };
+    call(&client, edit);
+    let version = commit(&client, "Note is needed");
+    let Reply::Migration(planned) = call(&client, Command::Migration { version }) else {
+        panic!("a migration")
+    };
+    let mut scripts = planned.scripts;
+    assert!(scripts.iter().any(|s| s.generated), "{scripts:?}");
+    for script in &mut scripts {
+        script.abl.push_str("/* changed */\n");
+    }
+    let save = Command::SaveMigration {
+        version,
+        scripts,
+        renames: Vec::new(),
+    };
+    call(&client, save);
+    let Reply::Migration(saved) = call(&client, Command::Migration { version }) else {
+        panic!("a migration")
+    };
+    assert!(saved.scripts.iter().all(|s| !s.generated), "{saved:?}");
+
+    *spy.fail.lock().must() = 1;
+    assert!(!applied(&client, version, None).passed);
+    let asked = refused(&client, apply(version, None));
+    assert!(asked.message.contains("say whether it ran"), "{asked}");
+    assert_eq!(spy_ran(&spy, "Safe to run again.").len(), 1);
 }
 
 #[test]

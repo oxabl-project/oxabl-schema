@@ -150,6 +150,9 @@ fn start_of(
                 previous.to.0
             )));
         }
+        if ended(previous) {
+            return after_ended(leg, previous, live);
+        }
         return Ok(Start {
             at: 0,
             steps: Vec::new(),
@@ -157,6 +160,67 @@ fn start_of(
         });
     }
     continue_of(leg, (previous, record.script_ran), steps, live)
+}
+
+/// The name of the step that records an apply that a person ended.
+pub(crate) const ENDED: &str = "End the apply";
+
+/// Whether a person ended the apply of `previous` with the database as it was.
+fn ended(previous: &AppliedMigration) -> bool {
+    previous.done && previous.steps.last().is_some_and(|step| step.name == ENDED)
+}
+
+/// Where an apply starts after a person ended the one before with the database as it was:
+/// at the first step when the database is at the version before, and nowhere else.
+fn after_ended(leg: &Leg, previous: &AppliedMigration, live: &Image) -> Result<Start, Failure> {
+    differ(live, &leg.from).map_err(|differ_from| {
+        refused(format!(
+            "The database of {} is not at version {}, where version {} starts, because the apply of version {} ended with the database as it was. {differ_from} Choose Import from database, commit it as a new version, and apply that version: it runs nothing.",
+            previous.connection,
+            previous.to.0,
+            leg.version.0,
+            previous.to.0
+        ))
+    })?;
+    Ok(Start {
+        at: 0,
+        steps: Vec::new(),
+        started_ms: None,
+    })
+}
+
+/// The first leg whose version the database has already, after a person ended the apply
+/// before with the database as it was, and where it starts: after its last step.
+fn reached(legs: &[Leg], record: &Record, live: &Image) -> Option<(usize, Start)> {
+    let previous = record
+        .previous
+        .as_ref()
+        .filter(|previous| ended(previous))?;
+    let digest = digest_text(&live.digest());
+    if previous.schema_digest.as_deref() != Some(digest.as_str())
+        || differ(live, &legs.first()?.from).is_ok()
+    {
+        return None;
+    }
+    let index = legs.iter().position(|leg| differ(live, &leg.to).is_ok())?;
+    let leg = &legs[index];
+    let step = SimulationStep {
+        name: "Read the database".to_string(),
+        passed: true,
+        elapsed_ms: 0,
+        message: Some(format!(
+            "The database has version {} already, so nothing ran.",
+            leg.version.0
+        )),
+        version: Some(leg.version),
+        todo: None,
+    };
+    let start = Start {
+        at: planned(&leg.migration).len(),
+        steps: vec![step],
+        started_ms: None,
+    };
+    Some((index, start))
 }
 
 /// Where a migration that stopped goes on: after the steps that passed, or
@@ -334,8 +398,14 @@ impl DatabaseSide {
             ));
         };
         let live = self.dump(cancel, events)?;
-        let first = planned(&run.legs[0].migration);
-        let mut start = Some(start_of(&run.legs[0], record, &first, &live)?);
+        let (skip, first) = match reached(&run.legs, record, &live) {
+            Some((index, start)) => (index, start),
+            None => {
+                let steps = planned(&run.legs[0].migration);
+                (0, start_of(&run.legs[0], record, &steps, &live)?)
+            }
+        };
+        let mut start = Some(first);
         let exports = Exports::apply(
             &record.connection,
             self.shared.world().now_ms(),
@@ -343,7 +413,7 @@ impl DatabaseSide {
         );
         self.last_exports = Some(exports.clone());
         let mut done = Vec::new();
-        for leg in &run.legs {
+        for leg in &run.legs[skip..] {
             let applied =
                 self.apply_leg((leg, start.take()), (record, &exports), cancel, events)?;
             let passed = applied.done;
