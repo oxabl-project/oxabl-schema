@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::StoreError;
+use crate::scan::MAGIC;
 
 /// Windows can hold a file of a program for a moment after it ended.
 const LOCK_ATTEMPTS: u32 = 20;
@@ -80,6 +81,7 @@ impl FileDisk {
     /// [`StoreError::Io`] when the file is not there or cannot be written, and
     /// [`StoreError::Locked`] when another program on Windows has it open.
     pub fn open(path: &Path) -> Result<FileDisk, StoreError> {
+        let path = &behind_links(path);
         let file = open_shared(&options(), path).map_err(|error| match error {
             Opened::Io(error) if error.kind() == ErrorKind::NotFound => {
                 StoreError::Io(format!("{} is not there.", path.display()))
@@ -111,18 +113,28 @@ impl FileDisk {
         self.path.with_file_name(name)
     }
 
+    /// Writes a new file beside this one, with the permissions of this one.
     fn write_temporary(&self, bytes: &[u8]) -> Result<File, StoreError> {
         let failed = |error: std::io::Error| io_error("Could not compact the project file", &error);
+        let permissions = self.file.metadata().map_err(failed)?.permissions();
+        let path = self.temporary_path();
         let mut options = options();
-        options.create(true).truncate(true);
-        let mut file =
-            open_shared(&options, &self.temporary_path()).map_err(|error| match error {
-                Opened::Io(error) => failed(error),
-                Opened::Locked => StoreError::Locked,
-            })?;
-        lock(&file)?;
-        file.write_all(bytes).map_err(failed)?;
-        file.sync_all().map_err(failed)?;
+        options.create_new(true);
+        let mut file = open_shared(&options, &path).map_err(|error| match error {
+            Opened::Io(error) => failed(error),
+            Opened::Locked => StoreError::Locked,
+        })?;
+        let written = file
+            .set_permissions(permissions)
+            .map_err(failed)
+            .and_then(|()| lock(&file))
+            .and_then(|()| file.write_all(bytes).map_err(failed))
+            .and_then(|()| file.sync_all().map_err(failed));
+        if let Err(error) = written {
+            drop(file);
+            std::fs::remove_file(&path).ok();
+            return Err(error);
+        }
         Ok(file)
     }
 }
@@ -161,15 +173,12 @@ impl Disk for FileDisk {
     }
 
     fn replace(&mut self, bytes: &[u8]) -> Result<(), StoreError> {
-        let file = match self.write_temporary(bytes) {
-            Ok(file) => file,
-            Err(error) => {
-                std::fs::remove_file(self.temporary_path()).ok();
-                return Err(error);
-            }
-        };
-        std::fs::rename(self.temporary_path(), &self.path)
-            .map_err(|error| io_error("Could not compact the project file", &error))?;
+        let file = self.write_temporary(bytes)?;
+        if let Err(error) = std::fs::rename(self.temporary_path(), &self.path) {
+            drop(file);
+            std::fs::remove_file(self.temporary_path()).ok();
+            return Err(io_error("Could not compact the project file", &error));
+        }
         self.file = file;
         self.locked = true;
         self.len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
@@ -278,8 +287,14 @@ impl FileDisk {
         Ok(true)
     }
 
+    /// Removes what a compaction that did not end left. A file of another program with that name
+    /// stays, and the project is not compacted.
     fn remove_temporary(&self) -> Result<(), StoreError> {
-        match std::fs::remove_file(self.temporary_path()) {
+        let path = self.temporary_path();
+        if !is_unfinished(&path) {
+            return Ok(());
+        }
+        match std::fs::remove_file(&path) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(io_error(
                 "Could not remove an unfinished compaction",
                 &error,
@@ -287,6 +302,26 @@ impl FileDisk {
             _ => Ok(()),
         }
     }
+}
+
+/// Whether a file starts as a project does, or holds nothing: its first bytes are zeros or are
+/// not there when a crash came before they reached the disk.
+fn is_unfinished(path: &Path) -> bool {
+    let is_file = std::fs::symlink_metadata(path).is_ok_and(|found| found.is_file());
+    let mut start = Vec::new();
+    let read = is_file
+        && File::open(path)
+            .and_then(|file| file.take(MAGIC.len() as u64).read_to_end(&mut start))
+            .is_ok();
+    read && (MAGIC.starts_with(&start) || start.iter().all(|byte| *byte == 0))
+}
+
+/// The file that a path names through symbolic links, so that what replaces the file and what
+/// stands beside it are where the file is.
+fn behind_links(path: &Path) -> PathBuf {
+    let link = std::fs::symlink_metadata(path).is_ok_and(|found| found.is_symlink());
+    let real = if link { path.canonicalize().ok() } else { None };
+    real.unwrap_or_else(|| path.to_path_buf())
 }
 
 /// A project file in memory, such as one that a fuzzer made.

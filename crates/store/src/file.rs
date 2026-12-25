@@ -26,7 +26,14 @@ pub struct FileShelf {
 impl Shelf for FileShelf {
     fn create(&self, path: &Path) -> Result<Box<dyn crate::Store>, StoreError> {
         let disk = FileDisk::create(path)?;
-        Ok(Box::new(FileStore::create(Box::new(disk), self.limits)?))
+        let made = FileStore::create(Box::new(disk), self.limits);
+        if made
+            .as_ref()
+            .is_err_and(|error| *error != StoreError::Locked)
+        {
+            std::fs::remove_file(path).ok();
+        }
+        Ok(Box::new(made?))
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn crate::Store>, StoreError> {

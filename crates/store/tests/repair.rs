@@ -387,3 +387,76 @@ fn a_file_that_cannot_be_looked_up_before_the_lock_is_not_called_missing() {
         "{said}"
     );
 }
+
+#[test]
+fn a_file_of_another_program_where_a_compaction_goes_stays() {
+    let directory = folder();
+    let (path, _, _) = two_versions(&directory);
+    let theirs = directory.path().join("small.oxs.compact");
+    let limits = Limits {
+        garbage_bytes: 1,
+        ..Limits::default()
+    };
+    std::fs::write(&theirs, b"mine").must("a file of another program");
+    let mut store = FileShelf { limits }.open(&path).must("the project opens");
+    for round in 0..20 {
+        let draft = image(&format!("draft {round}"));
+        store.save_draft(Some(&draft)).must("a draft");
+    }
+    store
+        .commit(&image("three"), &version("third"))
+        .must("a commit");
+    drop(store);
+    assert_eq!(std::fs::read(&theirs).must("their file"), b"mine");
+    std::fs::remove_file(&theirs).must("the file goes");
+    std::fs::create_dir(&theirs).must("a folder of that name");
+    let store = FileShelf::default().open(&path).must("the project opens");
+    assert_eq!(store.versions().len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unfinished_compaction_that_cannot_be_removed_stops_the_open() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = folder();
+    let (path, _, _) = two_versions(&directory);
+    let left = directory.path().join("small.oxs.compact");
+    std::fs::write(&left, b"").must("a leftover");
+    let mode = std::fs::Permissions::from_mode;
+    std::fs::set_permissions(directory.path(), mode(0o555)).must("a folder that keeps its files");
+    let refused = FileShelf::default().open(&path).map(|_| ());
+    std::fs::set_permissions(directory.path(), mode(0o755)).must("the folder back");
+    let Err(StoreError::Io(said)) = refused else {
+        panic!("the open went on")
+    };
+    assert!(
+        said.starts_with("Could not remove an unfinished compaction"),
+        "{said}"
+    );
+}
+
+/// A new project where the system refuses every byte, in a process of its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_project_that_cannot_be_written_leaves_no_file() {
+    const PATH: &str = "OXS_TEST_NEW_PROJECT";
+    if let Some(path) = std::env::var_os(PATH) {
+        assert!(FileShelf::default().create(path.as_ref()).is_err());
+        return;
+    }
+    let directory = folder();
+    let path = directory.path().join("new.oxs");
+    let ran = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$@\" | cat", "sh"])
+        .arg(std::env::current_exe().must("this test"))
+        .args([
+            "--exact",
+            "a_new_project_that_cannot_be_written_leaves_no_file",
+        ])
+        .env(PATH, &path)
+        .output()
+        .must("the process");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(said.contains("1 passed"), "{said}");
+    assert!(!path.exists(), "an empty file is left");
+}

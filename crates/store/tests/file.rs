@@ -407,3 +407,46 @@ fn a_page_that_did_not_reach_the_disk_costs_only_the_last_write() {
         assert!(store.repaired().is_some());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_project_opened_through_a_link_stays_one_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let (directory, real) = project();
+    let links = directory.path().join("links");
+    std::fs::create_dir(&links).must("a folder");
+    let link = links.join("link.oxs");
+    let shelf = FileShelf {
+        limits: Limits {
+            garbage_bytes: 1,
+            ..Limits::default()
+        },
+    };
+    let small = Image::from_df("ADD TABLE \"t\"\n\n").must("a schema").image;
+    let mut store = shelf.create(&real).must("a new project");
+    store.commit(&small, &version("first")).must("a commit");
+    drop(store);
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).must("a private file");
+    std::os::unix::fs::symlink(&real, &link).must("a link");
+    let mut store = shelf.open(&link).must("the project opens");
+    let before = store.stats().file_bytes;
+    store.save_draft(Some(&sports())).must("a draft");
+    store.save_draft(None).must("no draft");
+    assert!(store.stats().file_bytes <= before, "it did not compact");
+    store.commit(&sports(), &version("second")).must("a commit");
+    assert_eq!(shelf.open(&real).err(), Some(StoreError::Locked));
+    drop(store);
+    let kind = std::fs::symlink_metadata(&link).must("the link");
+    assert!(kind.is_symlink(), "the link is a file now");
+    let mode = std::fs::metadata(&real).must("the file").permissions();
+    assert_eq!(mode.mode() & 0o777, 0o600);
+    assert_eq!(open(&real).must("the project opens").versions().len(), 2);
+    tear(&link);
+    let store = shelf.open(&link).must("the project opens");
+    assert!(store.repaired().is_some());
+    assert_eq!(beside(&links, &link), Vec::<PathBuf>::new());
+    let kept = beside(directory.path(), &real);
+    let kept = kept.iter().find(|kept| **kept != links).must("the copy");
+    let mode = std::fs::metadata(kept).must("the copy").permissions();
+    assert_eq!(mode.mode() & 0o777, 0o600);
+}
