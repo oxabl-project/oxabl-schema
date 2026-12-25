@@ -12,6 +12,7 @@ use oxabl_schema_link::Cancel;
 use oxabl_schema_store::{Shelf, Store, StoreError};
 
 use crate::catalog::Catalog;
+use crate::connections;
 use crate::find::Finder;
 use crate::{DatabaseJob, SchemaJob, Shared, Step, StoreHandle, lock};
 
@@ -237,6 +238,10 @@ impl SchemaSide {
                 script_ran,
             } => self.apply(*version, confirm, *script_ran),
             Command::EndApply { version, confirm } => self.end_apply(*version, confirm),
+            Command::ReplaceConnection { name, connection } => {
+                connections::replace(&self.shared, self.work.as_ref(), name, connection.clone())
+                    .map_err(Into::into)
+            }
             Command::Findings => Ok(Reply::Findings(self.findings()?.to_vec())),
             Command::Fix { code, object } => self.fix(code, object, events),
             Command::Forecasts => self.forecasts(),

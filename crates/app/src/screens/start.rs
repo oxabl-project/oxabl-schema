@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Action, AnyElement, App, ElementId, FocusHandle, Role, SharedString, Window, div};
 
 use crate::actions::{NewFromDatabase, NewProject, OpenConnect, OpenProject};
-use crate::settings::RECENT_MAX;
+use crate::settings::{Prefs, RECENT_MAX};
 use crate::theme::Look;
 use crate::widgets::caption;
 
@@ -92,6 +92,15 @@ pub fn render(
                 .flex_col()
                 .gap(look.grid(8))
                 .child(heading(cx))
+                .children(Prefs::notice(cx).map(|text| {
+                    div()
+                        .id("settings-notice")
+                        .test_support()
+                        .aria_label(text.clone())
+                        .text_sm()
+                        .text_color(look.c(|p| p.text_muted))
+                        .child(text)
+                }))
                 .child(choices)
                 .when(!recent.is_empty(), |this| {
                     this.child(recent_list(recent, on_recent, &stops[CHOICES.len()..], cx))

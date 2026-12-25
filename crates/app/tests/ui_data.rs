@@ -916,6 +916,56 @@ fn a_filter_is_saved_picked_renamed_and_removed(cx: &mut TestAppContext) {
     assert!(kept_filters(cx).is_empty());
 }
 
+#[gpui_kit::test]
+fn a_full_list_says_so_and_a_long_name_is_cut_in_the_field(cx: &mut TestAppContext) {
+    let (handle, shell) = data_at_item(cx, "ui-saved-limits", &[]);
+    wait_until(cx, handle, "the rows", |window, _| {
+        !column(window, 1).is_empty()
+    });
+    apply_name_filter(cx, handle);
+    act(cx, handle, |window, cx| window.click("data-saved-save", cx));
+    let long = "a".repeat(oxabl_schema_app::settings::NAME_CHARS_MAX);
+    name_the_dialog(cx, handle, &format!("{long}b"), false);
+    assert_eq!(kept_filters(cx), [("Item".to_string(), long.clone())]);
+    act(cx, handle, |window, cx| {
+        window.click("data-saved-remove", cx)
+    });
+    assert!(kept_filters(cx).is_empty());
+
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    let project = cx.update(|cx| session.read(cx).project.as_ref().map(|p| p.path.clone()));
+    let project = project.sure();
+    cx.update(|cx| {
+        oxabl_schema_app::settings::Prefs::update(cx, |settings| {
+            let prefs = settings.project_mut(&project);
+            for at in 0..oxabl_schema_app::settings::SAVED_MAX {
+                prefs.save_filter("Item", &format!("Filter {at}"), &[name_condition()]);
+            }
+        })
+    });
+    act(cx, handle, |window, cx| window.click("data-saved-save", cx));
+    wait_until(cx, handle, "the name dialog", |window, _| {
+        window.try_find("saved-filter-name").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        window.click("saved-filter-name", cx);
+        window.input("One too many", cx);
+        window.click("saved-filter-ok", cx);
+    });
+    wait_until(cx, handle, "the limit", |window, _| {
+        label(window, "saved-filter-problem") == "You can keep 32 filters for a project."
+    });
+    assert_eq!(kept_filters(cx).len(), 32);
+}
+
+fn name_condition() -> oxabl_schema_api::RowFilter {
+    oxabl_schema_api::RowFilter {
+        field: "Name".into(),
+        op: oxabl_schema_api::FilterOp::Begins,
+        value: Some("Part".into()),
+    }
+}
+
 /// Whether the open list has an option of this label.
 fn has_option(window: &Window, option: &str) -> bool {
     window.elements().into_iter().any(|e| {

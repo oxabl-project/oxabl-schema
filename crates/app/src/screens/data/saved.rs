@@ -1,19 +1,49 @@
 //! Filters that the person saved for a table. They are kept in the settings
 //! of the person, for the project, and not in the project file.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{Disableable as _, IndexPath, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Focusable as _, SharedString, Window, div};
+use gpui_kit::{App, Context, Focusable as _, SharedString, WeakEntity, Window, div};
 
 use super::DataScreen;
-use crate::settings::Prefs;
+use crate::settings::{NAME_CHARS_MAX, Prefs, SAVED_MAX, clean_name};
 use crate::theme::Look;
+
+/// A name dialog: the screen it works for, what it does, and what it said last.
+struct Naming {
+    screen: WeakEntity<DataScreen>,
+    ask: Ask,
+    problem: RefCell<String>,
+}
+
+impl Naming {
+    /// Keeps the filter. When it cannot, the dialog stays open and says why.
+    fn submit(&self, name: &str, window: &mut Window, cx: &mut App) -> bool {
+        if name.is_empty() {
+            return false;
+        }
+        let kept = self
+            .screen
+            .update(cx, |screen, cx| screen.keep_filter(self.ask, name, cx))
+            .unwrap_or(Ok(()));
+        match kept {
+            Ok(()) => true,
+            Err(text) => {
+                *self.problem.borrow_mut() = text;
+                window.refresh();
+                false
+            }
+        }
+    }
+}
 
 /// What a dialog of the saved filters does with the name that it was given.
 #[derive(Clone, Copy)]
@@ -83,13 +113,20 @@ impl DataScreen {
         self.apply_filters(cx);
     }
 
-    fn keep_filter(&mut self, ask: Ask, name: &str, cx: &mut Context<Self>) {
+    /// Keeps the filter under the name, or says why it could not.
+    fn keep_filter(&mut self, ask: Ask, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let (Some(path), Some(table)) = (self.project_path(cx), self.table.clone()) else {
-            return;
+            return Ok(());
         };
-        let name = name.trim().to_string();
+        let name = clean_name(name);
         let conditions = self.written(cx);
         let from = self.saved_name.clone();
+        let room = Prefs::get(cx)
+            .project(&path)
+            .is_none_or(|prefs| prefs.has_room_for(&table, &name));
+        if matches!(ask, Ask::Save) && !room {
+            return Err(format!("You can keep {SAVED_MAX} filters for a project."));
+        }
         let mut done = false;
         Prefs::update(cx, |settings| {
             let prefs = settings.project_mut(&path);
@@ -101,11 +138,15 @@ impl DataScreen {
                 _ => false,
             };
         });
+        cx.notify();
+        if !done && matches!(ask, Ask::Rename) {
+            return Err("A filter has that name already.".into());
+        }
         if done {
             self.saved_name = Some(name);
             self.saved_dirty = true;
         }
-        cx.notify();
+        Ok(())
     }
 
     fn remove_saved(&mut self, cx: &mut Context<Self>) {
@@ -135,17 +176,23 @@ impl DataScreen {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Name of the filter")
+                .validate(|text, _| text.chars().count() <= NAME_CHARS_MAX)
                 .default_value(start)
         });
         let first = Cell::new(true);
-        let this = cx.entity().downgrade();
+        let naming = Rc::new(Naming {
+            screen: cx.entity().downgrade(),
+            ask,
+            problem: RefCell::new(String::new()),
+        });
         window.open_dialog(cx, move |dialog, window, cx| {
             if first.replace(false) {
                 input.focus_handle(cx).focus(window, cx);
             }
             let look = *Look::global(cx);
             let input_ok = input.clone();
-            let this = this.clone();
+            let naming = Rc::clone(&naming);
+            let said = naming.problem.borrow().clone();
             dialog
                 .title(title)
                 .w(look.grid(100))
@@ -154,6 +201,17 @@ impl DataScreen {
                         .id("saved-filter-name")
                         .aria_label("Name"),
                 )
+                .when(!said.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .id("saved-filter-problem")
+                            .test_support()
+                            .aria_label(SharedString::from(said.clone()))
+                            .pt(look.grid(2))
+                            .text_sm()
+                            .child(SharedString::from(said.clone())),
+                    )
+                })
                 .footer(
                     DialogFooter::new()
                         .child(DialogClose::new().trigger(|b| b.label("Cancel").ghost()))
@@ -162,14 +220,9 @@ impl DataScreen {
                                 .child(Button::new("saved-filter-ok").label(button).primary()),
                         ),
                 )
-                .on_ok(move |_, _, cx| {
+                .on_ok(move |_, window, cx| {
                     let name = input_ok.read(cx).value().trim().to_string();
-                    if name.is_empty() {
-                        return false;
-                    }
-                    this.update(cx, |screen, cx| screen.keep_filter(ask, &name, cx))
-                        .ok();
-                    true
+                    naming.submit(&name, window, cx)
                 })
         });
     }

@@ -158,3 +158,40 @@ fn pinned_tables_come_first_and_stay_pinned_for_the_project(cx: &mut TestAppCont
         first_rows(window, 2) == ["Order, pinned", "Benefits"]
     });
 }
+
+#[gpui_kit::test]
+fn a_pin_keeps_what_another_run_wrote_to_the_file_meanwhile(cx: &mut TestAppContext) {
+    let settings = settings_file("pins-other-run");
+    let (handle, _) = open(cx, &settings);
+    pick(cx, handle, "Order");
+    act(cx, handle, |window, cx| window.press("ctrl-shift-p", cx));
+    wait_until(cx, handle, "Order pinned", |window, _| {
+        first_rows(window, 2) == ["Order, pinned", "Benefits"]
+    });
+    cx.run_until_parked();
+
+    let mut other = oxabl_schema_app::settings::Settings::load(Some(&settings));
+    other.project_mut("/work/other.oxs").toggle_pin("Visit");
+    other.save(Some(&settings));
+
+    pick(cx, handle, "Customer");
+    act(cx, handle, |window, cx| window.press("ctrl-shift-p", cx));
+    wait_until(cx, handle, "two pinned", |window, _| {
+        first_rows(window, 3) == ["Customer, pinned", "Order, pinned", "Benefits"]
+    });
+    let started = std::time::Instant::now();
+    loop {
+        cx.run_until_parked();
+        let kept = std::fs::read_to_string(&settings).unwrap_or_default();
+        if kept.contains("Customer") {
+            assert!(
+                kept.contains("Visit"),
+                "the other run's pin is kept: {kept}"
+            );
+            assert!(kept.contains("Order"), "{kept}");
+            break;
+        }
+        assert!(started.elapsed() < WAIT, "the pin was never written");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

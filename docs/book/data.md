@@ -31,11 +31,11 @@ Type values as the grid shows them, such as `2024-03-01`, `1.50` or `yes`. When 
 
 Next to **Apply** you find the saved filters of the table.
 
-- **Save…** names the conditions that you see and keeps them for this table. A name that you used before is replaced.
+- **Save…** names the conditions that you see and keeps them for this table. A name can have 64 characters. A name that you used before is replaced.
 - **Saved filters** lists them. Pick one to fill in its conditions and apply it.
 - **Rename…** and **Remove** work on the filter that you picked.
 
-A project keeps up to 32 saved filters. The app keeps them in its settings, for the project, and not in the project file. See [Settings](settings.md#where-things-are-kept).
+A project keeps up to 32 saved filters, and the dialog says so when there are too many. The app keeps them in its settings, for the project, and not in the project file. See [Settings](settings.md#where-things-are-kept).
 
 ## How values look
 

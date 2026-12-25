@@ -30,6 +30,8 @@ Then:
 5. Choose **Test** to try it. The result shows in the dialog, such as "Connected to sports, OpenEdge 12.8, UTF-8". **Stop** ends a test that takes too long. If it fails, the dialog says what failed and what to do; **Details** shows what OpenEdge printed, and **Copy details** copies it.
 6. Choose **Connect**, or **Save** to keep it for later.
 
+A name that another connection has is refused, and the dialog says so. A new name for a saved connection takes its migration records with it. Disconnect first to change the name. **Remove** asks before it forgets a connection.
+
 The status bar then shows `Connected to` and the name. Click it to open the dialog again. **Settings** lists every saved connection, with **Connect**, **Disconnect**, **Change** and **Remove**.
 
 When you connect to another saved connection, the one before stays connected until the new one works. If the new one fails, you keep the old one.

@@ -100,6 +100,16 @@ fn folder(test: &str) -> PathBuf {
 }
 
 fn open(cx: &mut TestAppContext, test: &str, file: bool) -> (AnyWindowHandle, Entity<Shell>) {
+    open_with(cx, test, file, |_| {})
+}
+
+/// Opens a window; `before` gets the settings file of the window before it is read.
+fn open_with(
+    cx: &mut TestAppContext,
+    test: &str,
+    file: bool,
+    before: impl FnOnce(&std::path::Path),
+) -> (AnyWindowHandle, Entity<Shell>) {
     cx.update(|cx| {
         oxabl_schema_app::init(cx);
         cx.set_reduce_motion(true);
@@ -112,7 +122,9 @@ fn open(cx: &mut TestAppContext, test: &str, file: bool) -> (AnyWindowHandle, En
         dialer: Box::new(AblDialer::new()),
     });
     let mut options = Options::ephemeral();
-    options.settings = Some(folder(test).join("settings.json"));
+    let settings = folder(test).join("settings.json");
+    before(&settings);
+    options.settings = Some(settings);
     options.file = file.then(|| "/work/sp2k.df".into());
     let mut shell = None;
     let handle = cx.open_window(size(px(1280.), px(800.)), |window, cx| {
@@ -652,5 +664,127 @@ fn a_changed_command_keeps_the_folders_of_the_saved_one(cx: &mut TestAppContext)
     assert!(
         list.iter()
             .any(|c| c.command.last().map(String::as_str) == Some("-v"))
+    );
+}
+
+fn saved_list(client: &Client) -> Vec<Connection> {
+    match client.call(Command::Connections) {
+        Ok(Reply::Connections(list)) => list,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn open_form(cx: &mut TestAppContext, handle: AnyWindowHandle, edit: Option<u64>) {
+    act(cx, handle, |window, cx| match edit {
+        Some(row) => window.click(ElementId::NamedInteger("connection-edit".into(), row), cx),
+        None => click(window, "connection-add", cx),
+    });
+    wait_until(cx, handle, "the dialog", |window, _| {
+        window.try_find("connect-form").is_some()
+    });
+}
+
+fn name_and_save(cx: &mut TestAppContext, handle: AnyWindowHandle, name: &str) {
+    act(cx, handle, |window, cx| {
+        click(window, "connect-name", cx);
+        window.press("ctrl-a", cx);
+        window.input(name, cx);
+        click(window, "connect-save", cx);
+    });
+}
+
+#[gpui_kit::test]
+fn a_name_in_use_is_refused_in_the_dialog_and_a_rename_leaves_one_connection(
+    cx: &mut TestAppContext,
+) {
+    let (handle, _, client) = settings_with(
+        cx,
+        "names",
+        &[
+            ("remote", vec!["ssh".into(), "db1".into()]),
+            ("local", vec!["ssh".into(), "db2".into()]),
+        ],
+    );
+    open_form(cx, handle, None);
+    act(cx, handle, |window, cx| {
+        click(window, "connect-place-command", cx);
+        click(window, "connect-command", cx);
+        window.input("ssh db3", cx);
+    });
+    name_and_save(cx, handle, "remote");
+    wait_until(cx, handle, "the refusal", |window, _| {
+        label(window, "connect-status").contains("already")
+    });
+    let list = saved_list(&client);
+    assert_eq!(list.len(), 2, "{list:?}");
+    assert!(
+        list.iter()
+            .all(|c| c.command.last().map(String::as_str) != Some("db3"))
+    );
+
+    name_and_save(cx, handle, "fresh");
+    wait_until(cx, handle, "the dialog to close", |window, _| {
+        window.try_find("connect-form").is_none()
+    });
+    assert_eq!(saved_list(&client).len(), 3);
+
+    open_form(cx, handle, Some(0));
+    name_and_save(cx, handle, "local");
+    wait_until(cx, handle, "the refusal", |window, _| {
+        label(window, "connect-status").contains("already")
+    });
+    name_and_save(cx, handle, "renamed");
+    wait_until(cx, handle, "the dialog to close", |window, _| {
+        window.try_find("connect-form").is_none()
+    });
+    let names: Vec<_> = saved_list(&client).into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["renamed", "local", "fresh"]);
+}
+
+#[gpui_kit::test]
+fn remove_asks_first_and_keeps_the_connection_when_the_person_says_no(cx: &mut TestAppContext) {
+    let (handle, _, client) = settings_with(cx, "remove", &[("remote", vec!["ssh".into()])]);
+    let remove = |cx: &mut TestAppContext| {
+        act(cx, handle, |window, cx| {
+            window.click(ElementId::NamedInteger("connection-remove".into(), 0), cx);
+        });
+        wait_until(cx, handle, "the question", |window, _| {
+            window.try_find("connection-remove-text").is_some()
+        });
+    };
+    remove(cx);
+    act(cx, handle, |window, cx| {
+        assert!(label(window, "connection-remove-text").contains("remote"));
+        window.press("escape", cx);
+    });
+    wait_until(cx, handle, "the question to close", |window, _| {
+        window.try_find("connection-remove-text").is_none()
+    });
+    assert_eq!(saved_list(&client).len(), 1);
+
+    remove(cx);
+    act(cx, handle, |window, cx| {
+        click(window, "connection-remove-ok", cx)
+    });
+    let started = Instant::now();
+    while !saved_list(&client).is_empty() {
+        cx.run_until_parked();
+        assert!(started.elapsed() < WAIT, "the connection is still there");
+    }
+}
+
+#[gpui_kit::test]
+fn a_settings_file_that_does_not_read_is_kept_and_the_person_is_told(cx: &mut TestAppContext) {
+    let (handle, _) = open_with(cx, "broken-settings", false, |settings| {
+        std::fs::write(settings, b"{\"scale\": 120} that was cut")
+            .unwrap_or_else(|e| panic!("{e}"));
+    });
+    wait_until(cx, handle, "the notice", |window, _| {
+        label(window, "settings-notice").contains("settings.json.bad")
+    });
+    let kept = folder_path("broken-settings").join("settings.json.bad");
+    assert_eq!(
+        std::fs::read(&kept).unwrap_or_default(),
+        b"{\"scale\": 120} that was cut"
     );
 }

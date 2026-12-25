@@ -160,7 +160,19 @@ pub enum Command {
     },
     Forecasts,
     Connections,
+    /// Saves a connection, in place of the one of that name.
     SaveConnection {
+        connection: Connection,
+    },
+    /// Saves a new connection. Refused when a connection has the name already.
+    AddConnection {
+        connection: Connection,
+    },
+    /// Changes the saved connection `name` into `connection`. A new name moves
+    /// the records of applied migrations with it, and is refused when another
+    /// connection has it or when the database is connected.
+    ReplaceConnection {
+        name: String,
         connection: Connection,
     },
     RemoveConnection {

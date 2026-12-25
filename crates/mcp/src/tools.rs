@@ -1059,9 +1059,11 @@ fn every_tool() -> impl Iterator<Item = &'static Tool> {
 /// The commands that no tool sends: a saved connection is a command line that the app runs,
 /// testing one is a step of the window's dialog for it, and closing the project would stop
 /// the window's work.
-pub const LEFT_OUT: [&str; 4] = [
+pub const LEFT_OUT: [&str; 6] = [
     "close_project",
     "save_connection",
+    "add_connection",
+    "replace_connection",
     "remove_connection",
     "test_connection",
 ];
@@ -1071,6 +1073,8 @@ fn tool_of(command: &Command) -> Option<&'static str> {
     let name = match command {
         Command::CloseProject
         | Command::SaveConnection { .. }
+        | Command::AddConnection { .. }
+        | Command::ReplaceConnection { .. }
         | Command::RemoveConnection { .. } => {
             return None;
         }

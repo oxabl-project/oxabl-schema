@@ -8,6 +8,7 @@ mod apply;
 mod catalog;
 mod client;
 pub mod codepage;
+mod connections;
 mod database;
 mod discard;
 mod edits;

@@ -524,3 +524,83 @@ fn a_build_without_proutil_waits_for_a_person() {
     let finished = apply(&client, 2);
     assert!(finished.passed, "{finished:?}");
 }
+
+fn other_connection(name: &str) -> Connection {
+    Connection {
+        name: name.into(),
+        command: vec!["_progres".into(), "-p".into(), "{program}".into()],
+        ..Connection::default()
+    }
+}
+
+fn saved_names(client: &Client) -> Vec<String> {
+    let Reply::Connections(list) = call(client, Command::Connections) else {
+        panic!("the connections")
+    };
+    list.into_iter().map(|connection| connection.name).collect()
+}
+
+fn refusal(client: &Client, command: Command) -> String {
+    match client.call(command) {
+        Ok(reply) => panic!("a refusal, got {reply:?}"),
+        Err(failure) => failure.message,
+    }
+}
+
+#[test]
+fn a_name_in_use_is_refused_and_a_rename_takes_the_apply_records_with_it() {
+    let directory = folder("engine-fake-rename");
+    let client = start(&directory);
+    let second = version_with(&client, "Color", Some("CREATE Item ItemNum=99 Name=Zed"));
+    connect(&client, &directory, Some("crash@RUN"));
+    assert!(!apply(&client, second.0).passed);
+    connect(&client, &directory, None);
+    let Reply::Connections(saved) = call(&client, Command::Connections) else {
+        panic!("the connections")
+    };
+    let dev = saved.into_iter().next().must();
+
+    let add = |name: &str| Command::AddConnection {
+        connection: other_connection(name),
+    };
+    assert!(refusal(&client, add("dev")).contains("already"));
+    assert!(refusal(&client, add("DEV")).contains("already"));
+    call(&client, add("spare"));
+    assert_eq!(saved_names(&client), ["dev", "spare"]);
+
+    let rename = |from: &str, to: &str| Command::ReplaceConnection {
+        name: from.into(),
+        connection: Connection {
+            name: to.into(),
+            ..dev.clone()
+        },
+    };
+    assert!(refusal(&client, rename("dev", "spare")).contains("already"));
+    assert!(refusal(&client, rename("dev", "prod")).contains("Disconnect"));
+    assert!(refusal(&client, rename("missing", "prod")).contains("no connection"));
+    assert_eq!(saved_names(&client), ["dev", "spare"]);
+
+    call(&client, Command::Disconnect);
+    call(&client, rename("dev", "prod"));
+    assert_eq!(saved_names(&client), ["prod", "spare"]);
+    let Reply::Applied(records) = call(&client, Command::Applied) else {
+        panic!("the records")
+    };
+    let moved = records.iter().find(|record| record.connection == "prod");
+    assert!(moved.is_some_and(|record| !record.done), "{records:?}");
+
+    let Reply::ConnectionState(_) = call(
+        &client,
+        Command::Connect {
+            name: "prod".into(),
+        },
+    ) else {
+        panic!("a state")
+    };
+    let asked = Command::ApplyMigration {
+        version: second,
+        confirm: "prod".into(),
+        script_ran: None,
+    };
+    assert!(refusal(&client, asked).contains("say whether it ran"));
+}

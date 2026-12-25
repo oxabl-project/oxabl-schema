@@ -296,30 +296,65 @@ impl ConnectForm {
         };
         self.test = Test::Running;
         let name = connection.name.clone();
-        let renamed = self.editing.clone().filter(|old| *old != name);
-        let form = cx.entity().downgrade();
         let handle = window.window_handle();
-        let cancel = self.session.update(cx, |session, cx| {
-            if let Some(old) = renamed {
-                session.send(Command::RemoveConnection { name: old }, cx, |_, _, _| {});
-            }
-            session.send(Command::SaveConnection { connection }, cx, |_, _, _| {});
+        let form = cx.entity().downgrade();
+        self.keep(connection, cx, move |session, cx| {
             let connecting = name.clone();
-            session.send_cancellable(Command::Connect { name }, cx, move |session, result, cx| {
-                session.connected(&connecting, result.as_ref().err());
-                session.load_connections(cx);
-                let close = result.is_ok();
-                form.update(cx, |form, cx| form.tested(result, cx)).ok();
-                if close {
-                    handle
-                        .update(cx, |_, window, cx| window.close_dialog(cx))
-                        .ok();
-                }
-            })
+            let again = form.clone();
+            let cancel = session.send_cancellable(
+                Command::Connect { name },
+                cx,
+                move |session, result, cx| {
+                    session.connected(&connecting, result.as_ref().err());
+                    session.load_connections(cx);
+                    let close = result.is_ok();
+                    form.update(cx, |form, cx| form.tested(result, cx)).ok();
+                    if close {
+                        handle
+                            .update(cx, |_, window, cx| window.close_dialog(cx))
+                            .ok();
+                    }
+                },
+            );
+            again.update(cx, |form, _| form.cancel = Some(cancel)).ok();
         });
-        self.editing = Some(self.fields.name.read(cx).value().trim().to_string());
-        self.cancel = Some(cancel);
         cx.notify();
+    }
+
+    /// Sends the connection as a new one, or as a change of the saved one, and
+    /// goes on when it was kept. A refusal shows in the form.
+    fn keep(
+        &mut self,
+        connection: Connection,
+        cx: &mut Context<Self>,
+        next: impl FnOnce(&mut Session, &mut Context<Session>) + 'static,
+    ) {
+        let name = connection.name.clone();
+        let command = match self.editing.clone() {
+            Some(old) => Command::ReplaceConnection {
+                name: old,
+                connection,
+            },
+            None => Command::AddConnection { connection },
+        };
+        let form = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.try_send(command, cx, move |session, result, cx| {
+                session.load_connections(cx);
+                let kept = form.update(cx, |form, cx| {
+                    let kept = result.is_ok();
+                    match result {
+                        Ok(_) => form.editing = Some(name),
+                        Err(failure) => form.test = Test::Failed(friendly(&failure)),
+                    }
+                    cx.notify();
+                    kept
+                });
+                if kept.unwrap_or(false) {
+                    next(session, cx);
+                }
+            });
+        });
     }
 
     fn tested(&mut self, result: Result<Reply, Failure>, cx: &mut Context<Self>) {
@@ -365,20 +400,12 @@ impl ConnectForm {
                 return;
             }
         };
-        let renamed = self.editing.clone().filter(|old| *old != connection.name);
-        self.session.update(cx, |session, cx| {
-            if let Some(old) = renamed {
-                session.send(Command::RemoveConnection { name: old }, cx, |_, _, _| {});
-            }
-            session.send(
-                Command::SaveConnection { connection },
-                cx,
-                |session, _, cx| {
-                    session.load_connections(cx);
-                },
-            );
+        let handle = window.window_handle();
+        self.keep(connection, cx, move |_, cx| {
+            handle
+                .update(cx, |_, window, cx| window.close_dialog(cx))
+                .ok();
         });
-        window.close_dialog(cx);
     }
 }
 

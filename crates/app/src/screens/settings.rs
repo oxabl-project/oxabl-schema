@@ -4,6 +4,7 @@
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
@@ -84,6 +85,41 @@ type SwitchRow = (
 #[must_use]
 pub fn allowed(cx: &App) -> Permissions {
     Permissions::parse(&Prefs::get(cx).mcp_allow).unwrap_or_default()
+}
+
+fn ask_remove(name: String, session: Entity<Session>, window: &mut Window, cx: &mut App) {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let look = *Look::global(cx);
+        let (name, session) = (name.clone(), session.clone());
+        let text = format!("Remove the connection {name}? Its command and folders are forgotten.");
+        dialog
+            .title(SharedString::from(format!("Remove {name}?")))
+            .w(look.grid(110))
+            .child(
+                div()
+                    .id("connection-remove-text")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .child(SharedString::from(text)),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| b.label("Keep it").ghost()))
+                    .child(
+                        DialogAction::new().child(
+                            Button::new("connection-remove-ok")
+                                .label("Remove")
+                                .primary(),
+                        ),
+                    ),
+            )
+            .on_ok(move |_, _, cx| {
+                let name = name.clone();
+                session.update(cx, |s, cx| s.remove_connection(name, cx));
+                true
+            })
+    });
 }
 
 fn copy(text: String, what: &'static str, window: &mut Window, cx: &mut App) {
@@ -543,9 +579,8 @@ impl SettingsScreen {
             .small()
             .ghost()
             .disabled(connected)
-            .on_click(move |_, _, cx| {
-                let name = connection.name.clone();
-                session.update(cx, |s, cx| s.remove_connection(name, cx));
+            .on_click(move |_, window, cx| {
+                ask_remove(connection.name.clone(), session.clone(), window, cx);
             });
         [
             connect.into_any_element(),
@@ -667,6 +702,15 @@ impl Render for SettingsScreen {
                             .pb(look.grid(6))
                             .child("Settings"),
                     )
+                    .children(Prefs::notice(cx).map(|text| {
+                        div()
+                            .id("settings-notice")
+                            .test_support()
+                            .aria_label(text.clone())
+                            .text_sm()
+                            .pb(look.grid(6))
+                            .child(text)
+                    }))
                     .child(self.appearance(cx))
                     .child(assistants)
                     .child(connections),
