@@ -28,12 +28,16 @@ fn local_runtime(argv: &[String]) -> bool {
     })
 }
 
-/// The value in double quotes, with `\\` before a quote or a backslash.
+/// The value in double quotes, with `~` before a tilde, a quote or a
+/// backslash, which is how OpenEdge reads a value of a parameter file.
 fn quoted(value: &str) -> Option<String> {
     if value.contains(['\n', '\r']) {
         return None;
     }
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped = value
+        .replace('~', "~~")
+        .replace('"', "~\"")
+        .replace('\\', "~\\");
     Some(format!("\"{escaped}\""))
 }
 
@@ -59,6 +63,12 @@ pub fn hide(
     let (Some(at), true) = (at, local_runtime(argv)) else {
         return Ok((argv.to_vec(), None));
     };
+    if cfg!(windows) && argv.get(at + 1).is_some_and(|value| value.contains('\\')) {
+        return Err(LinkError::Start(
+            "A password with a backslash cannot be sent to OpenEdge on Windows. Use another password, or start the runtime yourself."
+                .to_string(),
+        ));
+    }
     let Some(value) = argv.get(at + 1).and_then(|value| quoted(value)) else {
         return Ok((argv.to_vec(), None));
     };

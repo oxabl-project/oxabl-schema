@@ -288,3 +288,20 @@ fn a_password_goes_in_a_file_that_only_this_user_reads() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[cfg(windows)]
+#[test]
+fn a_password_with_a_backslash_is_refused_on_windows() {
+    let connection = command(
+        &named("dlc/bin/_progres"),
+        &[],
+        &["-U", "ana", "-P", "{env:OXS_TEST_PASSWORD}"],
+    );
+    let dialer = AblDialer::with_variables(|name| {
+        (name == "OXS_TEST_PASSWORD").then(|| "pa\\ss".to_string())
+    });
+    match dialer.dial(&connection, &Cancel::default()) {
+        Err(LinkError::Start(text)) => assert!(text.contains("backslash"), "{text}"),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+}

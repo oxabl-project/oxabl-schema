@@ -259,3 +259,105 @@ fn a_served_database_shows_its_sessions_and_counters() {
         d = place.dlc
     ));
 }
+
+/// Passwords that a parameter file has to carry as they are.
+const PASSWORDS: &[&str] = &[
+    "plain",
+    "p\"q",
+    "p'q",
+    "p\\q",
+    "p~q",
+    "p q",
+    "p#q",
+    "p\\\"q",
+    "\"start",
+    "end\\",
+    "p~\"q",
+    "sp #h\"'\\~",
+];
+
+/// The word of ABL that gives `text`, one `CHR` at a time.
+fn abl_text(text: &str) -> String {
+    let parts: Vec<String> = text.bytes().map(|byte| format!("CHR({byte})")).collect();
+    parts.join(" + ")
+}
+
+/// A program named `_progres`, which gives the words of the runtime of this
+/// computer to the runtime of the container, with the file `-pf` names.
+fn local_runtime(place: &Place) -> String {
+    let folder = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("link-runtime");
+    std::fs::create_dir_all(&folder).must("a folder");
+    let script = format!(
+        "#!/bin/sh\nrest=''\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -pf) pf=\"$2\"; shift 2;;\n    -bytes) bytes=\"$2\"; shift 2;;\n    *) rest=\"$rest $1\"; shift;;\n  esac\ndone\n{exec} sh -c \"cat > {scratch}/pw.pf\" < \"$pf\"\nexec {exec} sh -c \"cd {scratch} && head -c $bytes > pw.p && {dlc}/bin/_progres$rest -pf pw.pf -p pw.p; rm -f pw.pf pw.p\"\n",
+        exec = place.exec.join(" "),
+        scratch = place.scratch,
+        dlc = place.dlc,
+    );
+    let path = folder.join("_progres");
+    std::fs::write(&path, script).must("the script");
+    #[cfg(unix)]
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .must("the mode");
+    path.display().to_string()
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_password_with_special_characters_logs_in() {
+    let place = place();
+    let db = format!("{}/users/db", place.scratch);
+    place.shell(&format!(
+        "rm -rf {s}/users && mkdir -p {s}/users && cd {s}/users && {d}/bin/procopy {d}/empty8 db >/dev/null",
+        s = place.scratch,
+        d = place.dlc
+    ));
+    let mut make = String::new();
+    for (at, password) in PASSWORDS.iter().enumerate() {
+        make.push_str(&format!(
+            "CREATE _User.\nASSIGN _User._Userid = \"u{at}\" _User._Password = ENCODE({}).\n",
+            abl_text(password)
+        ));
+    }
+    let open = place.connection(&format!("-db {db} -1"), Access::Develop);
+    let mut link = AblDialer::new()
+        .dial(&open, &Cancel::default())
+        .must("open");
+    assert!(link.run(&make, &Cancel::default()).must("users").passed);
+    drop(link);
+    let program = local_runtime(&place);
+    let mut refused = Vec::new();
+    for (at, password) in PASSWORDS.iter().enumerate() {
+        let connection = Connection {
+            name: "login".into(),
+            command: [
+                program.as_str(),
+                "-b",
+                "-db",
+                &db,
+                "-1",
+                "-U",
+                &format!("u{at}"),
+                "-P",
+                "{env:OXS_TEST_PASSWORD}",
+                "-bytes",
+                "{program_bytes}",
+            ]
+            .map(String::from)
+            .to_vec(),
+            directory: None,
+            runtime_directory: Some(place.scratch.clone()),
+            access: Access::Develop,
+            scratch_command: Vec::new(),
+        };
+        let wanted = (*password).to_string();
+        let dialer = AblDialer::with_variables(move |name| {
+            (name == "OXS_TEST_PASSWORD").then(|| wanted.clone())
+        })
+        .waiting_at_most(std::time::Duration::from_secs(60));
+        if let Err(error) = dialer.dial(&connection, &Cancel::default()) {
+            refused.push(format!("{password}: {error}"));
+        }
+    }
+    place.shell(&format!("rm -rf {}/users", place.scratch));
+    assert!(refused.is_empty(), "{refused:#?}");
+}
