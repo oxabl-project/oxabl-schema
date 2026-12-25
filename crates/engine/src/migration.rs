@@ -318,7 +318,15 @@ impl SchemaSide {
         Err(Miss::Step(Box::new(DatabaseJob::Simulate(run))))
     }
 
-    pub fn apply(&mut self, version: VersionId, confirm: &str, script_ran: Option<bool>) -> Answer {
+    /// Applies `version`. `foreign` is false when a script that the app
+    /// did not write must not run.
+    pub fn apply(
+        &mut self,
+        version: VersionId,
+        confirm: &str,
+        script_ran: Option<bool>,
+        foreign: bool,
+    ) -> Answer {
         let (connection, store, previous) = self.recorded()?.ok_or_else(|| {
             Failure::new(FailureKind::NotConnected, "Connect to a database first.")
         })?;
@@ -352,6 +360,17 @@ impl SchemaSide {
                 "The database of {connection} is already at version {}.",
                 version.0
             )));
+        }
+        if !foreign {
+            let scripts = self.foreign_scripts(&legs)?;
+            if !scripts.is_empty() {
+                let names: Vec<String> = scripts.into_iter().map(|s| s.name).collect();
+                return Err(refused(format!(
+                    "Applying {} runs scripts that the app did not write: {}. Nothing ran.",
+                    versions_text(&legs),
+                    names_text(&names)
+                )));
+            }
         }
         if confirm != connection {
             return Err(refused(format!(

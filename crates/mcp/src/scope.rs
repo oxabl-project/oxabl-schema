@@ -173,6 +173,7 @@ fn names_a_path(command: &Command) -> bool {
         | Command::Migration { .. }
         | Command::SimulateMigration { .. }
         | Command::ApplyMigration { .. }
+        | Command::ApplyGeneratedMigration { .. }
         | Command::EndApply { .. }
         | Command::Applied
         | Command::Findings

@@ -2,11 +2,15 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context};
+use oxabl_schema_api::{Access, Command, ConnectionState, Event, Reply};
 use oxabl_schema_engine::Client;
-use oxabl_schema_mcp::{DEFAULT_PORT, Permissions, Server, ServerOptions, token};
+use oxabl_schema_mcp::{DEFAULT_PORT, Develop, Permissions, Server, ServerOptions, token};
 
 use crate::settings::{Prefs, Settings};
 
@@ -37,12 +41,59 @@ pub struct Mcp {
     pub starting: bool,
     /// The tools of the commands that change a database and run now for assistants.
     pub busy: Vec<&'static str>,
+    /// The Develop connections that the person connected in this run.
+    develop: Develop,
+    /// Tells the watcher of connections that the window is gone.
+    alive: Arc<AtomicBool>,
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Release);
+    }
+}
+
+/// How long the watcher of connections waits for an event before it looks whether the window
+/// is still there.
+const WATCH_POLL: Duration = Duration::from_secs(1);
+
+/// Allows an assistant each Develop connection that the person connects to, while `alive`.
+fn watch_connections(client: Client, develop: Develop, alive: Arc<AtomicBool>) {
+    let events = client.events();
+    let allow_connected = || {
+        if let Ok(Reply::ConnectionState(ConnectionState::Connected {
+            name,
+            access: Access::Develop,
+            ..
+        })) = client.call(Command::ConnectionState)
+        {
+            develop.allow(&name);
+        }
+    };
+    allow_connected();
+    // The loop ends when the window is gone or the engine stops.
+    while alive.load(Ordering::Acquire) {
+        match events.recv_timeout(WATCH_POLL) {
+            Ok(Event::ConnectionChanged) => allow_connected(),
+            Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
 }
 
 impl Mcp {
     #[must_use]
     pub fn new(client: Client) -> Mcp {
+        let develop = Develop::default();
+        let alive = Arc::new(AtomicBool::new(true));
+        let watcher = (client.clone(), develop.clone(), Arc::clone(&alive));
+        std::thread::Builder::new()
+            .name("mcp connections".into())
+            .spawn(move || watch_connections(watcher.0, watcher.1, watcher.2))
+            .ok();
         Mcp {
+            develop,
+            alive,
             client,
             server: None,
             url: None,
@@ -76,9 +127,10 @@ impl Mcp {
         self.starting = true;
         self.error = None;
         let client = self.client.clone();
+        let develop = self.develop.clone();
         let task = cx.background_spawn(async move {
             catch_unwind(AssertUnwindSafe(|| {
-                start_server(client, (permissions, folders), token_path)
+                start_server(client, (permissions, folders, develop), token_path)
             }))
             .unwrap_or_else(|_| Err("The server stopped while it started.".to_string()))
         });
@@ -220,7 +272,7 @@ pub fn folders_of(settings: &Settings) -> Vec<PathBuf> {
 
 fn start_server(
     client: Client,
-    (permissions, folders): (Permissions, Vec<PathBuf>),
+    (permissions, folders, develop): (Permissions, Vec<PathBuf>, Develop),
     token_path: Option<PathBuf>,
 ) -> Result<(Server, String), String> {
     let path = token_path.ok_or("There is no settings folder for the token.")?;
@@ -240,5 +292,6 @@ fn start_server(
         Err(error) => return Err(format!("The server did not start: {error}")),
     };
     server.set_folders(folders);
+    server.set_develop(develop);
     Ok((server, token))
 }

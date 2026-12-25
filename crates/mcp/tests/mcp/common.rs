@@ -10,7 +10,9 @@ use std::time::Duration;
 use oxabl_schema_api::{Access, Command, Connection};
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, World};
 use oxabl_schema_link::AblDialer;
-use oxabl_schema_mcp::{ANSWER_BYTES_MAX, Disk, Permissions, RealDisk, Server, ServerOptions};
+use oxabl_schema_mcp::{
+    ANSWER_BYTES_MAX, Develop, Disk, Permissions, RealDisk, Server, ServerOptions,
+};
 use serde_json::{Value, json};
 
 pub const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -27,11 +29,13 @@ pub const ALL: Permissions = Permissions {
     edit: true,
     database: true,
     rows: true,
+    programs: true,
 };
 pub const NONE: Permissions = Permissions {
     edit: false,
     database: false,
     rows: false,
+    programs: false,
 };
 
 /// `expect` for the helpers of a test, where the lints refuse it.
@@ -284,6 +288,8 @@ pub fn rig_on(start: &Start<'_>, disk: Box<dyn Disk>) -> Rig {
         permissions: start.permissions,
     };
     let server = Server::start_with_disk(client, options, disk).must("the server");
+    let develop = ["shop", "slow", "lagging"].map(str::to_string);
+    server.set_develop(Develop::new(&develop));
     let host = format!("127.0.0.1:{}", server.port());
     Rig {
         server,

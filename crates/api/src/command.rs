@@ -148,6 +148,14 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         script_ran: Option<bool>,
     },
+    /// As `ApplyMigration`, but refused before anything runs when a
+    /// migration on the way has a script that the app did not write.
+    ApplyGeneratedMigration {
+        version: VersionId,
+        confirm: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script_ran: Option<bool>,
+    },
     /// Ends a migration that stopped in the connected database, and records
     /// the database at `version` as it is now. Refused, with what differs
     /// from `version`, until `confirm` is the name of the connection.

@@ -665,7 +665,22 @@ fn exports(served: &Served, version: u64) {
 
 #[test]
 fn reads_rows_and_changes_a_database_when_allowed() {
-    let served = serve("database", "edit,database,rows");
+    let served = serve("database-refused", "edit,database,rows,programs");
+    let refused = tool_error(&served, "connect", json!({ "name": "shop" }));
+    assert_eq!(refused["error"], "not_allowed");
+    assert!(
+        refused["message"]
+            .as_str()
+            .must("a message")
+            .ends_with("--connection shop."),
+        "{refused}"
+    );
+    drop(served);
+    let served = serve_with(
+        "database",
+        "edit,database,rows,programs",
+        &["--connection", "shop"],
+    );
     let connections = tool_ok(&served, "connections", json!({}));
     assert_eq!(connections["result"][0]["name"], "shop");
     tool_ok(&served, "connect", json!({ "name": "shop" }));
@@ -1033,7 +1048,11 @@ fn ctrl_c_stops_a_server_that_has_nothing_to_finish() {
 #[cfg(unix)]
 #[test]
 fn ctrl_c_waits_for_a_program_and_a_second_one_stops_it() {
-    let mut served = serve("ctrl-c-busy", "database");
+    let mut served = serve_with(
+        "ctrl-c-busy",
+        "database,programs",
+        &["--connection", "slow"],
+    );
     tool_ok(&served, "connect", json!({ "name": "slow" }));
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": "run_abl", "arguments": { "abl": "MESSAGE 1.", "confirm": "slow" } } });

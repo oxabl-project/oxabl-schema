@@ -27,7 +27,7 @@ use oxabl_schema_engine::Client;
 pub use path_text::{Flavor, Problem, Root, TextPath, absolute as text_path};
 pub use protocol::{DURABLE_TOOLS, LEGACY_VERSIONS, MODERN_VERSIONS};
 pub use scope::{Disk, Kind, RealDisk, real_path};
-pub use tools::{LEFT_OUT, tool_names, version_ref};
+pub use tools::{LEFT_OUT, SHARED_TOOLS, tool_names, version_ref};
 
 /// The port of the server when the person names none.
 pub const DEFAULT_PORT: u16 = 7431;
@@ -59,6 +59,47 @@ pub struct Permissions {
     pub database: bool,
     /// Read the rows of a database. They leave the computer when the assistant is remote.
     pub rows: bool,
+    /// Run ABL that the app did not write, which can do all that the person can do.
+    pub programs: bool,
+}
+
+/// The most Develop connections that an assistant may use.
+pub const DEVELOP_MAX: usize = 64;
+
+/// The Develop connections that an assistant may connect to: those that the person connected
+/// in the window, or that `serve` names. Clones share one list.
+#[derive(Debug, Clone, Default)]
+pub struct Develop(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl Develop {
+    #[must_use]
+    pub fn new(names: &[String]) -> Develop {
+        let develop = Develop::default();
+        for name in names {
+            develop.allow(name);
+        }
+        develop
+    }
+
+    /// Only the first [`DEVELOP_MAX`] names count.
+    pub fn allow(&self, name: &str) {
+        let mut names = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if names.len() < DEVELOP_MAX && !names.iter().any(|known| known == name) {
+            names.push(name.to_string());
+        }
+    }
+
+    #[must_use]
+    pub fn allows(&self, name: &str) -> bool {
+        let names = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        names.iter().any(|known| known == name)
+    }
 }
 
 /// A running server. It stops when it is dropped.
@@ -117,10 +158,11 @@ impl Permissions {
                 "edit" => permissions.edit = true,
                 "database" => permissions.database = true,
                 "rows" => permissions.rows = true,
+                "programs" => permissions.programs = true,
                 "read" => {}
                 other => {
                     return Err(format!(
-                        "{other} is not a switch. Use edit, database or rows."
+                        "{other} is not a switch. Use edit, database, rows or programs."
                     ));
                 }
             }
@@ -136,6 +178,7 @@ impl std::fmt::Display for Permissions {
             (self.edit, "edit"),
             (self.database, "database"),
             (self.rows, "rows"),
+            (self.programs, "programs"),
         ];
         words.extend(switches.iter().filter(|(on, _)| *on).map(|(_, word)| *word));
         formatter.write_str(&words.join(","))
@@ -187,6 +230,12 @@ impl Server {
     /// Takes effect at the next call of a tool.
     pub fn set_permissions(&self, permissions: Permissions) {
         self.shared.set_permissions(permissions);
+    }
+
+    /// The Develop connections that an assistant may connect to. A read-only connection
+    /// needs no word.
+    pub fn set_develop(&self, develop: Develop) {
+        self.shared.set_develop(develop);
     }
 
     /// The folders, besides the folder of the open project, where an assistant may read and

@@ -12,68 +12,46 @@ use crate::common::{ALL, Must, NONE, TOKEN, shop};
 
 #[test]
 fn switches_are_read_from_a_list_and_written_back() {
+    let only = |set: fn(&mut Permissions)| {
+        let mut permissions = NONE;
+        set(&mut permissions);
+        permissions
+    };
     assert_eq!(Permissions::parse(""), Ok(NONE));
     assert_eq!(Permissions::parse("read"), Ok(NONE));
-    assert_eq!(
-        Permissions::parse("edit"),
-        Ok(Permissions {
-            edit: true,
-            database: false,
-            rows: false
-        })
-    );
+    assert_eq!(Permissions::parse("edit"), Ok(only(|p| p.edit = true)));
     assert_eq!(
         Permissions::parse("database"),
-        Ok(Permissions {
-            edit: false,
-            database: true,
-            rows: false
-        })
+        Ok(only(|p| p.database = true))
+    );
+    assert_eq!(Permissions::parse("rows"), Ok(only(|p| p.rows = true)));
+    assert_eq!(
+        Permissions::parse("programs"),
+        Ok(only(|p| p.programs = true))
     );
     assert_eq!(
-        Permissions::parse("rows"),
-        Ok(Permissions {
-            edit: false,
-            database: false,
-            rows: true
-        })
+        Permissions::parse("edit, database ,rows,,programs"),
+        Ok(ALL)
     );
-    assert_eq!(Permissions::parse("edit, database ,rows,,"), Ok(ALL));
     assert_eq!(
         Permissions::parse("read,edit,edit"),
-        Ok(Permissions {
-            edit: true,
-            database: false,
-            rows: false
-        })
+        Ok(only(|p| p.edit = true))
     );
     assert_eq!(
         Permissions::parse("edit,write"),
-        Err("write is not a switch. Use edit, database or rows.".to_string())
+        Err("write is not a switch. Use edit, database, rows or programs.".to_string())
     );
     assert!(Permissions::parse("Edit").is_err());
     assert_eq!(NONE.to_string(), "read");
-    assert_eq!(ALL.to_string(), "read,edit,database,rows");
-    assert_eq!(
-        Permissions {
-            edit: false,
-            database: true,
-            rows: true
-        }
-        .to_string(),
-        "read,database,rows"
-    );
-    assert_eq!(
-        Permissions {
-            edit: true,
-            database: false,
-            rows: false
-        }
-        .to_string(),
-        "read,edit"
-    );
+    assert_eq!(ALL.to_string(), "read,edit,database,rows,programs");
+    let database_rows = only(|p| {
+        p.database = true;
+        p.rows = true;
+    });
+    assert_eq!(database_rows.to_string(), "read,database,rows");
+    assert_eq!(only(|p| p.edit = true).to_string(), "read,edit");
     assert_eq!(Permissions::default(), NONE);
-    for text in ["", "edit", "database,rows", "edit,database,rows"] {
+    for text in ["", "edit", "database,rows", "edit,database,rows,programs"] {
         let permissions = Permissions::parse(text).must("switches");
         assert_eq!(
             Permissions::parse(&permissions.to_string()),
@@ -320,6 +298,8 @@ fn switch_words(name: &str) -> &'static str {
         " Needs the edit and database switches."
     } else if ["rows", "search_rows"].contains(&name) {
         " Needs the rows switch."
+    } else if ["run_abl", "last_abl_run"].contains(&name) {
+        " Needs the database and programs switches."
     } else if DATABASE_TOOLS.contains(&name) {
         " Needs the database switch."
     } else {

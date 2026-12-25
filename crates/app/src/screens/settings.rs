@@ -558,7 +558,7 @@ impl SettingsScreen {
 
     fn switches(&self, permissions: Permissions, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
-        let rows: [SwitchRow; 3] = [
+        let rows: [SwitchRow; 4] = [
             (
                 "mcp-edit",
                 "Edit",
@@ -569,7 +569,7 @@ impl SettingsScreen {
             (
                 "mcp-database",
                 "Database",
-                "Connect, measure, load migrations and run scripts.",
+                "Connect, measure and apply migrations. Develop connections only once you connected them.",
                 permissions.database,
                 |p, on| p.database = on,
             ),
@@ -579,6 +579,13 @@ impl SettingsScreen {
                 "Read the data. It leaves this computer when the assistant runs in the cloud.",
                 permissions.rows,
                 |p, on| p.rows = on,
+            ),
+            (
+                "mcp-programs",
+                "Programs",
+                "Run ABL that the app did not write. It can do all that you can do.",
+                permissions.programs,
+                |p, on| p.programs = on,
             ),
         ];
         div()

@@ -44,6 +44,7 @@ pub struct Call<'a> {
     pub permissions: Permissions,
     /// The folders that the person allowed for files.
     pub folders: Vec<std::path::PathBuf>,
+    pub develop: crate::Develop,
     pub stop: &'a AtomicBool,
     /// Whether the client went away.
     pub gone: &'a dyn Fn() -> bool,
@@ -139,7 +140,9 @@ pub const DURABLE_TOOLS: [&str; 3] = ["apply_migration", "end_apply", "run_abl"]
 /// The tool of a command that changes a database, which no client stops.
 fn durable(command: &Command) -> Option<&'static str> {
     match command {
-        Command::ApplyMigration { .. } => Some("apply_migration"),
+        Command::ApplyMigration { .. } | Command::ApplyGeneratedMigration { .. } => {
+            Some("apply_migration")
+        }
         Command::EndApply { .. } => Some("end_apply"),
         Command::RunScript { .. } => Some("run_abl"),
         _ => None,

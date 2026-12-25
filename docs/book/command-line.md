@@ -26,11 +26,11 @@ On Windows, `oxabl-schema` opens the window, and `oxabl-schema-cli` runs every c
 
 ```sh
 oxabl-schema serve project.oxs
-oxabl-schema serve schema.df --port 7500 --allow edit,database,rows
+oxabl-schema serve schema.df --port 7500 --allow edit,database,rows --connection dev
 oxabl-schema serve project.oxs --allow edit --allow-folder ~/exports
 ```
 
-The server works on the project as the window does, and prints its address. With a `.df` file, it makes or opens the project next to the file, as the window does. If that project has changes that no version holds, the server stops and says so: keep the changes with `commit`, or add `--force` to replace them with the file. `--port` picks the port; the default is 7431, and `0` picks a free one. `--allow` turns on switches; see [AI assistants](assistants.md). `--allow-folder DIR` lets an assistant read and write files in `DIR` as well as in the folder of the project; give it as often as you need. Stop the server with Ctrl+C. When an assistant is applying a migration, ending an apply or running ABL, the server says so and waits for it to end; press Ctrl+C again to stop it at once.
+The server works on the project as the window does, and prints its address. With a `.df` file, it makes or opens the project next to the file, as the window does. If that project has changes that no version holds, the server stops and says so: keep the changes with `commit`, or add `--force` to replace them with the file. `--port` picks the port; the default is 7431, and `0` picks a free one. `--allow` turns on switches; see [AI assistants](assistants.md). `--allow-folder DIR` lets an assistant read and write files in `DIR` as well as in the folder of the project; give it as often as you need. `--connection NAME` lets an assistant connect to the Develop connection `NAME`; it can always connect to a read-only one. Stop the server with Ctrl+C. When an assistant is applying a migration, ending an apply or running ABL, the server says so and waits for it to end; press Ctrl+C again to stop it at once.
 
 `oxabl-schema mcp-stdio` connects an MCP client that speaks over standard input and output to a server that runs. Give `--url` when the server is not on the default port.
 

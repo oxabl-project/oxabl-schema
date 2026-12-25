@@ -1,6 +1,6 @@
 use oxabl_schema_api::{
-    Command, Failure, FailureKind, FilterOp, MigrationScript, PageDirection, RowFilter, RowQuery,
-    SearchQuery, VersionId, VersionRef,
+    Access, Command, Failure, FailureKind, FilterOp, MigrationScript, PageDirection, Reply,
+    RowFilter, RowQuery, SearchQuery, VersionId, VersionRef,
 };
 use oxabl_schema_link::{FILTER_CHARS_MAX, FILTERS_MAX};
 use serde::Deserialize;
@@ -18,6 +18,7 @@ enum Switch {
     Database,
     EditAndDatabase,
     Rows,
+    DatabaseAndPrograms,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -975,7 +976,7 @@ const DATABASE_TOOLS: [Tool; 12] = [
                 })
             },
         ),
-        Switch::Database,
+        Switch::DatabaseAndPrograms,
         Effect::Destructive,
     ),
     needs(
@@ -985,7 +986,7 @@ const DATABASE_TOOLS: [Tool; 12] = [
             "The answer of the last run_abl since the server started, also when the client \
              stopped waiting for it. A program runs to its end once it started.",
         ),
-        Switch::Database,
+        Switch::DatabaseAndPrograms,
         Effect::Read,
     ),
     needs(
@@ -1139,6 +1140,10 @@ pub const LEFT_OUT: [&str; 7] = [
     "test_connection",
 ];
 
+/// The commands that a tool sends in place of its own when a switch is off:
+/// `apply_migration` with no programs switch.
+pub const SHARED_TOOLS: [&str; 1] = ["apply_generated_migration"];
+
 /// The tool that sends a command, or `None` for a command in [`LEFT_OUT`].
 fn tool_of(command: &Command) -> Option<&'static str> {
     let name = match command {
@@ -1178,7 +1183,9 @@ fn tool_of(command: &Command) -> Option<&'static str> {
         Command::ExportPlan { .. } => "export_plan",
         Command::ExportMigration { .. } => "export_migration",
         Command::SimulateMigration { .. } => "simulate_migration",
-        Command::ApplyMigration { .. } => "apply_migration",
+        Command::ApplyMigration { .. } | Command::ApplyGeneratedMigration { .. } => {
+            "apply_migration"
+        }
         Command::EndApply { .. } => "end_apply",
         Command::Applied => "applied_migrations",
         Command::Findings => "findings",
@@ -1257,6 +1264,12 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
     if let Err(message) = checked {
         return Ok(Some(answer::error("not_allowed", &message)));
     }
+    let Some(checked) = check_database(call, &mut command) else {
+        return Ok(None);
+    };
+    if let Err(message) = checked {
+        return Ok(Some(answer::error("not_allowed", &message)));
+    }
     let Some(result) = protocol::run(call, command) else {
         return Ok(None);
     };
@@ -1275,6 +1288,42 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
     Ok(Some(answer::shaped(data, list, offset, tool.outside_text)))
 }
 
+/// Keeps an assistant to the Develop connections that the person allowed, and to the scripts
+/// that the app wrote unless the programs switch is on. `None` when the client went away.
+fn check_database(call: &Call<'_>, command: &mut Command) -> Option<Result<(), String>> {
+    match command {
+        Command::ApplyMigration {
+            version,
+            confirm,
+            script_ran,
+        } if !call.permissions.programs => {
+            *command = Command::ApplyGeneratedMigration {
+                version: *version,
+                confirm: std::mem::take(confirm),
+                script_ran: *script_ran,
+            };
+            Some(Ok(()))
+        }
+        Command::Connect { name } => {
+            let Ok(Reply::Connections(connections)) = protocol::run(call, Command::Connections)?
+            else {
+                return Some(Ok(()));
+            };
+            let develop = connections
+                .iter()
+                .any(|known| known.name == *name && known.access == Access::Develop);
+            if develop && !call.develop.allows(name) {
+                return Some(Err(format!(
+                    "{name} is a Develop connection. Ask the person to connect to it in the \
+                     window first, or to start the server with --connection {name}."
+                )));
+            }
+            Some(Ok(()))
+        }
+        _ => Some(Ok(())),
+    }
+}
+
 /// What the model can do about a failure.
 fn hint(tool: &str, failure: &Failure) -> Option<&'static str> {
     let message = failure.message.as_str();
@@ -1286,6 +1335,11 @@ fn hint(tool: &str, failure: &Failure) -> Option<&'static str> {
             Some("Use connections to see the saved names, then connect.")
         }
         ("edit_schema", _) => Some("No edit was applied."),
+        ("apply_migration", FailureKind::Refused)
+            if message.contains("scripts that the app did not write") =>
+        {
+            Some("They run only with the programs switch, which the person turns on.")
+        }
         ("table", FailureKind::NotFound) => Some("Use schema_summary or find to see the names."),
         (_, FailureKind::NotFound)
             if message.starts_with("There is no version")
@@ -1304,10 +1358,12 @@ fn refusal(switch: Switch, permissions: Permissions) -> Option<String> {
         Switch::Database => vec!["database"],
         Switch::EditAndDatabase => vec!["edit", "database"],
         Switch::Rows => vec!["rows"],
+        Switch::DatabaseAndPrograms => vec!["database", "programs"],
     };
     let allowed = |word: &&str| match *word {
         "edit" => permissions.edit,
         "database" => permissions.database,
+        "programs" => permissions.programs,
         _ => permissions.rows,
     };
     let missing: Vec<&str> = missing.into_iter().filter(|word| !allowed(word)).collect();
@@ -1419,6 +1475,10 @@ fn describe(tool: &Tool) -> Value {
             format!("{} Needs the edit and database switches.", tool.description)
         }
         Switch::Rows => format!("{} Needs the rows switch.", tool.description),
+        Switch::DatabaseAndPrograms => format!(
+            "{} Needs the database and programs switches.",
+            tool.description
+        ),
     };
     json!({
         "name": tool.name,

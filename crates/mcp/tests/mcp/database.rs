@@ -411,6 +411,7 @@ fn permissions(edit: bool, database: bool, rows: bool) -> Permissions {
         edit,
         database,
         rows,
+        programs: false,
     }
 }
 
@@ -619,4 +620,94 @@ fn a_program_that_runs_is_named_and_a_person_can_stop_it() {
         "{last} {:?}",
         rig.server.running()
     );
+}
+
+#[test]
+fn a_program_needs_the_programs_switch() {
+    let rig = connected();
+    rig.server.set_permissions(Permissions {
+        programs: false,
+        ..ALL
+    });
+    let program = json!({ "abl": "CREATE Item ItemNum=902 Name=nope.", "confirm": "shop" });
+    let failure = rig.fails("run_abl", &program);
+    assert_eq!(failure["error"], "not_allowed");
+    assert_eq!(
+        failure["message"],
+        "Not allowed. This needs the programs switch. The person can turn it on in the settings of the app, or start the server with --allow programs."
+    );
+    assert_eq!(
+        rig.fails("last_abl_run", &json!({}))["error"],
+        "not_allowed"
+    );
+    rig.server.set_permissions(ALL);
+    rig.ok("run_abl", &program);
+    rig.ok("last_abl_run", &json!({}));
+}
+
+#[test]
+fn an_assistant_connects_to_a_develop_connection_only_once_the_person_did() {
+    let rig = shop_database(ALL);
+    rig.server.set_develop(oxabl_schema_mcp::Develop::default());
+    let failure = rig.fails("connect", &json!({ "name": "shop" }));
+    assert_eq!(failure["error"], "not_allowed");
+    assert_eq!(
+        failure["message"],
+        "shop is a Develop connection. Ask the person to connect to it in the window first, or to start the server with --connection shop."
+    );
+    assert_eq!(
+        rig.ok("connection_state", &json!({}))["result"]["state"],
+        "disconnected"
+    );
+    assert_eq!(
+        rig.fails("connect", &json!({ "name": "broken" }))["error"],
+        "database"
+    );
+    rig.server
+        .set_develop(oxabl_schema_mcp::Develop::new(&["shop".to_string()]));
+    rig.ok("connect", &json!({ "name": "shop" }));
+    assert_eq!(
+        rig.fails("connect", &json!({ "name": "slow" }))["error"],
+        "not_allowed"
+    );
+}
+
+#[test]
+fn a_migration_with_a_script_that_the_app_did_not_write_needs_the_programs_switch() {
+    let rig = connected();
+    rig.ok("import_database", &json!({}));
+    let df = "ADD FIELD \"Colour\" OF \"Item\" AS character\n  FORMAT \"x(10)\"\n  INITIAL \"\"\n  POSITION 9\n  ORDER 90\n";
+    rig.ok(
+        "edit_schema",
+        &json!({ "edits": [{ "edit": "add", "df": df }] }),
+    );
+    let committed = rig.ok("commit_version", &json!({ "message": "Colour" }));
+    let version = committed["result"].as_u64().must("a version");
+    let script = json!({ "name": "fill", "phase": "after",
+        "abl": "CREATE Item ItemNum=903 Name=foreign.", "generated": true });
+    rig.ok(
+        "save_migration",
+        &json!({ "version": version, "scripts": [script] }),
+    );
+    rig.server.set_permissions(Permissions {
+        programs: false,
+        ..ALL
+    });
+    let apply = json!({ "version": version, "confirm": "shop" });
+    let refused = rig.fails("apply_migration", &apply);
+    assert_eq!(refused["error"], "refused");
+    assert_eq!(
+        refused["message"],
+        format!(
+            "Applying version {version} runs scripts that the app did not write: fill. Nothing \
+             ran. They run only with the programs switch, which the person turns on."
+        )
+    );
+    let records = rig.ok("applied_migrations", &json!({}))["result"].clone();
+    assert_eq!(records, json!([]), "nothing ran");
+    rig.server.set_permissions(ALL);
+    rig.ok("apply_migration", &apply);
+    let filters = json!([{ "field": "ItemNum", "op": "equals", "value": "903" }]);
+    let page = rig.ok("rows", &json!({ "table": "Item", "filters": filters }));
+    assert_eq!(rows_of(&page), vec!["foreign".to_string()], "{page}");
 }

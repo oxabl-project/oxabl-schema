@@ -20,7 +20,7 @@ Here you set how the app looks, manage your connections and turn on the server f
 - **Address** is where the server listens, with **Copy**.
 - **Claude Code** is the command that adds the server to Claude Code. The token shows as dots; the eye shows it, and **Copy** copies the whole command with the token.
 - **Other clients** is the command of the bridge for clients that start a program: `oxabl-schema mcp-stdio --url ADDRESS`, or `oxabl-schema-cli` on Windows.
-- **Edit**, **Database** and **Rows** decide what an assistant may do besides reading.
+- **Edit**, **Database**, **Rows** and **Programs** decide what an assistant may do besides reading. **Programs** lets it run ABL, which can do all that you can do.
 - **Add folder…** allows a folder for an assistant besides the folder of the open project. You can also type the whole path of a folder in the box and press `Enter` or choose **Add**. **Remove** takes a folder out of the list. A change works at once.
 - **New token** makes a new token. Clients with the old one stop working.
 

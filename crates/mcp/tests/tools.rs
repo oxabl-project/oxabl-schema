@@ -5,7 +5,7 @@ use oxabl_schema_api::Command;
 use oxabl_schema_engine::synthetic::{MemoryWorld, Rng, memory_parts, schema_df};
 use oxabl_schema_engine::{Client, MemoryShelf};
 use oxabl_schema_mcp::{
-    ANSWER_BYTES_MAX, Endpoint, LEFT_OUT, Permissions, ServerOptions, tool_names,
+    ANSWER_BYTES_MAX, Endpoint, LEFT_OUT, Permissions, SHARED_TOOLS, ServerOptions, tool_names,
 };
 use serde_json::{Value, json};
 
@@ -54,9 +54,15 @@ fn every_command_has_a_tool_or_is_left_out_on_purpose() {
         );
     }
     let tools_with_a_command = tool_names().len() - 2;
+    for shared in SHARED_TOOLS {
+        assert!(
+            names.iter().any(|name| name == shared),
+            "{shared} is not a command"
+        );
+    }
     assert_eq!(
         names.len(),
-        tools_with_a_command + LEFT_OUT.len(),
+        tools_with_a_command + LEFT_OUT.len() + SHARED_TOOLS.len(),
         "{names:?}"
     );
 }
@@ -80,6 +86,7 @@ fn endpoint() -> Endpoint {
             edit: true,
             database: true,
             rows: true,
+            programs: true,
         },
     };
     match Endpoint::new(client, options) {
@@ -250,6 +257,7 @@ fn a_saved_script_is_generated_only_when_the_app_wrote_its_text() {
             edit: true,
             database: false,
             rows: false,
+            programs: false,
         },
     };
     let endpoint = match Endpoint::new(client, options) {

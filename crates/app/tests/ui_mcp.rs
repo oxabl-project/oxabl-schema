@@ -115,6 +115,17 @@ fn open(cx: &mut TestAppContext, test: &str, allow: &str) -> (AnyWindowHandle, E
         },
     };
     client.call(save).sure();
+    let other = Command::SaveConnection {
+        connection: Connection {
+            name: "other".into(),
+            command: fake(&words),
+            directory: Some(base.display().to_string()),
+            runtime_directory: None,
+            access: Access::Develop,
+            scratch_command: Vec::new(),
+        },
+    };
+    client.call(other).sure();
     let reply = client.call(Command::Connect { name: "dev".into() }).sure();
     assert!(matches!(
         reply,
@@ -209,6 +220,40 @@ fn serve(
     })
 }
 
+/// Calls a tool and gives the structured answer.
+fn call(
+    address: &str,
+    token: &str,
+    tool: &str,
+    arguments: &serde_json::Value,
+) -> serde_json::Value {
+    use std::io::Read as _;
+    let body = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": tool, "arguments": arguments },
+    })
+    .to_string();
+    let host = address
+        .trim_start_matches("http://")
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
+         Authorization: Bearer {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = TcpStream::connect(&host).sure();
+    stream.set_read_timeout(Some(WAIT)).sure();
+    stream.write_all(request.as_bytes()).sure();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).sure();
+    let (_, text) = answer.split_once("\r\n\r\n").sure();
+    let message: serde_json::Value = serde_json::from_str(text).sure();
+    message["result"]["structuredContent"].clone()
+}
+
 /// Sends a call of a tool and hangs up at once.
 fn call_and_leave(address: &str, token: &str, tool: &str, arguments: &serde_json::Value) {
     let body = json!({
@@ -233,7 +278,7 @@ fn call_and_leave(address: &str, token: &str, tool: &str, arguments: &serde_json
 
 #[gpui_kit::test]
 fn the_server_is_turned_off_during_a_program_only_after_a_question(cx: &mut TestAppContext) {
-    let (handle, shell) = open(cx, "turn-off", "database");
+    let (handle, shell) = open(cx, "turn-off", "database,programs");
     let (address, token) = serve(cx, handle, &shell);
     let program = json!({ "abl": "MESSAGE \"hi\".", "confirm": "dev" });
     call_and_leave(&address, &token, "run_abl", &program);
@@ -280,7 +325,7 @@ fn the_server_is_turned_off_during_a_program_only_after_a_question(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_person_can_stop_what_an_assistant_runs(cx: &mut TestAppContext) {
-    let (handle, shell) = open(cx, "stop", "database");
+    let (handle, shell) = open(cx, "stop", "database,programs");
     let (address, token) = serve(cx, handle, &shell);
     let program = json!({ "abl": "MESSAGE \"hi\".", "confirm": "dev" });
     call_and_leave(&address, &token, "run_abl", &program);
@@ -301,4 +346,31 @@ fn a_person_can_stop_what_an_assistant_runs(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(label(window, "status-mcp"), "MCP on");
     });
+}
+
+#[gpui_kit::test]
+fn an_assistant_uses_only_the_develop_connections_that_the_person_connected(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell) = open(cx, "develop", "database");
+    let (address, token) = serve(cx, handle, &shell);
+    let refused = call(&address, &token, "connect", &json!({ "name": "other" }));
+    assert_eq!(refused["error"], "not_allowed", "{refused}");
+    let connected = call(&address, &token, "connect", &json!({ "name": "dev" }));
+    assert_eq!(connected["result"]["state"], "connected", "{connected}");
+    let client = cx.update(|cx| shell.read(cx).session().read(cx).client().clone());
+    client
+        .call(Command::Connect {
+            name: "other".into(),
+        })
+        .sure();
+    let started = Instant::now();
+    loop {
+        let answer = call(&address, &token, "connect", &json!({ "name": "other" }));
+        if answer["result"]["state"] == "connected" {
+            break;
+        }
+        assert!(started.elapsed() < WAIT, "{answer}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

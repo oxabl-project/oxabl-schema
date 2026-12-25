@@ -18,7 +18,9 @@ use oxabl_schema_api::{
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, RealWorld};
 use oxabl_schema_link::AblDialer;
 use oxabl_schema_mcp::bridge::{self, BridgeOptions};
-use oxabl_schema_mcp::{DEFAULT_PORT, FOLDERS_MAX, Permissions, Server, ServerOptions, token};
+use oxabl_schema_mcp::{
+    DEFAULT_PORT, Develop, FOLDERS_MAX, Permissions, Server, ServerOptions, token,
+};
 use oxabl_schema_store::{FileShelf, Limits};
 use serde::Serialize;
 
@@ -42,7 +44,8 @@ const MEMORY_PROJECT: &str = "schema.oxs";
 pub const USAGE: &str = "\
 Usage:
   oxabl-schema [FILE]                 Open the window. FILE is a project (.oxs) or a .df file.
-  oxabl-schema serve [FILE] [--port N] [--allow edit,database,rows] [--allow-folder DIR]... [--force]
+  oxabl-schema serve [FILE] [--port N] [--allow edit,database,rows,programs] [--allow-folder DIR]...
+                    [--connection NAME]... [--force]
                                       Run the MCP server with no window.
   oxabl-schema mcp-stdio [--url URL]  Connect an MCP client that speaks stdio to the app.
   oxabl-schema summary FILE           Count the tables, fields and indexes.
@@ -120,8 +123,9 @@ fn one_shot(command: &str, args: &Arguments) -> Result<u8, String> {
 }
 
 fn parse(raw: &[OsString]) -> Result<Arguments, String> {
-    const VALUED: [&str; 14] = [
+    const VALUED: [&str; 15] = [
         "--allow-folder",
+        "--connection",
         "--where",
         "--fields",
         "--index",
@@ -264,7 +268,8 @@ fn print_json(value: &impl Serialize) -> Result<(), String> {
 fn serve(args: &Arguments) -> Result<u8, String> {
     if args.positional.len() > 1 {
         return Err(
-            "Usage: oxabl-schema serve [FILE] [--port N] [--allow LIST] [--allow-folder DIR]"
+            "Usage: oxabl-schema serve [FILE] [--port N] [--allow LIST] [--allow-folder DIR] \
+             [--connection NAME]"
                 .into(),
         );
     }
@@ -291,6 +296,8 @@ fn serve(args: &Arguments) -> Result<u8, String> {
     let server = Server::start(client, options)
         .map_err(|error| format!("The server did not start on port {port}: {error}"))?;
     server.set_folders(folders.clone());
+    let develop: Vec<String> = args.all("--connection").map(str::to_string).collect();
+    server.set_develop(Develop::new(&develop));
     let mut out = std::io::stdout();
     let mut notice = format!(
         "MCP server: {}\nToken file: {}\nAllowed: {permissions}\n",
@@ -299,6 +306,9 @@ fn serve(args: &Arguments) -> Result<u8, String> {
     );
     for folder in &folders {
         notice.push_str(&format!("Folder: {}\n", folder.display()));
+    }
+    for name in &develop {
+        notice.push_str(&format!("Develop connection: {name}\n"));
     }
     out.write_all(notice.as_bytes())
         .and_then(|()| out.flush())

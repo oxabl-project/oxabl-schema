@@ -12,7 +12,7 @@ use crate::http::{
 };
 use crate::protocol::{self, Call, Running};
 use crate::scope::{Disk, RealDisk};
-use crate::{CONNECTIONS_MAX, Permissions, Server, ServerOptions, token};
+use crate::{CONNECTIONS_MAX, Develop, Permissions, Server, ServerOptions, token};
 
 /// The most requests on one kept connection.
 const REQUESTS_PER_CONNECTION_MAX: usize = 10_000;
@@ -24,6 +24,7 @@ pub struct Shared {
     token: Mutex<String>,
     permissions: Mutex<Permissions>,
     folders: Mutex<Vec<PathBuf>>,
+    develop: Mutex<Develop>,
     active: AtomicUsize,
     port: u16,
     disk: Box<dyn Disk>,
@@ -58,6 +59,14 @@ impl Shared {
     pub fn set_folders(&self, folders: Vec<PathBuf>) {
         *lock(&self.folders) = folders;
     }
+
+    pub fn develop(&self) -> Develop {
+        lock(&self.develop).clone()
+    }
+
+    pub fn set_develop(&self, develop: Develop) {
+        *lock(&self.develop) = develop;
+    }
 }
 
 pub fn shared(client: Client, options: ServerOptions, port: u16) -> std::io::Result<Shared> {
@@ -73,6 +82,7 @@ pub fn shared(client: Client, options: ServerOptions, port: u16) -> std::io::Res
         token: Mutex::new(options.token),
         permissions: Mutex::new(options.permissions),
         folders: Mutex::new(Vec::new()),
+        develop: Mutex::new(Develop::default()),
         active: AtomicUsize::new(0),
         port,
         disk: Box::new(RealDisk),
@@ -186,6 +196,7 @@ fn serve(shared: &Shared, mut connection: Connection) {
             client: &shared.client,
             permissions: shared.permissions(),
             folders: shared.folders(),
+            develop: shared.develop(),
             stop: &shared.stop,
             gone: &|| connection.client_gone(),
             head: &head,
@@ -236,6 +247,7 @@ fn answer_whole(shared: &Shared, bytes: &[u8]) -> Result<Option<Response>, ReadE
         client: &shared.client,
         permissions: shared.permissions(),
         folders: shared.folders(),
+        develop: shared.develop(),
         stop: &shared.stop,
         gone: &|| false,
         head: &head,
@@ -259,6 +271,7 @@ pub fn answer_message(shared: &Shared, body: &[u8]) -> Option<Vec<u8>> {
         client: &shared.client,
         permissions: shared.permissions(),
         folders: shared.folders(),
+        develop: shared.develop(),
         stop: &shared.stop,
         gone: &|| false,
         head: &head,
