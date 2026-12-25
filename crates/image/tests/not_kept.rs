@@ -128,3 +128,17 @@ fn a_delta_that_sets_an_attribute_the_image_lacks_is_listed_too() {
         ("CAN-READ", ["Alpha".to_owned()].as_slice())
     );
 }
+
+#[test]
+fn a_text_of_any_size_that_loads_is_checked() {
+    let long = "x".repeat(65 * 1024 * 1024);
+    let text = table(
+        "Alpha",
+        &format!("  DESCRIPTION \"{long}\"\n  CAN-WRITE \"admin\"\n"),
+        "",
+    );
+    assert_eq!(
+        listed(&text),
+        vec![(ObjectKind::Table, "CAN-WRITE".to_owned(), 1)]
+    );
+}

@@ -4,13 +4,10 @@ use oxabl_schema::{
     Attribute, DfTree, Directive, ObjectKind, Verb, attribute_keywords, parse_df_tree,
 };
 
-use crate::{FILE, attribute};
+use crate::{DF_BYTES_MAX, FILE, attribute};
 
 /// The most object names that one [`NotKept`] holds.
 pub const NAMES_SHOWN_MAX: usize = 3;
-
-/// The most bytes of a `.df` text that [`NotKept`] is worked out for. A larger text has none.
-const TEXT_BYTES_MAX: usize = 64 * 1024 * 1024;
 
 /// An attribute that a load read in the text of a `.df` and did not keep.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +29,7 @@ type Key = (ObjectKind, String, String);
 /// An attribute is kept when the text of its object in `kept` has its keyword. The value that
 /// a database holds when none is set, `"*"` for a `CAN-` attribute, is not counted.
 pub(crate) fn not_kept(text: &str, kept: &str) -> Vec<NotKept> {
-    if text.len() > TEXT_BYTES_MAX || kept.len() > TEXT_BYTES_MAX {
+    if text.len() > DF_BYTES_MAX {
         return Vec::new();
     }
     let source = parse_df_tree(text, FILE);
