@@ -69,7 +69,10 @@ impl Disk for RealDisk {
     }
 
     fn kind(&self, path: &Path) -> Option<Kind> {
-        let metadata = std::fs::metadata(path).ok()?;
+        let Ok(metadata) = std::fs::metadata(path) else {
+            // A link that leads nowhere is there: a write through it lands where it points.
+            return std::fs::symlink_metadata(path).ok().map(|_| Kind::Other);
+        };
         Some(if metadata.is_file() {
             Kind::File
         } else if metadata.is_dir() {
@@ -533,7 +536,7 @@ impl Scope<'_> {
         let names = self
             .disk
             .names(real, BUNDLE_NAMES.len())
-            .unwrap_or_default();
+            .map_err(|_| format!("{given} is a folder that cannot be read."))?;
         let known = names.len() <= BUNDLE_NAMES.len()
             && names
                 .iter()

@@ -430,6 +430,32 @@ fn a_link_to_a_hidden_file_is_refused() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_that_leads_nowhere_and_a_folder_that_cannot_be_read_are_refused() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let rig = shop(ALL);
+    let outside = elsewhere(&rig);
+    symlink(outside.join("new.df"), rig.folder.join("nowhere.df")).must("a link");
+    refused(&rig, "export_df", &json!({ "path": "nowhere.df" }));
+    assert!(!outside.join("new.df").exists());
+
+    let closed = rig.folder.join("closed");
+    std::fs::create_dir_all(&closed).must("a folder");
+    std::fs::write(closed.join("notes.txt"), "mine").must("a file");
+    let mode = |bits| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(bits));
+    mode(0o300).must("a folder that nobody lists");
+    let plan = json!({ "from": "empty", "to": "head", "directory": "closed" });
+    let answer = rig.fails("export_plan", &plan);
+    mode(0o700).must("a folder that opens again");
+    assert_eq!(
+        answer["message"],
+        "closed is a folder that cannot be read."
+    );
+    assert!(!closed.join("up.df").exists());
+    std::fs::remove_dir_all(&outside).ok();
+}
+
 #[test]
 fn each_tool_writes_and_reads_only_its_own_kind_of_file() {
     let rig = shop(ALL);
