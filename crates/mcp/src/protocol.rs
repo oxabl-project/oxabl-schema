@@ -15,7 +15,7 @@ use crate::{Permissions, base64, catalog, tools};
 pub const MODERN_VERSIONS: [&str; 1] = ["2026-07-28"];
 
 /// The versions of the protocol that start with `initialize`, newest first.
-pub const LEGACY_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+pub const LEGACY_VERSIONS: [&str; 2] = ["2025-11-25", "2025-06-18"];
 
 /// The longest time that one command may take, but one that changes a database.
 pub const COMMAND_TIME_MAX: Duration = Duration::from_secs(60 * 60);
