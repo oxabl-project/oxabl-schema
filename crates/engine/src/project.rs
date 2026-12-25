@@ -39,7 +39,7 @@ impl SchemaSide {
         self.work = None;
         let mut store = self.shelf.create(Path::new(path)).map_err(storage)?;
         let committed = match &first {
-            Some((df, image)) => {
+            Some((df, (image, _))) => {
                 let (created_ms, author) = {
                     let world = self.shared.world();
                     (world.now_ms(), world.author())
@@ -57,7 +57,10 @@ impl SchemaSide {
         };
         let read = committed.and_then(|()| read_work(&mut *store));
         match read {
-            Ok(work) => Ok(self.start(path, store, work, events)),
+            Ok(work) => {
+                self.notes.loaded = first.and_then(|(_, (_, note))| note);
+                Ok(self.start(path, store, work, events))
+            }
             Err(error) => {
                 let failure = storage(error);
                 match self.shelf.discard(Path::new(path), store) {
@@ -77,6 +80,7 @@ impl SchemaSide {
         self.work = None;
         let mut store = self.shelf.open(Path::new(path)).map_err(storage)?;
         let work = read_work(&mut *store).map_err(storage)?;
+        self.notes.loaded = None;
         Ok(self.start(path, store, work, events))
     }
 
@@ -111,6 +115,7 @@ impl SchemaSide {
         }
         self.leave(events)?;
         self.work = None;
+        self.notes.loaded = None;
         self.caches.history = None;
         self.changed(events);
         Ok(Reply::Done)
@@ -138,6 +143,7 @@ impl SchemaSide {
             revision,
             save_failed: self.saving.failed.clone(),
             repaired: self.saving.repaired.clone(),
+            not_kept: self.notes.loaded.clone(),
         })
     }
 

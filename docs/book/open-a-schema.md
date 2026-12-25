@@ -40,6 +40,10 @@ With a project open, drop a `.df` file on the window, or choose **New project fr
 
 Nothing is lost: `Ctrl+Z` brings the old working copy back. See [Edit](edit.md).
 
+## What the app does not keep
+
+The app does not keep the `CAN-` attributes, `LABEL-SA` and `VALMSG-SA` of a table, or the `BUFFER-POOL` of an index. When a file or a database has them, the app says which, in the window, on the error stream of the command line and in the answer to an assistant, and an export leaves them out. A migration does not touch them in the database, but a table that it drops and adds again comes back without them.
+
 ## Export a .df file
 
 Open **Versions**, pick a version and choose **Export .df**. The app writes the file in the code page that the schema came with. See [Versions and tags](versions.md).

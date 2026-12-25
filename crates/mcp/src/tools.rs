@@ -815,7 +815,7 @@ const EDIT_TOOLS: [Tool; 17] = [
     ),
 ];
 
-const DATABASE_TOOLS: [Tool; 10] = [
+const DATABASE_TOOLS: [Tool; 11] = [
     needs(
         reads(
             tool(
@@ -897,6 +897,7 @@ const DATABASE_TOOLS: [Tool; 10] = [
                 Ok(Command::SimulateMigration {
                     version: args.version_id("version")?,
                     run_scripts: false,
+                    scripts: None,
                 })
             },
         ),
@@ -923,6 +924,26 @@ const DATABASE_TOOLS: [Tool; 10] = [
             },
         ),
         Switch::Database,
+        Effect::Destructive,
+    )),
+    database_text(needs(
+        reads(
+            tool(
+                "end_apply",
+                "End a stopped apply",
+                "Ends a migration that stopped in the connected database, and records the \
+                 database at the version as it is now. Without the right confirm, it is refused \
+                 and says what differs from the version. Needs a Develop connection.",
+            ),
+            &[VERSION_NUMBER, CONFIRM],
+            |args| {
+                Ok(Command::EndApply {
+                    version: args.version_id("version")?,
+                    confirm: args.text("confirm")?,
+                })
+            },
+        ),
+        Switch::EditAndDatabase,
         Effect::Destructive,
     )),
     database_text(needs(
@@ -1080,6 +1101,7 @@ fn tool_of(command: &Command) -> Option<&'static str> {
         Command::ExportMigration { .. } => "export_migration",
         Command::SimulateMigration { .. } => "simulate_migration",
         Command::ApplyMigration { .. } => "apply_migration",
+        Command::EndApply { .. } => "end_apply",
         Command::Applied => "applied_migrations",
         Command::Findings => "findings",
         Command::Fix { .. } => "fix_finding",

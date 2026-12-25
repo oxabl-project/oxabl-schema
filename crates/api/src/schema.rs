@@ -157,6 +157,10 @@ pub struct SchemaChanges {
     /// accept as a rename.
     #[serde(default)]
     pub likely_renames: Vec<RenameHint>,
+    /// What a `.df` file of the comparison did not keep, as one sentence. A
+    /// difference in it is not among the changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_kept: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

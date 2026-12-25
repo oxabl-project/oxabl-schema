@@ -124,11 +124,15 @@ pub enum Command {
     /// Runs a migration in a database that the app makes and removes.
     /// Scripts are programs that run on this computer: unless
     /// `run_scripts` is set, a migration with scripts that the app did not
-    /// write is refused, and the refusal names them. Only a person sets it.
+    /// write is refused, and the refusal names them. Only a person sets it,
+    /// with `scripts` set to the [`Failure::consent`] of that refusal: the
+    /// scripts run only while they are the ones that it named.
     SimulateMigration {
         version: VersionId,
         #[serde(default)]
         run_scripts: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scripts: Option<String>,
     },
     /// Loads a migration into the connected database. `confirm` is its name.
     /// When a script started and the app stopped before it ended, the apply
@@ -139,6 +143,13 @@ pub enum Command {
         confirm: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         script_ran: Option<bool>,
+    },
+    /// Ends a migration that stopped in the connected database, and records
+    /// the database at `version` as it is now. Refused, with what differs
+    /// from `version`, until `confirm` is the name of the connection.
+    EndApply {
+        version: VersionId,
+        confirm: String,
     },
     /// What migrations did to the databases of the saved connections.
     Applied,
@@ -232,6 +243,10 @@ pub enum FailureKind {
 pub struct Failure {
     pub kind: FailureKind,
     pub message: String,
+    /// What a client sends back when a person agrees to what the refusal
+    /// asks, such as the digest of the scripts that it named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent: Option<String>,
 }
 
 /// What every client hears when something changed.
@@ -260,7 +275,14 @@ impl Failure {
         Failure {
             kind,
             message: message.into(),
+            consent: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_consent(mut self, consent: impl Into<String>) -> Self {
+        self.consent = Some(consent.into());
+        self
     }
 }
 

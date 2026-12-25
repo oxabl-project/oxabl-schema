@@ -423,6 +423,7 @@ dependencies = [
 name = "oxabl_schema_link"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
  "oxabl_schema_api",
  "oxabl_sys",
  "rustix",

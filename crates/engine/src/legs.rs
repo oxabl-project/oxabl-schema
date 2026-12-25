@@ -54,6 +54,14 @@ impl SchemaSide {
         ))
     }
 
+    /// Whether `later` is `earlier` or a version after it.
+    pub fn reaches(&self, earlier: Option<VersionId>, later: Option<VersionId>) -> bool {
+        match later {
+            None => earlier.is_none(),
+            Some(later) => matches!(self.chain(earlier, later), Ok(Some(_))),
+        }
+    }
+
     /// The migration of each version from `from` to `to`, and why they must
     /// not run, if they must not.
     pub fn legs(

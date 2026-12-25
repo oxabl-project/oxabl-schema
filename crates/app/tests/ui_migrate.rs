@@ -200,13 +200,18 @@ impl Ui {
 }
 
 fn open(cx: &mut TestAppContext) -> Ui {
+    open_named(cx, "shop")
+}
+
+/// Opens the shop with a folder of its own for the test `test`.
+fn open_named(cx: &mut TestAppContext, test: &str) -> Ui {
     let start = vec![
         "--df".into(),
         fixture("shop.df"),
         "--rows".into(),
         fixture("shop.rows"),
     ];
-    open_with(cx, &fixture("shop.df"), start, "shop")
+    open_with(cx, &fixture("shop.df"), start, test)
 }
 
 /// Opens a project made from the `.df` file at `df`, whose fake database
@@ -424,5 +429,104 @@ fn i_did_it(ui: &Ui, cx: &mut TestAppContext) {
         window.click("apply-ok", cx);
     });
     ui.summary(cx, "Applied. The database is at this version.");
+    ui.database(cx, "dev is at version 2");
+}
+
+/// The answer to "did the script run" goes to the database whose name the
+/// person typed, never to the one connected later.
+#[gpui_kit::test]
+fn the_question_of_a_script_goes_away_with_its_connection(cx: &mut TestAppContext) {
+    let ui = open_named(cx, "question");
+    let second = version_with(&ui, "Color", Some("CREATE Item ItemNum=99 Name=Zed"));
+    ui.connect(cx, Some("crash@RUN"));
+    ui.act(cx, |window, cx| window.clear_notifications(cx));
+    ui.show(cx, second);
+    ui.apply(cx);
+    ui.summary(cx, "A step failed.");
+    ui.connect(cx, None);
+    ui.apply(cx);
+    ui.wait(cx, "the question of the script", |window, _| {
+        window.try_find("run-again").is_some()
+    });
+
+    let connection = Connection {
+        name: "prod".into(),
+        command: fake(&[
+            "--df".into(),
+            fixture("shop.df"),
+            "--rows".into(),
+            fixture("shop.rows"),
+            "-p".into(),
+            "{program}".into(),
+        ]),
+        directory: Some(folder("prod")),
+        runtime_directory: None,
+        access: Access::Develop,
+        scratch_command: Vec::new(),
+    };
+    ui.call(Command::SaveConnection { connection });
+    ui.call(Command::Connect {
+        name: "prod".into(),
+    });
+    ui.wait(cx, "the question to go", |window, _| {
+        window.try_find("run-again").is_none() && window.try_find("run-it-ran").is_none()
+    });
+    let Reply::Applied(records) = ui.call(Command::Applied) else {
+        panic!("the records")
+    };
+    assert!(
+        records.iter().all(|record| record.connection == "dev"),
+        "{records:?}"
+    );
+}
+
+/// An apply that cannot go on ends after the person sees what differs and
+/// types the name.
+#[gpui_kit::test]
+fn a_stopped_apply_ends_as_it_is(cx: &mut TestAppContext) {
+    let ui = open_named(cx, "end");
+    let second = version_with(&ui, "Weight", None);
+    ui.connect(cx, Some("slow@LOAD"));
+    ui.act(cx, |window, cx| window.clear_notifications(cx));
+    ui.show(cx, second);
+    ui.apply(cx);
+    ui.wait(cx, "the running step", |window, _| {
+        Ui::label(window, "run-current").starts_with("Running Load the pre-deploy section")
+    });
+    ui.act(cx, |window, cx| window.click("run-stop", cx));
+    ui.wait(cx, "the question of the stop", |window, _| {
+        window.try_find("apply-stop").is_some()
+    });
+    ui.act(cx, |window, cx| window.click("apply-stop", cx));
+    ui.database(
+        cx,
+        "dev stopped in version 2 at Load the pre-deploy section",
+    );
+
+    let state = PathBuf::from(&ui.directory).join("state");
+    std::fs::create_dir_all(&state).unwrap_or_else(|e| panic!("the state: {e}"));
+    let shop = std::fs::read_to_string(fixture("shop.df")).unwrap_or_else(|e| panic!("{e}"));
+    let junk = "ADD TABLE \"Junk\"\n  DUMP-NAME \"junk\"\n\nADD FIELD \"j\" OF \"Junk\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  POSITION 2\n  ORDER 10\n\n";
+    std::fs::write(state.join("fake.df"), format!("{junk}{shop}"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(state.join("fake.rows"), "").unwrap_or_else(|e| panic!("{e}"));
+    ui.connect(cx, None);
+    ui.apply(cx);
+    ui.wait(cx, "End it as it is", |window, _| {
+        window.try_find("apply-end").is_some()
+    });
+    ui.act(cx, |window, cx| window.click("apply-end", cx));
+    ui.wait(cx, "what differs", |window, _| {
+        Ui::label(window, "run-refused").contains("Junk") && window.try_find("end-type").is_some()
+    });
+    ui.act(cx, |window, cx| window.click("end-type", cx));
+    ui.wait(cx, "the end dialog", |window, _| {
+        window.try_find("end-confirm").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        window.click("end-confirm", cx);
+        window.input("dev", cx);
+        window.click("end-ok", cx);
+    });
     ui.database(cx, "dev is at version 2");
 }

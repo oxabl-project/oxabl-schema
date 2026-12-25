@@ -18,7 +18,7 @@ Here you see what changed between two schemas, decide which changes are renames,
 - An empty database.
 - A `.df` file.
 
-The swap button between them switches the sides. The comparison runs again on its own when the project changes.
+A file that holds [attributes the app does not keep](open-a-schema.md#what-the-app-does-not-keep) says so above the list, and a difference in those is not shown. The swap button between them switches the sides. The comparison runs again on its own when the project changes.
 
 ## Read the result
 

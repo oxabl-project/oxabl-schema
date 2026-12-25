@@ -1,8 +1,30 @@
 use oxabl_schema::{DfEdit, ObjectRef, Verb, parse_df_tree};
 use oxabl_schema_api::{Edit, Event, Failure, FailureKind, ObjectKind, ObjectName, Origin, Reply};
-use oxabl_schema_image::Image;
+use oxabl_schema_image::{Image, not_kept_sentence};
 
 use crate::schema::{Answer, Miss, SchemaSide};
+
+/// What the loads of schemas did not keep, as sentences.
+#[derive(Default)]
+pub struct Notes {
+    /// The latest load into the working copy that left something out.
+    pub loaded: Option<String>,
+    /// The schema of the database, while a command that needs it runs.
+    pub database: Option<String>,
+    /// The `.df` files that the running comparison read.
+    pub file: Option<String>,
+}
+
+impl Notes {
+    pub fn add_file(&mut self, note: Option<String>) {
+        if let Some(note) = note {
+            self.file = Some(match self.file.take() {
+                Some(first) => format!("{first} {note}"),
+                None => note,
+            });
+        }
+    }
+}
 
 /// The most edits of one command.
 pub const EDITS_MAX: usize = 1_000;
@@ -39,6 +61,15 @@ fn add(image: &Image, df: &str) -> Result<Image, Failure> {
         Some(problem) => Err(invalid(problem)),
         None => Ok(loaded.image),
     }
+}
+
+/// What the image of a text of `ADD` directives alone does not keep of it.
+fn added_note(df: &str) -> Option<String> {
+    let loaded = Image::from_df(df).ok()?;
+    if !loaded.problems.is_empty() {
+        return None;
+    }
+    not_kept_sentence(&loaded.image.not_kept(df))
 }
 
 /// The image after one edit.
@@ -130,10 +161,15 @@ impl SchemaSide {
             return Err(invalid(format!("Send from 1 to {EDITS_MAX} edits.")).into());
         }
         let mut image = self.work()?.draft.clone();
+        let mut note = None;
         for edit in edits {
             image = apply(&image, edit)?;
+            if let Edit::Add { df } = edit {
+                note = added_note(df).or(note);
+            }
         }
         self.replace_draft(image, Origin::Edit, events)?;
+        self.notes.loaded = note.or(self.notes.loaded.take());
         Ok(Reply::Done)
     }
 
@@ -178,14 +214,21 @@ impl SchemaSide {
         } else {
             Image::default()
         };
+        let delta = is_delta(&text);
         let loaded = base
             .apply_df(&text)
             .map_err(|error| invalid(error.to_string()))?;
         if let Some(problem) = loaded.problems.into_iter().next() {
             return Err(invalid(format!("The file has an error: {problem}")).into());
         }
+        let note = not_kept_sentence(&loaded.image.not_kept(&text));
         self.replace_draft(loaded.image, Origin::File(path.to_string()), events)?;
-        Ok(Reply::Done)
+        self.notes.loaded = if delta {
+            note.or(self.notes.loaded.take())
+        } else {
+            note
+        };
+        Ok(Reply::Project(self.project()))
     }
 
     pub fn import_database(&mut self, events: &mut Vec<Event>) -> Answer {
@@ -198,7 +241,8 @@ impl SchemaSide {
             .connected()
             .map_or_else(String::new, |connected| connected.connection.name);
         self.replace_draft(image, Origin::Database(name), events)?;
-        Ok(Reply::Done)
+        self.notes.loaded = self.notes.database.take();
+        Ok(Reply::Project(self.project()))
     }
 
     pub fn fix(&mut self, code: &str, object: &ObjectName, events: &mut Vec<Event>) -> Answer {

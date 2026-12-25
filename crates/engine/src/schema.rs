@@ -7,7 +7,7 @@ use oxabl_schema_advise::Reading;
 use oxabl_schema_api::{
     Command, Event, Failure, FailureKind, Finding, Origin, Reply, Telemetry, VersionId, VersionRef,
 };
-use oxabl_schema_image::{Digest, Image};
+use oxabl_schema_image::{Digest, Image, not_kept_sentence};
 use oxabl_schema_link::Cancel;
 use oxabl_schema_store::{Shelf, Store, StoreError};
 
@@ -87,6 +87,7 @@ pub struct SchemaSide {
     /// The schema of the database, while a command that needs it runs.
     pub database: Option<Image>,
     pub saving: crate::project::Saving,
+    pub notes: crate::edits::Notes,
 }
 
 pub fn storage(error: StoreError) -> Failure {
@@ -133,6 +134,7 @@ impl SchemaSide {
             caches: Caches::default(),
             database: None,
             saving: crate::project::Saving::default(),
+            notes: crate::edits::Notes::default(),
         }
     }
 
@@ -145,10 +147,13 @@ impl SchemaSide {
                 let answer = self.command(&command, events);
                 (command, answer)
             }
-            SchemaJob::WithDatabase(command, image) => {
-                self.database = Some(*image);
+            SchemaJob::WithDatabase(command, dumped) => {
+                let (image, note) = *dumped;
+                self.database = Some(image);
+                self.notes.database = note;
                 let answer = self.command(&command, events);
                 self.database = None;
+                self.notes.database = None;
                 (command, answer)
             }
             SchemaJob::Measured(telemetry) => {
@@ -224,12 +229,14 @@ impl SchemaSide {
             Command::SimulateMigration {
                 version,
                 run_scripts,
-            } => self.simulate(*version, *run_scripts),
+                scripts,
+            } => self.simulate(*version, run_scripts.then_some(scripts.as_deref())),
             Command::ApplyMigration {
                 version,
                 confirm,
                 script_ran,
             } => self.apply(*version, confirm, *script_ran),
+            Command::EndApply { version, confirm } => self.end_apply(*version, confirm),
             Command::Findings => Ok(Reply::Findings(self.findings()?.to_vec())),
             Command::Fix { code, object } => self.fix(code, object, events),
             Command::Forecasts => self.forecasts(),
@@ -278,7 +285,11 @@ impl SchemaSide {
                 Ok(self.version_image(id)?)
             }
             VersionRef::Database => self.database.clone().ok_or(Miss::Database),
-            VersionRef::File(path) => Ok(self.read_df(path)?),
+            VersionRef::File(path) => {
+                let (image, note) = self.read_df(path)?;
+                self.notes.add_file(note);
+                Ok(image)
+            }
         }
     }
 
@@ -308,14 +319,16 @@ impl SchemaSide {
         Ok(image)
     }
 
-    /// Reads a whole `.df` file. A file that the app cannot read whole is
-    /// refused, so that no object is left out without a word.
-    pub fn read_df(&self, path: &str) -> Result<Image, Failure> {
+    /// Reads a whole `.df` file, and says what the image does not keep of it. A
+    /// file that the app cannot read whole is refused, so that no object is left
+    /// out without a word.
+    pub fn read_df(&self, path: &str) -> Result<(Image, Option<String>), Failure> {
         let text = self.read_text(path)?;
         let loaded = Image::from_df(&text)
             .map_err(|error| Failure::new(FailureKind::Invalid, error.to_string()))?;
         if loaded.problems.is_empty() {
-            return Ok(loaded.image);
+            let note = not_kept_sentence(&loaded.image.not_kept(&text));
+            return Ok((loaded.image, note));
         }
         let shown: Vec<&str> = loaded
             .problems

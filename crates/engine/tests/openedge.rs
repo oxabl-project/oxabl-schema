@@ -15,8 +15,8 @@ use std::process::Command as Process;
 
 use common::Must;
 use oxabl_schema_api::{
-    Access, Command, Connection, ConnectionState, Edit, MigrationScript, Reply, RowQuery,
-    ScriptPhase, Simulation, VersionId,
+    Access, Command, Connection, ConnectionState, Edit, MigrationScript, ObjectKind, ObjectName,
+    Reply, RowQuery, ScriptPhase, Simulation, VersionId,
 };
 use oxabl_schema_engine::synthetic::MemoryWorld;
 use oxabl_schema_engine::{Client, MemoryShelf, Parts};
@@ -146,6 +146,22 @@ fn apply(client: &Client, version: VersionId) -> Simulation {
     simulation(call(client, apply_command(version)))
 }
 
+/// Simulates `version`, and lets its scripts run as a person does.
+fn simulate_agreed(client: &Client, version: VersionId) -> Simulation {
+    let asked = Command::SimulateMigration {
+        version,
+        run_scripts: false,
+        scripts: None,
+    };
+    let consent = client.call(asked).err().and_then(|failure| failure.consent);
+    let agreed = Command::SimulateMigration {
+        version,
+        run_scripts: true,
+        scripts: consent,
+    };
+    simulation(call(client, agreed))
+}
+
 fn measured(client: &Client) {
     call(client, Command::Measure);
     let rows = RowQuery {
@@ -228,13 +244,7 @@ fn a_migration_goes_through_a_test_database_into_openedge() {
     assert!(ran.passed, "{}", ran.output);
     measured(&client);
     let second = second_version(&client);
-    let simulated = simulation(call(
-        &client,
-        Command::SimulateMigration {
-            version: second,
-            run_scripts: true,
-        },
-    ));
+    let simulated = simulate_agreed(&client, second);
     assert!(simulated.passed);
     assert!(apply(&client, second).passed);
     let again = client.call(apply_command(second));
@@ -254,5 +264,177 @@ fn a_migration_goes_through_a_test_database_into_openedge() {
     assert_eq!(values[0].as_deref(), Some("M"));
     assert_eq!(values[19].as_deref(), Some("L"));
     drop(client);
+    place.stop();
+}
+
+/// A served database with `schema` applied as the first version of a project.
+fn shop_on_openedge(place: &Place, schema: String) -> Client {
+    place.start();
+    let client = Client::start(Parts {
+        world: Box::new(MemoryWorld::new()),
+        shelf: Box::new(MemoryShelf::new()),
+        dialer: Box::new(AblDialer::new()),
+    });
+    let create = Command::CreateProject {
+        path: "shop.oxs".into(),
+        df: None,
+    };
+    call(&client, create);
+    let first = commit(&client, schema, "The shop");
+    let connection = place.connection();
+    call(&client, Command::SaveConnection { connection });
+    let connect = Command::Connect {
+        name: "openedge".into(),
+    };
+    call(&client, connect);
+    assert!(apply(&client, first).passed);
+    client
+}
+
+/// A table with a field and an index, as the window makes them: no area.
+const NOTE: &str = "ADD TABLE \"Note\"\n  DUMP-NAME \"note\"\n\nADD FIELD \"NoteNum\" OF \"Note\" AS integer\n  FORMAT \"->,>>>,>>9\"\n  INITIAL \"0\"\n  ORDER 10\n\nADD INDEX \"NoteNum\" ON \"Note\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"NoteNum\" ASCENDING\n\n";
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_table_made_with_no_area_ends_as_done() {
+    let mut place = place();
+    place.folder = format!("{}-area", place.folder);
+    let client = shop_on_openedge(&place, SCHEMA.to_string());
+    let note = commit(&client, NOTE.to_string(), "Notes");
+    assert!(apply(&client, note).passed);
+    let Reply::Applied(records) = call(&client, Command::Applied) else {
+        panic!("the records")
+    };
+    assert!(records.iter().all(|record| record.done), "{records:?}");
+    let size = second_version(&client);
+    assert!(apply(&client, size).passed);
+    drop(client);
+    place.stop();
+}
+
+/// A table whose trigger procedure is nowhere to be found.
+const LOG: &str = "ADD TABLE \"Log\"\n  DUMP-NAME \"log\"\n  TABLE-TRIGGER \"CREATE\" NO-OVERRIDE PROCEDURE \"oxs/nowhere.p\" CRC \"?\"\n\nADD FIELD \"LogNum\" OF \"Log\" AS integer\n  FORMAT \"->,>>>,>>9\"\n  INITIAL \"0\"\n  ORDER 10\n\n";
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn test_rows_fire_no_trigger() {
+    let mut place = place();
+    place.folder = format!("{}-trigger", place.folder);
+    let client = shop_on_openedge(&place, format!("{LOG}{SCHEMA}"));
+    let text = "ADD FIELD \"Body\" OF \"Log\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  ORDER 20\n\n";
+    let second = commit(&client, text.to_string(), "Log text");
+    let simulate = Command::SimulateMigration {
+        version: second,
+        run_scripts: false,
+        scripts: None,
+    };
+    let simulated = simulation(call(&client, simulate));
+    drop(client);
+    place.stop();
+    assert!(simulated.passed);
+}
+
+/// The words of a step's message from `/` on to the end of the file name.
+fn path_in(message: &str) -> String {
+    let at = message.find('/').unwrap_or(message.len());
+    message[at..]
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn export_step(simulation: &Simulation) -> String {
+    let step = simulation
+        .steps
+        .iter()
+        .find(|step| step.name.contains("export"))
+        .unwrap_or_else(|| panic!("an export step: {simulation:?}"));
+    assert!(step.passed, "{step:?}");
+    step.message.clone().unwrap_or_default()
+}
+
+/// A second export to the same file stops, and the first file stays.
+fn export_twice_fails(client: &Client, version: VersionId) {
+    let Reply::Migration(migration) = call(client, Command::Migration { version }) else {
+        panic!("a migration")
+    };
+    let export = migration.scripts.iter().find(|s| s.name.contains("export"));
+    let mut twice = export.cloned().unwrap_or_else(|| panic!("an export"));
+    twice.name = "export-twice".into();
+    twice.generated = false;
+    let save = |scripts: Vec<MigrationScript>| Command::SaveMigration {
+        version,
+        scripts,
+        renames: Vec::new(),
+    };
+    call(client, save(vec![twice]));
+    let simulated = simulate_agreed(client, version);
+    let failed = simulated.steps.iter().find(|step| !step.passed);
+    let message = failed.and_then(|step| step.message.clone());
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|m| m.contains("is there already")),
+        "{simulated:?}"
+    );
+    call(client, save(Vec::new()));
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn the_rows_of_a_dropped_table_stay_in_a_folder_of_the_person() {
+    let mut place = place();
+    place.folder = format!("{}-export", place.folder);
+    let client = shop_on_openedge(&place, format!("{NOTE}{SCHEMA}"));
+    let rows = "DEFINE VARIABLE i AS INTEGER NO-UNDO.\nDO i = 1 TO 5 TRANSACTION:\n    CREATE Note.\n    Note.NoteNum = i.\nEND.\n";
+    let run = Command::RunScript {
+        abl: rows.into(),
+        confirm: "openedge".into(),
+    };
+    call(&client, run);
+    let remove = Command::Edit {
+        edits: vec![Edit::Remove {
+            object: ObjectName {
+                kind: ObjectKind::Table,
+                table: None,
+                name: "Note".into(),
+            },
+        }],
+    };
+    call(&client, remove);
+    let commit_drop = Command::Commit {
+        message: "No notes".into(),
+        tag: None,
+    };
+    let Reply::Committed(dropped) = call(&client, commit_drop) else {
+        panic!("a version")
+    };
+    export_twice_fails(&client, dropped);
+    let simulated = simulate_agreed(&client, dropped);
+    assert!(simulated.passed);
+    place.shell(&format!("test ! -e '{}/note.d'", place.folder));
+    let applied = apply(&client, dropped);
+    assert!(applied.passed);
+    let message = export_step(&applied);
+    let file = path_in(&message);
+    println!("{message}");
+    assert!(
+        file.contains("/oxabl-schema/exports/openedge-"),
+        "{message}"
+    );
+    let folder = file
+        .rsplit_once('/')
+        .map(|(f, _)| f.to_string())
+        .unwrap_or_default();
+    let exports = folder
+        .rsplit_once('/')
+        .map(|(f, _)| f.to_string())
+        .unwrap_or_default();
+    place.shell(&format!(
+        "test $(wc -l < '{file}') = 5 && test $(stat -c %a '{exports}') = 700"
+    ));
+    drop(client);
+    place.shell(&format!("rm -r '{folder}'"));
     place.stop();
 }

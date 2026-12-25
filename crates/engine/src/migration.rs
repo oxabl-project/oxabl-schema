@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use oxabl_schema::{SchemaType, Table};
 use oxabl_schema_api::{
-    ASK_RUN_SCRIPTS, AppliedMigration, Event, Failure, FailureKind, Migration, MigrationScript,
-    RenameHint, Reply, VersionId, VersionRef,
+    ASK_RUN_SCRIPTS, Access, AppliedMigration, Event, Failure, FailureKind, Migration,
+    MigrationScript, RenameHint, Reply, SimulationStep, VersionId, VersionRef,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_migrate::{Side, bundle, plan};
@@ -223,23 +223,44 @@ impl SchemaSide {
         })
     }
 
-    pub fn simulate(&mut self, version: VersionId, run_scripts: bool) -> Answer {
+    /// Where a simulation of `version` starts: where the database is, or
+    /// the version before when the database is at `version` or after it.
+    fn simulated_from(&mut self, version: VersionId) -> Result<Option<VersionId>, Failure> {
         let previous = self.recorded()?.and_then(|(_, _, previous)| previous);
         let from = match previous {
             Some(record) if record.done && record.to != version => Some(record.to),
             Some(record) if !record.done && record.from != Some(version) => record.from,
-            _ => self.parent_version(version)?,
+            _ => return self.parent_version(version),
         };
+        if self.reaches(Some(version), from) {
+            return self.parent_version(version);
+        }
+        Ok(from)
+    }
+
+    /// Simulates `version`. `consent` is `Some` when a person lets the
+    /// scripts that the app did not write run: the digest of the ones they
+    /// were shown.
+    pub fn simulate(&mut self, version: VersionId, consent: Option<Option<&str>>) -> Answer {
+        let from = self.simulated_from(version)?;
         let (legs, problem) = self.legs(from, version)?;
         if legs.is_empty() {
             return Err(Failure::new(FailureKind::Invalid, "There is nothing to simulate.").into());
         }
         let foreign = self.foreign_scripts(&legs)?;
-        if !foreign.is_empty() && !run_scripts && self.shared.connected().is_some() {
-            return Err(refused(format!(
-                "{ASK_RUN_SCRIPTS}, as programs on this computer with your rights: {}. Read them, then choose to run them.",
-                names_text(&foreign)
-            )));
+        if !foreign.is_empty() {
+            let digest = scripts_digest(&foreign);
+            if consent.flatten() != Some(digest.as_str()) {
+                let names: Vec<String> = foreign.iter().map(|s| s.name.clone()).collect();
+                let failure = Failure::new(
+                    FailureKind::Refused,
+                    format!(
+                        "{ASK_RUN_SCRIPTS}, as programs on this computer with your rights: {}. Read them, then choose to run them.",
+                        names_text(&names)
+                    ),
+                );
+                return Err(Miss::Failure(failure.with_consent(digest)));
+            }
         }
         let rows = self.rows_script(&legs[0].from, &legs[legs.len() - 1].to);
         let run = Box::new(Run {
@@ -310,9 +331,55 @@ impl SchemaSide {
         Err(Miss::Step(Box::new(DatabaseJob::Apply(run))))
     }
 
+    /// Ends the migration that stopped in the connected database at
+    /// `version`, once the person typed the name of the connection.
+    pub fn end_apply(&mut self, version: VersionId, confirm: &str) -> Answer {
+        let (connection, store, previous) = self.recorded()?.ok_or_else(|| {
+            Failure::new(FailureKind::NotConnected, "Connect to a database first.")
+        })?;
+        let develop = self.shared.connected().map(|c| c.access) == Some(Access::Develop);
+        if !develop {
+            return Err(Failure::new(FailureKind::Refused, "This connection is read-only.").into());
+        }
+        let Some(mut record) = previous.filter(|r| !r.done && r.to == version) else {
+            return Err(refused(format!(
+                "Version {} did not stop in the database of {connection}.",
+                version.0
+            )));
+        };
+        let Some(live) = self.database.clone() else {
+            return Err(Miss::Database);
+        };
+        let wanted = self.version_image(version)?;
+        let found = match crate::database::differ(&live, &wanted) {
+            Ok(()) => format!("The database has version {}.", version.0),
+            Err(differ) => differ,
+        };
+        if confirm != connection {
+            return Err(refused(format!(
+                "{found} Type {connection} to end version {} with the database as it is.",
+                version.0
+            )));
+        }
+        let now = self.shared.world().now_ms();
+        record.steps.push(SimulationStep {
+            name: "End the apply".to_string(),
+            passed: true,
+            elapsed_ms: 0,
+            message: Some(format!("Ended by you. {found}")),
+            version: Some(version),
+            todo: None,
+        });
+        record.done = true;
+        record.updated_ms = now;
+        record.schema_digest = Some(crate::apply::digest_text(&live.digest()));
+        lock(&store).record_applied(&record).map_err(storage)?;
+        Ok(Reply::Applied(vec![record]))
+    }
+
     /// The scripts of `legs` that the app did not write: a saved script
     /// whose text is not the text that the app writes for it.
-    fn foreign_scripts(&mut self, legs: &[Leg]) -> Result<Vec<String>, Failure> {
+    fn foreign_scripts(&mut self, legs: &[Leg]) -> Result<Vec<MigrationScript>, Failure> {
         let mut foreign = Vec::new();
         for leg in legs {
             let stored = self.stored(leg.version)?;
@@ -340,8 +407,8 @@ impl SchemaSide {
                 leg.migration.scripts.iter().any(|s| s.name == script.name)
             };
             for script in stored.scripts.iter().filter(runs) {
-                if !written(script) && !foreign.contains(&script.name) {
-                    foreign.push(script.name.clone());
+                if !written(script) && !foreign.iter().any(|s: &MigrationScript| s == script) {
+                    foreign.push(script.clone());
                 }
             }
         }
@@ -350,7 +417,8 @@ impl SchemaSide {
 
     /// An ABL program that makes a few rows in each table that changes.
     fn rows_script(&mut self, from: &Image, to: &Image) -> String {
-        let mut abl = String::from("DEFINE VARIABLE i AS INTEGER NO-UNDO.\nDO TRANSACTION:\n");
+        let mut head = String::from("DEFINE VARIABLE i AS INTEGER NO-UNDO.\n");
+        let mut body = String::from("DO TRANSACTION:\n");
         let keys = from.changed_keys(to);
         let tables = keys
             .iter()
@@ -360,12 +428,28 @@ impl SchemaSide {
         let objects: Vec<_> = tables.cloned().collect();
         for object in objects {
             if let Some(Parsed::Table(table)) = self.caches.catalog.table(&object).as_deref() {
-                write_rows(&mut abl, table);
+                head.push_str(&format!(
+                    "DISABLE TRIGGERS FOR LOAD OF {}.\n",
+                    table.display_name
+                ));
+                write_rows(&mut body, table);
             }
         }
-        abl.push_str("END.\n");
-        abl
+        body.push_str("END.\n");
+        head + &body
     }
+}
+
+/// The digest of the names and texts of scripts, in their order.
+fn scripts_digest(scripts: &[MigrationScript]) -> String {
+    let mut bytes = Vec::new();
+    for script in scripts {
+        for part in [&script.name, &script.abl] {
+            bytes.extend_from_slice(&u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
+            bytes.extend_from_slice(part.as_bytes());
+        }
+    }
+    crate::apply::digest_text(&oxabl_schema_image::Digest::of(&bytes))
 }
 
 fn write_rows(abl: &mut String, table: &Table) {

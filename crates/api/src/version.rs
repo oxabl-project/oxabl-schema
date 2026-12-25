@@ -78,6 +78,11 @@ pub struct Project {
     /// What the app repaired in the project file when it opened it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repaired: Option<String>,
+    /// What the last load into the working copy, of a file, a delta or the
+    /// database, did not keep, as one sentence. An export leaves it out. It
+    /// stays until the project closes or the next load that keeps all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_kept: Option<String>,
 }
 
 /// One version where an object changed.

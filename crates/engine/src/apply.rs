@@ -11,6 +11,7 @@ use oxabl_schema_link::{Cancel, Storage};
 use crate::database::{
     Action, DatabaseSide, Planned, announce_end, announce_start, differ, for_person, planned,
 };
+use crate::exports::Exports;
 use crate::schema::storage;
 use crate::{Leg, Record, Run, lock};
 
@@ -119,6 +120,9 @@ struct Start {
 /// The message of a script that started and has no outcome yet.
 const STARTED: &str = "It started, and the app stopped before it ended.";
 
+/// The message of a script that failed after it started.
+const FAILED: &str = "It failed after it started, so it may have changed some rows.";
+
 fn start_of(
     leg: &Leg,
     record: &Record,
@@ -177,11 +181,12 @@ fn continue_of(
     let mut done = previous.steps[..passed].to_vec();
     let next = steps.get(passed).map(|planned| planned.action);
     let started = matches!(next, Some(Action::Script(_)))
+        && !steps.get(passed).is_some_and(|planned| planned.again)
         && previous
             .steps
             .get(passed)
             .and_then(|s| s.message.as_deref())
-            .is_some_and(|m| m.contains(STARTED));
+            .is_some_and(|m| m.contains(STARTED) || m.contains(FAILED));
     let here = differ(live, &after(leg, steps, passed)?).is_ok();
     if started && here {
         return started_script(leg, previous, &steps[passed], script_ran, done);
@@ -236,10 +241,20 @@ fn started_script(
 ) -> Result<Start, Failure> {
     let at = done.len();
     match script_ran {
-        None => Err(refused(format!(
-            "{} started in the database of {}, and the app stopped before it ended. Check the database, then apply again and {ASK_SCRIPT_RAN}.",
-            planned.name, previous.connection
-        ))),
+        None => {
+            let failed = (previous.steps.get(at))
+                .and_then(|step| step.message.as_deref())
+                .is_some_and(|message| message.contains(FAILED));
+            let what = if failed {
+                "failed after it started"
+            } else {
+                "started, and the app stopped before it ended"
+            };
+            Err(refused(format!(
+                "{} {what} in the database of {}. Check the database, then apply again and {ASK_SCRIPT_RAN}.",
+                planned.name, previous.connection
+            )))
+        }
         Some(false) => Ok(Start {
             at,
             steps: done,
@@ -281,10 +296,21 @@ fn stopped(action: Action<'_>) -> String {
 /// How a step on the database ended.
 enum Ran {
     Passed,
+    /// A script that passed, with what it printed.
+    Said(String),
     Failed(String),
     /// A person does it: what to say, and the exact text, such as a
     /// `proutil` line.
     Todo(String, String),
+}
+
+/// How a script ended. An export says where it wrote its rows.
+fn ran(run: oxabl_schema_api::ScriptRun, exported: bool) -> Ran {
+    match (run.passed, exported) {
+        (true, true) => Ran::Said(run.output.trim().to_string()),
+        (true, false) => Ran::Passed,
+        (false, _) => Ran::Failed(run.output),
+    }
 }
 
 fn elapsed_ms(started: Instant) -> u64 {
@@ -310,9 +336,11 @@ impl DatabaseSide {
         let live = self.dump(cancel, events)?;
         let first = planned(&run.legs[0].migration);
         let mut start = Some(start_of(&run.legs[0], record, &first, &live)?);
+        let exports = Exports::apply(&record.connection, self.shared.world().now_ms());
         let mut done = Vec::new();
         for leg in &run.legs {
-            let applied = self.apply_leg((leg, start.take()), record, cancel, events)?;
+            let applied =
+                self.apply_leg((leg, start.take()), (record, &exports), cancel, events)?;
             let passed = applied.done;
             done.extend(applied.steps);
             if !passed {
@@ -332,7 +360,7 @@ impl DatabaseSide {
     fn apply_leg(
         &mut self,
         (leg, start): (&Leg, Option<Start>),
-        record: &Record,
+        (record, exports): (&Record, &Exports),
         cancel: &Cancel,
         events: &mut Vec<Event>,
     ) -> Result<AppliedMigration, Failure> {
@@ -367,7 +395,7 @@ impl DatabaseSide {
                 self.keep(record, &mut applied)?;
                 applied.steps.pop();
             }
-            let step = self.step(planned, leg.version, cancel, events);
+            let step = self.step((planned, leg.version), exports, cancel, events);
             let passed = step.passed;
             applied.steps.push(step);
             self.keep(record, &mut applied)?;
@@ -430,8 +458,8 @@ impl DatabaseSide {
 
     fn step(
         &mut self,
-        planned: &Planned<'_>,
-        version: VersionId,
+        (planned, version): (&Planned<'_>, VersionId),
+        exports: &Exports,
         cancel: &Cancel,
         events: &mut Vec<Event>,
     ) -> SimulationStep {
@@ -445,13 +473,11 @@ impl DatabaseSide {
         };
         let outcome = self.with_link(events, |link| match planned.action {
             Action::Load(df) => link.load(df, cancel).map(|()| Ran::Passed),
-            Action::Script(abl) => link.run(abl, cancel).map(|run| {
-                if run.passed {
-                    Ran::Passed
-                } else {
-                    Ran::Failed(run.output)
-                }
-            }),
+            Action::Script(abl) => {
+                let placed = exports.place(abl);
+                let exported = placed != abl;
+                link.run(&placed, cancel).map(|run| ran(run, exported))
+            }
             Action::Activate { table, index } => {
                 link.activate_index(table, index, cancel).map(storage)
             }
@@ -460,9 +486,11 @@ impl DatabaseSide {
             }
             Action::Person(text) => Ok(Ran::Todo(text.to_string(), text.to_string())),
         });
+        let passed = matches!(outcome, Ok(Ran::Passed | Ran::Said(_)));
         let (message, todo) = match outcome {
             Ok(Ran::Passed) => (None, None),
-            Ok(Ran::Failed(output)) => (Some(output), None),
+            Ok(Ran::Said(output)) => (Some(output), None),
+            Ok(Ran::Failed(output)) => (Some(format!("{FAILED} {output}")), None),
             Ok(Ran::Todo(what, todo)) => (Some(for_person(&what)), Some(todo)),
             Err(failure) if failure.kind == FailureKind::Cancelled => {
                 (Some(stopped(planned.action)), None)
@@ -474,7 +502,7 @@ impl DatabaseSide {
         };
         let step = SimulationStep {
             name: planned.name.clone(),
-            passed: message.is_none(),
+            passed,
             elapsed_ms: elapsed_ms(started),
             message,
             version: Some(version),

@@ -341,6 +341,7 @@ fn served(client: &Client, connection: Connection) -> Result<(), String> {
         Command::SimulateMigration {
             version: VersionId(2),
             run_scripts: false,
+            scripts: None,
         },
     )?)?;
     if !simulated.passed && !for_person(&simulated) {

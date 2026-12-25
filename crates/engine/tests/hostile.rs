@@ -9,6 +9,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
+use std::sync::{Arc, Mutex};
 
 use common::Must;
 use oxabl_schema_api::{
@@ -18,6 +19,7 @@ use oxabl_schema_api::{
 };
 use oxabl_schema_engine::synthetic::MemoryWorld;
 use oxabl_schema_engine::{Client, MemoryShelf, Parts};
+use oxabl_schema_image::Image;
 use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, LinkError, Storage};
 
 const FAKE: &str = "OXSFAKE=";
@@ -203,6 +205,7 @@ fn simulate(version: VersionId, run_scripts: bool) -> Command {
     Command::SimulateMigration {
         version,
         run_scripts,
+        scripts: None,
     }
 }
 
@@ -241,8 +244,12 @@ fn a_version_before_the_one_of_the_database_is_refused() {
     let back = refused(&client, apply(second, None));
     assert_eq!(back.kind, FailureKind::Refused);
     assert!(back.message.contains("does not follow version 3"), "{back}");
-    let simulated = refused(&client, simulate(second, false));
-    assert!(simulated.message.contains("does not follow"), "{simulated}");
+    let Reply::Simulation(simulated) = call(&client, simulate(second, false)) else {
+        panic!("a simulation")
+    };
+    assert!(simulated.passed, "{simulated:?}");
+    let versions: Vec<_> = simulated.steps.iter().filter_map(|s| s.version).collect();
+    assert!(versions.iter().all(|v| *v == second), "{simulated:?}");
     let state = std::fs::read_to_string(Path::new(&directory).join("state/fake.df")).must();
     assert!(state.contains("\"Size\""), "the field stays");
 }
@@ -291,7 +298,12 @@ fn simulate_asks_before_it_runs_the_scripts_of_a_stranger() {
     let asked = refused(&client, simulate(scripted, false));
     assert_eq!(asked.kind, FailureKind::Refused);
     assert!(asked.message.contains("fill-Size"), "{asked}");
-    let Reply::Simulation(simulation) = call(&client, simulate(scripted, true)) else {
+    let agreed = Command::SimulateMigration {
+        version: scripted,
+        run_scripts: true,
+        scripts: asked.consent,
+    };
+    let Reply::Simulation(simulation) = call(&client, agreed) else {
         panic!("a simulation")
     };
     assert!(simulation.passed, "{simulation:?}");
@@ -754,4 +766,254 @@ fn accented_labels_load_in_the_code_page_of_their_project() {
         assert!(simulation.passed, "{codepage}: {simulation:?}");
     }
     place.shell(&format!("rm -rf {}", place.folder));
+}
+
+#[test]
+fn a_script_that_failed_after_it_started_runs_again_only_when_a_person_says_so() {
+    let directory = folder("hostile-failed");
+    let client = start(&fixture("shop.df"));
+    let failing = "CREATE Item ItemNum=96 Name=Elk\nRETURN ERROR.";
+    let version = version_with(&client, "Color", Some(failing));
+    connect(&client, &directory, &fixture("shop.df"), None);
+    let failed = applied(&client, version, None);
+    assert!(!failed.passed, "{failed:?}");
+
+    let asked = refused(&client, apply(version, None));
+    assert!(asked.message.contains("failed after it started"), "{asked}");
+    assert!(asked.message.contains("say whether it ran"), "{asked}");
+    let finished = applied(&client, version, Some(true));
+    assert!(finished.passed, "{finished:?}");
+}
+
+#[test]
+fn simulate_runs_only_the_scripts_that_the_person_was_shown() {
+    let directory = folder("hostile-consent");
+    let client = start(&fixture("shop.df"));
+    connect(&client, &directory, &fixture("shop.df"), None);
+    let scripted = version_with(&client, "Size", Some("CREATE Item ItemNum=95 Name=Emu"));
+    let asked = refused(&client, simulate(scripted, false));
+    let consent = asked.consent.clone().must();
+    let blind = Command::SimulateMigration {
+        version: scripted,
+        run_scripts: true,
+        scripts: None,
+    };
+    assert_eq!(refused(&client, blind).kind, FailureKind::Refused);
+
+    let scripts = vec![MigrationScript {
+        name: "fill-Size".into(),
+        phase: ScriptPhase::After,
+        abl: "CREATE Item ItemNum=94 Name=Gnu".into(),
+        generated: false,
+    }];
+    let save = Command::SaveMigration {
+        version: scripted,
+        scripts,
+        renames: Vec::new(),
+    };
+    call(&client, save);
+    let stale = Command::SimulateMigration {
+        version: scripted,
+        run_scripts: true,
+        scripts: Some(consent),
+    };
+    let again = refused(&client, stale);
+    assert!(again.message.contains("fill-Size"), "{again}");
+    let shown = Command::SimulateMigration {
+        version: scripted,
+        run_scripts: true,
+        scripts: again.consent,
+    };
+    let Reply::Simulation(simulation) = call(&client, shown) else {
+        panic!("a simulation")
+    };
+    assert!(simulation.passed, "{simulation:?}");
+}
+
+/// A database that keeps its schema as text and fills in the area of each
+/// table and index that a load leaves out, as `prodict/dump_df.p` shows it.
+struct Areas {
+    schema: Arc<Mutex<String>>,
+    facts: DatabaseFacts,
+    /// Loads that change nothing, as when the loader writes its errors
+    /// where nobody reads them.
+    deaf: bool,
+}
+
+struct AreasDialer {
+    schema: Arc<Mutex<String>>,
+    deaf: bool,
+}
+
+impl Dialer for AreasDialer {
+    fn dial(&self, _: &Connection, _: &Cancel) -> Result<Box<dyn Link>, LinkError> {
+        Ok(Box::new(Areas {
+            schema: Arc::clone(&self.schema),
+            facts: DatabaseFacts::default(),
+            deaf: self.deaf,
+        }))
+    }
+
+    fn dial_scratch(&self, c: &Connection, cancel: &Cancel) -> Result<Box<dyn Link>, LinkError> {
+        self.dial(c, cancel)
+    }
+}
+
+fn with_areas(df: &str) -> String {
+    let mut out = String::with_capacity(df.len() * 2);
+    for block in df.split("\n\n") {
+        let first = block.lines().next().unwrap_or_default();
+        let storage = first.starts_with("ADD TABLE ") || first.starts_with("ADD INDEX ");
+        if storage && !block.contains("\n  AREA ") {
+            out.push_str(first);
+            out.push_str("\n  AREA \"Schema Area\"");
+            out.push_str(&block[first.len()..]);
+        } else {
+            out.push_str(block);
+        }
+        out.push_str("\n\n");
+    }
+    out
+}
+
+impl Link for Areas {
+    fn facts(&self) -> &DatabaseFacts {
+        &self.facts
+    }
+    fn dump(&mut self, _: &Cancel) -> Result<String, LinkError> {
+        Ok(self.schema.lock().must().clone())
+    }
+    fn rows(&mut self, _: &RowQuery, _: &Cancel) -> Result<RowPage, LinkError> {
+        Ok(RowPage::default())
+    }
+    fn search(&mut self, _: &SearchQuery, _: &Cancel) -> Result<SearchResult, LinkError> {
+        Ok(SearchResult::default())
+    }
+    fn measure(&mut self, _: &Cancel) -> Result<Telemetry, LinkError> {
+        Ok(Telemetry::default())
+    }
+    fn load(&mut self, df: &str, _: &Cancel) -> Result<(), LinkError> {
+        if self.deaf {
+            return Ok(());
+        }
+        let mut schema = self.schema.lock().must();
+        let image = Image::from_df(&schema).must().image;
+        let loaded = image
+            .apply_df(df)
+            .map_err(|e| LinkError::Refused(e.to_string()))?;
+        *schema = with_areas(&loaded.image.to_df());
+        Ok(())
+    }
+    fn run(&mut self, _: &str, _: &Cancel) -> Result<ScriptRun, LinkError> {
+        Ok(ScriptRun {
+            passed: true,
+            output: String::new(),
+            elapsed_ms: 0,
+        })
+    }
+    fn activate_index(&mut self, _: &str, _: &str, _: &Cancel) -> Result<Storage, LinkError> {
+        Ok(Storage::Done)
+    }
+    fn move_to_area(
+        &mut self,
+        _: &str,
+        _: Option<&str>,
+        _: &str,
+        _: &Cancel,
+    ) -> Result<Storage, LinkError> {
+        Ok(Storage::Done)
+    }
+}
+
+/// A project of `shop.df` connected as `dev` to an [`Areas`] database.
+fn areas_client(schema: &str, deaf: bool) -> Client {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let world = MemoryWorld::new();
+    world.put("first.df", shop.as_bytes());
+    let client = Client::start(Parts {
+        world: Box::new(world),
+        shelf: Box::new(MemoryShelf::new()),
+        dialer: Box::new(AreasDialer {
+            schema: Arc::new(Mutex::new(schema.to_string())),
+            deaf,
+        }),
+    });
+    let create = Command::CreateProject {
+        path: "project.oxs".into(),
+        df: Some("first.df".into()),
+    };
+    call(&client, create);
+    let connection = Connection {
+        name: "dev".into(),
+        command: vec!["areas".into()],
+        directory: None,
+        runtime_directory: None,
+        access: Access::Develop,
+        scratch_command: Vec::new(),
+    };
+    call(&client, Command::SaveConnection { connection });
+    call(&client, Command::Connect { name: "dev".into() });
+    client
+}
+
+const NOTE: &str = "ADD TABLE \"Note\"\n  DUMP-NAME \"note\"\n\nADD FIELD \"NoteNum\" OF \"Note\" AS integer\n  FORMAT \"->,>>>,>>9\"\n  INITIAL \"0\"\n  ORDER 10\n\nADD INDEX \"NoteNum\" ON \"Note\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"NoteNum\" ASCENDING\n\n";
+
+fn add(client: &Client, df: &str, message: &str) -> VersionId {
+    let edit = Command::Edit {
+        edits: vec![Edit::Add { df: df.into() }],
+    };
+    call(client, edit);
+    commit(client, message)
+}
+
+#[test]
+fn a_table_that_the_database_puts_in_an_area_ends_as_done() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let client = areas_client(&shop, false);
+    let note = add(&client, NOTE, "Notes");
+    let run = applied(&client, note, None);
+    assert!(run.passed, "{run:?}");
+    let color = version_with(&client, "Color", None);
+    let next = applied(&client, color, None);
+    assert!(next.passed, "{next:?}");
+}
+
+#[test]
+fn a_stopped_apply_ends_when_the_person_types_the_name() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let client = areas_client(&shop, true);
+    let note = add(&client, NOTE, "Notes");
+    assert!(!applied(&client, note, None).passed);
+    let stuck = refused(&client, apply(note, None));
+    assert_eq!(stuck.kind, FailureKind::Refused);
+
+    let end = |confirm: &str| Command::EndApply {
+        version: note,
+        confirm: confirm.into(),
+    };
+    let shown = refused(&client, end(""));
+    assert!(shown.message.contains("These differ: Note."), "{shown}");
+    assert!(shown.message.contains("Type dev"), "{shown}");
+    call(&client, end("dev"));
+    let Reply::Applied(records) = call(&client, Command::Applied) else {
+        panic!("the records")
+    };
+    assert!(records[0].done, "{records:?}");
+    let color = version_with(&client, "Color", None);
+    let Reply::Simulation(_) = call(&client, apply(color, None)) else {
+        panic!("a run")
+    };
+    let again = refused(&client, end("dev"));
+    assert!(again.message.contains("did not stop"), "{again}");
+}
+
+#[test]
+fn a_database_whose_schema_does_not_read_whole_is_refused() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let odd = "ADD TABLE \"Odd\"\n\nADD FIELD \"f\" OF \"Odd\" AS character\n  FIELD-TRIGGER \"\n\" NO-OVERRIDE PROCEDURE \"p.p\" CRC \"?\"\n\n";
+    let broken = format!("{odd}{shop}");
+    let client = areas_client(&broken, false);
+    let import = refused(&client, Command::ImportDatabase);
+    assert!(import.message.contains("cannot read all"), "{import}");
+    assert!(import.message.contains("odd was left out"), "{import}");
 }

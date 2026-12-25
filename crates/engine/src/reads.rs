@@ -176,11 +176,12 @@ impl SchemaSide {
         to: &VersionRef,
         renames: &[RenameHint],
     ) -> Answer {
+        self.notes.file = None;
         let from = self.resolve(from)?;
         let to = self.resolve(to)?;
-        Ok(Reply::Changes(oxabl_schema_migrate::changes(
-            &from, &to, renames,
-        )))
+        let mut changes = oxabl_schema_migrate::changes(&from, &to, renames);
+        changes.not_kept = self.notes.file.take();
+        Ok(Reply::Changes(changes))
     }
 
     pub fn export_df(&mut self, version: &VersionRef, path: &str) -> Answer {

@@ -701,6 +701,32 @@ fn reads_rows_and_changes_a_database_when_allowed() {
 }
 
 #[test]
+fn a_load_says_in_its_answer_what_the_app_does_not_keep() {
+    let served = serve("not-kept", "edit");
+    let guarded = served.folder.join("guarded.df");
+    let text = std::fs::read_to_string(link_fixture("shop.df")).must("the shop schema");
+    let table = text.replacen(
+        "ADD TABLE \"Item\"\n",
+        "ADD TABLE \"Item\"\n  CAN-WRITE \"admin\"\n",
+        1,
+    );
+    assert_ne!(table, text);
+    std::fs::write(&guarded, table).must("the file");
+    let path = guarded.display().to_string();
+    let compared = tool_ok(&served, "compare", json!({ "from": "head", "to": path }));
+    let note = "Not kept: CAN-WRITE on 1 table (Item). An export leaves them out.";
+    assert_eq!(compared["result"]["not_kept"], note, "{compared}");
+    let imported = tool_ok(&served, "import_df", json!({ "path": path }));
+    assert_eq!(imported["result"]["not_kept"], note, "{imported}");
+    let again = tool_ok(
+        &served,
+        "import_df",
+        json!({ "path": link_fixture("shop.df") }),
+    );
+    assert!(again["result"].get("not_kept").is_none(), "{again}");
+}
+
+#[test]
 fn refuses_wrong_tokens_hosts_origins_and_methods() {
     let served = serve("security", "");
     let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string();

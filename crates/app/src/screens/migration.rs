@@ -79,16 +79,23 @@ enum Run {
         kind: RunKind,
         message: String,
         question: Option<Question>,
+        /// The connection of the run, which the refusal is about.
+        connection: Option<String>,
     },
 }
 
 /// What a refused run waits for a person to say.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Question {
-    /// Whether the scripts that the app did not write may run.
-    RunScripts,
-    /// Whether a script that started before the app stopped ran.
-    ScriptRan,
+    /// Whether the scripts that the app did not write may run: the
+    /// consent that the engine gave with the list of them.
+    RunScripts(Option<String>),
+    /// Whether a script that started before the app stopped ran, in the
+    /// database whose name the person typed.
+    ScriptRan(String),
+    /// Whether the stopped apply of this connection ends with the database
+    /// as it is.
+    End(String),
 }
 
 /// How often a run looks for its answer and shows the time of its step again.
@@ -234,6 +241,7 @@ impl MigrationScreen {
     }
 
     fn session_changed(&mut self, cx: &mut Context<Self>) {
+        self.forget_other_connection(cx);
         let project = self.session.read(cx).project.clone();
         let revision = project.as_ref().map(|p| p.revision);
         if revision == self.revision {
@@ -473,16 +481,17 @@ impl MigrationScreen {
 
     /// Runs the migration in a database that the app makes and removes.
     pub fn simulate(&mut self, cx: &mut Context<Self>) {
-        self.simulate_with(false, cx);
+        self.simulate_with(None, cx);
     }
 
     /// Simulates, and lets the scripts that the app did not write run when
-    /// the person said so.
-    fn simulate_with(&mut self, run_scripts: bool, cx: &mut Context<Self>) {
+    /// the person said so: `consent` names the ones they were shown.
+    fn simulate_with(&mut self, consent: Option<Option<String>>, cx: &mut Context<Self>) {
         if let Some(version) = self.version() {
             let command = Command::SimulateMigration {
                 version,
-                run_scripts,
+                run_scripts: consent.is_some(),
+                scripts: consent.flatten(),
             };
             self.start_run(RunKind::Simulate, command, cx);
         }
@@ -503,10 +512,162 @@ impl MigrationScreen {
         }
     }
 
-    /// Applies again with what the person says of the script that started.
+    /// Applies again with what the person says of the script that started,
+    /// to the database whose name they typed.
     fn answer_script(&mut self, ran: bool, cx: &mut Context<Self>) {
-        if let Some(name) = self.develop_connection(cx) {
-            self.apply_with(name, Some(ran), cx);
+        let Run::Failed {
+            question: Some(Question::ScriptRan(typed)),
+            ..
+        } = &self.run
+        else {
+            return;
+        };
+        let typed = typed.clone();
+        if self.develop_connection(cx).as_ref() != Some(&typed) {
+            self.run = Run::Failed {
+                kind: RunKind::Apply,
+                message: format!("{typed} is not connected now. Connect to {typed} to answer."),
+                question: None,
+                connection: Some(typed),
+            };
+            cx.notify();
+            return;
+        }
+        self.apply_with(typed, Some(ran), cx);
+    }
+
+    /// Whether the connected database stopped in the version on screen.
+    fn stopped_here(&self, cx: &App) -> bool {
+        let (Some(name), Some(version)) = (self.develop_connection(cx), self.version()) else {
+            return false;
+        };
+        (self.records.iter()).any(|r| r.connection == name && !r.done && r.to == version)
+    }
+
+    /// Asks the engine what differs before a stopped apply ends.
+    fn ask_end(&mut self, cx: &mut Context<Self>) {
+        let (Some(name), Some(version)) = (self.develop_connection(cx), self.version()) else {
+            return;
+        };
+        self.end_with(version, name, String::new(), cx);
+    }
+
+    /// Ends the stopped apply of `version` in `name` when `confirm` is the
+    /// name, or shows what differs.
+    fn end_with(
+        &mut self,
+        version: VersionId,
+        name: String,
+        confirm: String,
+        cx: &mut Context<Self>,
+    ) {
+        let command = Command::EndApply { version, confirm };
+        let this = cx.entity().downgrade();
+        self.session.update(cx, |session, cx| {
+            session.try_send(command, cx, move |_, reply, cx| {
+                this.update(cx, |screen, cx| screen.ended_apply(name, reply, cx))
+                    .ok();
+            });
+        });
+    }
+
+    fn ended_apply(&mut self, name: String, reply: Result<Reply, Failure>, cx: &mut Context<Self>) {
+        match reply {
+            Ok(_) => {
+                self.run = Run::Idle;
+                self.notice = Some(format!(
+                    "The apply in {name} ended. The database stays as it is."
+                ));
+            }
+            Err(failure) => {
+                let ask = failure.kind == FailureKind::Refused && failure.message.contains("Type ");
+                self.run = Run::Failed {
+                    kind: RunKind::Apply,
+                    message: failure.message,
+                    question: ask.then(|| Question::End(name.clone())),
+                    connection: Some(name),
+                };
+            }
+        }
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            this.update(cx, |screen, cx| screen.load_records(cx)).ok();
+        });
+        cx.notify();
+    }
+
+    fn end_dialog(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(version) = self.version() else {
+            return;
+        };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(name.clone()));
+        let first = Cell::new(true);
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                input.focus_handle(cx).focus(window, cx);
+            }
+            let look = *Look::global(cx);
+            let input_ok = input.clone();
+            let this = this.clone();
+            let name = name.clone();
+            dialog
+                .title("End the apply")
+                .w(look.grid(120))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(look.grid(2))
+                        .child(div().text_sm().child(SharedString::from(format!(
+                            "The app records {name} at version {} as it is now, and runs nothing. Type its name to go on.",
+                            version.0
+                        ))))
+                        .child(
+                            Input::new(&input)
+                                .id("end-confirm")
+                                .aria_label("Connection name"),
+                        ),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(DialogClose::new().trigger(|b| b.label("Cancel").ghost()))
+                        .child(
+                            DialogAction::new()
+                                .child(Button::new("end-ok").label("End it").danger()),
+                        ),
+                )
+                .on_ok(move |_, _, cx| {
+                    let typed = input_ok.read(cx).value().trim().to_string();
+                    if typed != name {
+                        return false;
+                    }
+                    let name = name.clone();
+                    this.update(cx, |screen, cx| screen.end_with(version, name, typed, cx))
+                        .ok();
+                    true
+                })
+        });
+    }
+
+    /// Drops a refusal about another connection than the one now.
+    fn forget_other_connection(&mut self, cx: &mut Context<Self>) {
+        let Run::Failed {
+            connection: Some(of),
+            ..
+        } = &self.run
+        else {
+            return;
+        };
+        let now = match &self.session.read(cx).connection {
+            ConnectionState::Connected { name, .. } | ConnectionState::Connecting { name } => {
+                Some(name)
+            }
+            _ => None,
+        };
+        if now.is_some_and(|now| now != of) {
+            self.run = Run::Idle;
+            cx.notify();
         }
     }
 
@@ -546,6 +707,10 @@ impl MigrationScreen {
         if matches!(self.run, Run::Running { .. }) {
             return;
         }
+        let connection = match &command {
+            Command::ApplyMigration { confirm, .. } => Some(confirm.clone()),
+            _ => self.connected_name(cx),
+        };
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let cancel = self.session.update(cx, |session, _| {
             session.running = Running::default();
@@ -566,7 +731,7 @@ impl MigrationScreen {
                 this.update(cx, |_, cx| cx.notify()).ok();
             };
             session.update(cx, |session, cx| session.refresh(cx));
-            this.update(cx, |screen, cx| screen.ran(kind, reply, cx))
+            this.update(cx, |screen, cx| screen.ran((kind, connection), reply, cx))
                 .ok();
         })
         .detach();
@@ -574,14 +739,20 @@ impl MigrationScreen {
         cx.notify();
     }
 
-    fn ran(&mut self, kind: RunKind, reply: Result<Reply, Failure>, cx: &mut Context<Self>) {
+    fn ran(
+        &mut self,
+        (kind, connection): (RunKind, Option<String>),
+        reply: Result<Reply, Failure>,
+        cx: &mut Context<Self>,
+    ) {
         self.run = match reply {
             Ok(Reply::Simulation(simulation)) => Run::Done { kind, simulation },
             Ok(_) => Run::Idle,
             Err(failure) => Run::Failed {
                 kind,
-                question: question_of(kind, &failure),
+                question: question_of(kind, &failure, connection.as_deref()),
                 message: failure.message,
+                connection,
             },
         };
         self.steps_scroll.scroll_to_bottom();
@@ -608,6 +779,14 @@ impl MigrationScreen {
         if let Some(step @ Step::Other(_)) = self.steps.get(at).copied() {
             self.cursor = Some(at);
             self.editor_for = Some(step);
+        }
+    }
+
+    /// The name of the connected database.
+    fn connected_name(&self, cx: &App) -> Option<String> {
+        match &self.session.read(cx).connection {
+            ConnectionState::Connected { name, .. } => Some(name.clone()),
+            _ => None,
         }
     }
 
@@ -1311,19 +1490,25 @@ impl MigrationScreen {
                     )
                     .into_any_element()
             }
-            Run::Done { kind, simulation } => {
-                run_panel::ended(*kind, simulation, self.did_it(cx), cx)
-            }
+            Run::Done { kind, simulation } => div()
+                .flex()
+                .flex_col()
+                .gap(look.grid(2))
+                .child(run_panel::ended(*kind, simulation, self.did_it(cx), cx))
+                .children(self.end_button(cx))
+                .into_any_element(),
             Run::Failed {
                 kind,
                 message,
                 question,
+                ..
             } => div()
                 .flex()
                 .flex_col()
                 .gap(look.grid(2))
                 .child(run_panel::refused(*kind, message, cx))
-                .children(question.map(|q| answers(q, cx)))
+                .children(question.clone().map(|q| answers(q, cx)))
+                .children(self.end_button(cx).filter(|_| question.is_none()))
                 .into_any_element(),
         };
         let title = match &self.run {
@@ -1345,6 +1530,20 @@ impl MigrationScreen {
                 .child(body)
                 .into_any_element(),
         )
+    }
+
+    /// "End it" for a stopped apply that cannot go on.
+    fn end_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.stopped_here(cx) {
+            return None;
+        }
+        let button = Button::new("apply-end")
+            .small()
+            .outline()
+            .label("End it as it is")
+            .tooltip("Show what differs, then record the database as it is")
+            .on_click(cx.listener(|this, _, _, cx| this.ask_end(cx)));
+        Some(div().flex().child(button).into_any_element())
     }
 
     /// What "I did it" does: Apply again, so that the app checks the step and
@@ -1510,16 +1709,19 @@ pub fn ask_during_apply<V: 'static>(
     });
 }
 
-/// The question that a refusal asks a person, if it asks one.
-fn question_of(kind: RunKind, failure: &Failure) -> Option<Question> {
+/// The question that a refusal asks a person, if it asks one. `typed` is
+/// the name that the person typed to apply.
+fn question_of(kind: RunKind, failure: &Failure, typed: Option<&str>) -> Option<Question> {
     if failure.kind != FailureKind::Refused {
         return None;
     }
-    match kind {
-        RunKind::Simulate if failure.message.starts_with(ASK_RUN_SCRIPTS) => {
-            Some(Question::RunScripts)
+    match (kind, typed) {
+        (RunKind::Simulate, _) if failure.message.starts_with(ASK_RUN_SCRIPTS) => {
+            Some(Question::RunScripts(failure.consent.clone()))
         }
-        RunKind::Apply if failure.message.contains(ASK_SCRIPT_RAN) => Some(Question::ScriptRan),
+        (RunKind::Apply, Some(typed)) if failure.message.contains(ASK_SCRIPT_RAN) => {
+            Some(Question::ScriptRan(typed.to_string()))
+        }
         _ => None,
     }
 }
@@ -1529,17 +1731,31 @@ fn answers(question: Question, cx: &mut Context<MigrationScreen>) -> AnyElement 
     let look = *Look::global(cx);
     let row = div().flex().gap(look.grid(2));
     match question {
-        Question::RunScripts => row
+        Question::RunScripts(consent) => row
             .child(
                 Button::new("run-scripts")
                     .small()
                     .danger()
                     .label("Run the scripts")
                     .tooltip("They run as programs on this computer")
-                    .on_click(cx.listener(|this, _, _, cx| this.simulate_with(true, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.simulate_with(Some(consent.clone()), cx);
+                    })),
             )
             .into_any_element(),
-        Question::ScriptRan => row
+        Question::End(name) => row
+            .child(
+                Button::new("end-type")
+                    .small()
+                    .danger()
+                    .label("End it")
+                    .tooltip("Type the name of the connection to end it")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.end_dialog(name.clone(), window, cx);
+                    })),
+            )
+            .into_any_element(),
+        Question::ScriptRan(_) => row
             .child(
                 Button::new("run-it-ran")
                     .small()

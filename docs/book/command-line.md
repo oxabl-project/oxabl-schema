@@ -62,6 +62,8 @@ A command cannot open a project that the window has open. Close it in the window
 | 1 | `check` found a problem. Hints and warnings do not count. |
 | 2 | The command could not run. The reason is on standard error. |
 
+A `.df` file with [attributes the app does not keep](open-a-schema.md#what-the-app-does-not-keep) makes the command say so on standard error. It changes no code and no output.
+
 Use `check` in a build to stop a schema with a problem:
 
 ```sh

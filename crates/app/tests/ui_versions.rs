@@ -498,7 +498,8 @@ fn edit_and_save(ui: &Ui, cx: &mut TestAppContext, script: &str) {
 fn run_and_ask(ui: &Ui, cx: &mut TestAppContext) {
     ui.act(cx, |window, cx| window.click("migration-simulate", cx));
     ui.wait(cx, "the test run", |window, _| {
-        Ui::label_of(window, "run-refused") == "Connect to a database first."
+        Ui::label_of(window, "run-refused")
+            .starts_with("Simulate runs scripts that the app did not write")
     });
 
     ui.act(cx, |window, cx| window.click("migration-ask", cx));

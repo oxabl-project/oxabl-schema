@@ -5,9 +5,10 @@ use oxabl_schema_api::{
     Access, AttributeChange, ChangeKind, Command, Connection, ConnectionState, Event, Failure,
     FailureKind, Migration, ObjectChange, Reply, Simulation, SimulationStep, StepAction, VersionId,
 };
-use oxabl_schema_image::Image;
+use oxabl_schema_image::{Image, not_kept_sentence};
 use oxabl_schema_link::{Cancel, Dialer, Link, LinkError, Storage};
 
+use crate::exports::Exports;
 use crate::{Connected, DatabaseJob, Run, SchemaJob, Shared, Step};
 
 /// The most saved connections.
@@ -70,8 +71,8 @@ impl DatabaseSide {
                 Err(failure) => Step::Done(Err(failure)),
             },
             DatabaseJob::Command(command) => Step::Done(self.command(command, cancel, events)),
-            DatabaseJob::Dump(command) => match self.dump(cancel, events) {
-                Ok(image) => Step::Schema(SchemaJob::WithDatabase(command, Box::new(image))),
+            DatabaseJob::Dump(command) => match self.dump_noted(cancel, events) {
+                Ok(dumped) => Step::Schema(SchemaJob::WithDatabase(command, Box::new(dumped))),
                 Err(failure) => Step::Done(Err(failure)),
             },
             DatabaseJob::Simulate(run) => Step::Done(self.simulate(&run, cancel)),
@@ -311,6 +312,18 @@ impl DatabaseSide {
         load(&text)
     }
 
+    /// [`DatabaseSide::dump`], and what the image does not keep of the dump.
+    fn dump_noted(
+        &mut self,
+        cancel: &Cancel,
+        events: &mut Vec<Event>,
+    ) -> Result<(Image, Option<String>), Failure> {
+        let text = self.with_link(events, |link| link.dump(cancel))?;
+        let image = load(&text)?;
+        let note = not_kept_sentence(&image.not_kept(&text));
+        Ok((image, note))
+    }
+
     fn simulate(&mut self, run: &Run, cancel: &Cancel) -> Result<Reply, Failure> {
         let connected = self.shared.connected().ok_or_else(not_connected)?;
         let mut steps = Steps::new(self.shared.clone());
@@ -384,7 +397,7 @@ pub(crate) fn run_action(
     };
     match action {
         Action::Load(df) => load_df(link, df, cancel).map(|()| None),
-        Action::Script(abl) => match link.run(abl, cancel) {
+        Action::Script(abl) => match link.run(&Exports::Simulate.place(abl), cancel) {
             Ok(run) if run.passed => Ok(None),
             Ok(run) => Ok(Some(run.output)),
             Err(error) => Err(link_failure(&error).message),
@@ -433,7 +446,12 @@ impl Action<'_> {
 pub(crate) struct Planned<'m> {
     pub name: String,
     pub action: Action<'m>,
+    /// A script that the app wrote to be safe to run again.
+    pub again: bool,
 }
+
+/// What the first line of a script that the app wrote says when it may run twice.
+const SAFE_AGAIN: &str = "Safe to run again.";
 
 /// The steps of a migration in the order of [`Migration::steps`].
 pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
@@ -441,6 +459,7 @@ pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
         .steps
         .iter()
         .filter_map(|step| {
+            let mut again = false;
             let action = match &step.action {
                 StepAction::Load { section } => {
                     let found = migration.sections.iter().find(|s| s.kind == *section)?;
@@ -448,6 +467,8 @@ pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
                 }
                 StepAction::Script { name } => {
                     let found = migration.scripts.iter().find(|s| &s.name == name)?;
+                    let head = found.abl.lines().next().unwrap_or_default();
+                    again = found.generated && head.contains(SAFE_AGAIN);
                     Action::Script(&found.abl)
                 }
                 StepAction::ActivateIndex { table, index } => Action::Activate { table, index },
@@ -461,6 +482,7 @@ pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
             Some(Planned {
                 name: step.name.clone(),
                 action,
+                again,
             })
         })
         .collect()
@@ -546,19 +568,35 @@ pub(crate) fn run_abl(link: &mut dyn Link, abl: &str, cancel: &Cancel) -> Result
     }
 }
 
+/// The image of a dump. A dump that does not read whole is refused, so
+/// that no object is left out without a word.
 pub(crate) fn load(text: &str) -> Result<Image, Failure> {
-    Image::from_df(text)
-        .map(|loaded| loaded.image)
-        .map_err(|error| failure(FailureKind::Database, error.to_string()))
+    const SHOWN_MAX: usize = 3;
+    let loaded =
+        Image::from_df(text).map_err(|error| failure(FailureKind::Database, error.to_string()))?;
+    if loaded.problems.is_empty() {
+        return Ok(loaded.image);
+    }
+    let shown = loaded.problems[..loaded.problems.len().min(SHOWN_MAX)].join(" ");
+    let more = loaded.problems.len().saturating_sub(SHOWN_MAX);
+    let tail = if more > 0 {
+        format!(" And {more} more.")
+    } else {
+        String::new()
+    };
+    Err(failure(
+        FailureKind::Database,
+        format!("The app cannot read all of the schema of the database. {shown}{tail}"),
+    ))
 }
 
 /// Whether a database sets the attribute itself: the place of a field in a
-/// record, and the SQL width that a `.df` file leaves out.
+/// record, and the SQL width or the storage that a `.df` file leaves out.
 fn assigned(attribute: &AttributeChange) -> bool {
     match attribute.keyword.as_str() {
         "POSITION" => true,
         "MAX-WIDTH" => attribute.new.is_none(),
-        _ => false,
+        _ => attribute.physical && attribute.new.is_none(),
     }
 }
 

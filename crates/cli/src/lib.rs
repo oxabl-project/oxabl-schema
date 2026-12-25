@@ -194,6 +194,18 @@ fn call(client: &Client, command: Command) -> Result<Reply, String> {
         .map_err(|failure: Failure| failure.message)
 }
 
+/// Tells on the error stream what a load did not keep, so that no output of a command changes.
+fn say_not_kept(reply: &Reply) {
+    let note = match reply {
+        Reply::Project(Some(project)) => project.not_kept.as_deref(),
+        Reply::Changes(changes) => changes.not_kept.as_deref(),
+        _ => None,
+    };
+    if let Some(note) = note {
+        eprintln!("{note}");
+    }
+}
+
 fn is_df(path: &str) -> bool {
     Path::new(path)
         .extension()
@@ -214,7 +226,7 @@ fn open(file: &str) -> Result<Client, String> {
             path: file.to_string(),
         }
     };
-    call(&client, command)?;
+    say_not_kept(&call(&client, command)?);
     Ok(client)
 }
 
@@ -288,7 +300,8 @@ fn open_for_serve(client: &Client, file: &str) -> Result<(), String> {
             path: file.to_string(),
         }
     };
-    call(client, command).map(|_| ())
+    say_not_kept(&call(client, command)?);
+    Ok(())
 }
 
 fn stdio(args: &Arguments) -> Result<u8, String> {
@@ -383,6 +396,7 @@ fn diff(args: &Arguments) -> Result<u8, String> {
             renames: Vec::new(),
         },
     )?;
+    say_not_kept(&reply);
     let Reply::Changes(changes) = reply else {
         return Err("The app gave no changes.".into());
     };
@@ -551,11 +565,15 @@ fn import(args: &Arguments) -> Result<u8, String> {
             },
         )?;
     }
-    report_project(&client, args.json)
+    let code = report_project(&client, args.json)?;
+    call(&client, Command::CloseProject)?;
+    Ok(code)
 }
 
 fn report_project(client: &Client, json: bool) -> Result<u8, String> {
-    let Reply::Project(Some(project)) = call(client, Command::Project)? else {
+    let reply = call(client, Command::Project)?;
+    say_not_kept(&reply);
+    let Reply::Project(Some(project)) = reply else {
         return Err("No project is open.".into());
     };
     if json {

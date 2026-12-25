@@ -983,6 +983,7 @@ impl Sim {
             let answer = self.run(Command::SimulateMigration {
                 version,
                 run_scripts: false,
+                scripts: None,
             });
             if let Err(failure) = answer {
                 assert_ne!(failure.kind, FailureKind::Invalid, "{failure}");
@@ -1178,6 +1179,7 @@ fn a_migration_runs_in_a_test_database_then_in_the_database() {
     let simulate = Command::SimulateMigration {
         version,
         run_scripts: false,
+        scripts: None,
     };
     let not_connected = sim.run(simulate.clone()).unwrap_err();
     assert_eq!(not_connected.kind, FailureKind::NotConnected);

@@ -1318,6 +1318,23 @@ impl Render for ChangesScreen {
                     .text_color(look.c(|p| p.text_muted))
                     .child(SharedString::from(text))
             }))
+            .children(
+                self.changes
+                    .as_ref()
+                    .and_then(|c| c.not_kept.clone())
+                    .map(|text| {
+                        div()
+                            .id("changes-not-kept")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(SharedString::from(text.clone()))
+                            .px(look.grid(4))
+                            .py(look.grid(1))
+                            .text_sm()
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(SharedString::from(text))
+                    }),
+            )
             .child(
                 div()
                     .flex_1()

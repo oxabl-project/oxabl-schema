@@ -55,6 +55,9 @@ pub struct Shell {
     connection_seen: Option<String>,
     /// The project that the window title names.
     titled: Option<String>,
+    /// What the last load did not keep, as the banner last showed it.
+    not_kept_seen: Option<String>,
+    not_kept_hidden: bool,
     focus: FocusHandle,
     /// The screen's own region, where the focus rests after a change of screen.
     screen_focus: FocusHandle,
@@ -148,6 +151,8 @@ impl Shell {
             said: 0,
             connection_seen: None,
             titled: None,
+            not_kept_seen: None,
+            not_kept_hidden: false,
             focus,
             screen_focus,
             before_palette: None,
@@ -230,7 +235,7 @@ impl Shell {
                 self.say(&text);
                 window.push_notification(Notification::success(text), cx);
             }
-            SessionEvent::Changed => {}
+            SessionEvent::Changed => self.watch_not_kept(cx),
             SessionEvent::Show(show) => self.show(show.clone(), window, cx),
         }
         cx.notify();
@@ -643,6 +648,62 @@ impl Shell {
             });
         })
         .detach();
+    }
+
+    /// What the last load did not keep, while that lasts.
+    fn not_kept(&self, cx: &App) -> Option<String> {
+        self.session.read(cx).project.as_ref()?.not_kept.clone()
+    }
+
+    /// Shows the banner again and tells a screen reader when a load leaves something out.
+    fn watch_not_kept(&mut self, cx: &App) {
+        let note = self.not_kept(cx);
+        if note == self.not_kept_seen {
+            return;
+        }
+        self.not_kept_hidden = false;
+        if let Some(text) = &note {
+            self.say(text);
+        }
+        self.not_kept_seen = note;
+    }
+
+    fn not_kept_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.not_kept_hidden {
+            return None;
+        }
+        let look = *Look::global(cx);
+        let text = SharedString::from(self.not_kept(cx)?);
+        Some(
+            div()
+                .id("not-kept")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(look.grid(3))
+                .px(look.grid(3))
+                .py(look.grid(1))
+                .text_sm()
+                .text_color(look.c(|p| p.text))
+                .bg(look.c(|p| p.surface))
+                .border_b_1()
+                .border_color(look.c(|p| p.changed))
+                .child(div().flex_1().min_w_0().child(text))
+                .child(
+                    div().flex_none().child(
+                        Button::new("not-kept-hide")
+                            .label("Hide")
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.not_kept_hidden = true;
+                                cx.notify();
+                            })),
+                    ),
+                ),
+        )
     }
 
     fn save_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -1135,6 +1196,25 @@ impl Shell {
             .children(counts.map(SharedString::from))
             .child(div().flex_1())
             .when(busy, |this| this.child(working(cx)))
+            .when(
+                self.not_kept_hidden && self.not_kept(cx).is_some(),
+                |this| {
+                    this.child(
+                        div()
+                            .id("status-not-kept")
+                            .test_support()
+                            .role(Role::Button)
+                            .aria_label("Show what was not kept")
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(look.c(|p| p.text)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.not_kept_hidden = false;
+                                cx.notify();
+                            }))
+                            .child("Not kept"),
+                    )
+                },
+            )
             .child(self.connection_status(cx))
             .child(
                 div()
@@ -1311,6 +1391,7 @@ impl Render for Shell {
         }))
         .child(self.title_bar(cx))
         .children(self.save_banner(cx))
+        .children(self.not_kept_banner(cx))
         .child(
             div()
                 .flex_1()

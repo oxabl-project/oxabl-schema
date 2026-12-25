@@ -246,9 +246,16 @@ fn a_migration_goes_from_a_test_database_to_the_database_through_faults() {
     reads(&client);
 
     let second = version_with(&client, "Color", Some("CREATE Item ItemNum=99 Name=Zed"));
+    let asked = Command::SimulateMigration {
+        version: second,
+        run_scripts: false,
+        scripts: None,
+    };
+    let consent = client.call(asked).err().and_then(|failure| failure.consent);
     let simulated = Command::SimulateMigration {
         version: second,
         run_scripts: true,
+        scripts: consent,
     };
     let Reply::Simulation(simulation) = call(&client, simulated) else {
         panic!("a simulation")

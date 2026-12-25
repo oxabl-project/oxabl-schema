@@ -11,6 +11,7 @@ pub mod codepage;
 mod database;
 mod discard;
 mod edits;
+mod exports;
 mod find;
 mod history;
 mod legs;
@@ -202,7 +203,8 @@ pub(crate) enum DatabaseJob {
 
 pub(crate) enum SchemaJob {
     Command(Command),
-    WithDatabase(Command, Box<Image>),
+    /// The schema of the database, and what the image does not keep of its dump.
+    WithDatabase(Command, Box<(Image, Option<String>)>),
     Measured(Box<Telemetry>),
 }
 
