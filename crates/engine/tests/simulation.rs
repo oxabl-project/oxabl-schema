@@ -1,10 +1,12 @@
 //! A seeded run of random commands over a world, a shelf and a database that
-//! fail at random, checked against a simple model.
+//! fail at random, checked against a simple model. The project files lie on a
+//! simulated disk that fills up and fails to sync.
 //!
 //! `OXS_SEED` runs one seed, `OXS_SEEDS` runs that many, `OXS_STEPS` sets the
 //! commands of each run.
 
 mod common;
+mod simulation_disk;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,6 +22,7 @@ use oxabl_schema_engine::{Engine, MemoryShelf, Parts, codepage};
 use oxabl_schema_image::Image;
 use oxabl_schema_link::{Cancel, Dialer, Link, LinkError, Storage};
 use oxabl_schema_store::{NewVersion, Shelf, Store, StoreError, StoredMigration};
+use simulation_disk::DiskShelf;
 
 const SPORTS: &str = include_str!("../../image/tests/fixtures/sp2k.df");
 const PROJECT: &str = "sim.oxs";
@@ -44,7 +47,7 @@ fn roll(dice: &Dice, per_mille: u64) -> bool {
 }
 
 struct FaultyShelf {
-    inner: MemoryShelf,
+    inner: DiskShelf,
     dice: Dice,
 }
 
@@ -378,6 +381,13 @@ struct Model {
     revision: u64,
     /// The version whose apply stopped in the middle.
     stopped: Option<VersionId>,
+    /// The working copy as the project file has it.
+    saved: Vec<u8>,
+    /// The working copy whose close was refused because it could not be
+    /// saved: the next close of it goes on without saving it.
+    refused: Option<Vec<u8>>,
+    /// Whether the working copy of the closed project may be lost.
+    lost: bool,
 }
 
 struct Sim {
@@ -388,7 +398,7 @@ struct Sim {
     database: Arc<Mutex<Image>>,
     names: Vec<(String, Vec<String>)>,
     dice: Dice,
-    shelf: MemoryShelf,
+    shelf: DiskShelf,
 }
 
 fn sports() -> Image {
@@ -404,7 +414,7 @@ impl Sim {
             armed: false,
         }));
         let database = Arc::new(Mutex::new(sports()));
-        let shelf = MemoryShelf::new();
+        let shelf = DiskShelf::new(&dice);
         let parts = Parts {
             world: Box::new(world.clone()),
             shelf: Box::new(FaultyShelf {
@@ -460,6 +470,7 @@ impl Sim {
         self.run(create).must();
         self.model.open = true;
         self.model.draft = self.draft();
+        self.model.saved = self.model.draft.clone();
         self.model.versions.push(self.model.draft.clone());
         self.refresh_names();
     }
@@ -660,6 +671,8 @@ impl Sim {
                     "a commit of nothing or with a bad tag"
                 );
                 self.model.versions.push(self.model.draft.clone());
+                self.model.saved = self.model.draft.clone();
+                self.model.refused = None;
                 assert_eq!(id.0 as usize, self.model.versions.len());
             }
             Ok(other) => panic!("commit answered {other:?}"),
@@ -725,14 +738,29 @@ impl Sim {
         assert_eq!(self.draft(), before, "import(export(x)) is not x");
     }
 
+    /// A close that could not save is refused once, then goes on without the
+    /// working copy.
     fn close(&mut self) {
-        if self.run(Command::CloseProject).is_ok() {
-            self.model.open = false;
-            self.model.undo.clear();
-            self.model.redo.clear();
+        match self.run(Command::CloseProject) {
+            Ok(_) => self.left(),
+            Err(failure) => {
+                assert_eq!(failure.kind, FailureKind::Storage, "{failure}");
+                self.model.refused = Some(self.model.draft.clone());
+            }
         }
     }
-
+    /// The project closed: its working copy was saved, or it may be lost when
+    /// its close was refused before.
+    fn left(&mut self) {
+        self.model.open = false;
+        self.model.undo.clear();
+        self.model.redo.clear();
+        if self.model.refused.take().as_ref() == Some(&self.model.draft) {
+            self.model.lost = true;
+        } else {
+            self.model.saved = self.model.draft.clone();
+        }
+    }
     fn reopen(&mut self) {
         if self
             .run(Command::OpenProject {
@@ -741,7 +769,12 @@ impl Sim {
             .is_ok()
         {
             self.model.open = true;
-            assert_eq!(self.draft(), self.model.draft, "the draft was not kept");
+            let draft = self.draft();
+            let kept = draft == self.model.draft || (self.model.lost && draft == self.model.saved);
+            assert!(kept, "the draft was not kept");
+            self.model.draft = draft;
+            self.model.saved = self.model.draft.clone();
+            self.model.lost = false;
             self.check_project();
         }
     }
@@ -1005,17 +1038,16 @@ impl Sim {
             panic!("project")
         };
         if project.is_some_and(|project| project.path == PROJECT) {
+            self.model.refused = Some(self.model.draft.clone());
             return;
         }
         if answer.is_ok() {
             self.run(Command::CloseProject).must();
         }
-        self.model.open = false;
-        self.model.undo.clear();
-        self.model.redo.clear();
+        self.left();
     }
 
-    /// With no more faults, a migration that stopped finishes.
+    /// With no more faults, a change is saved, and a migration that stopped finishes.
     fn finish(&mut self) {
         self.dice
             .lock()
@@ -1024,6 +1056,8 @@ impl Sim {
         if !self.model.open {
             self.reopen();
         }
+        assert!(self.model.open, "the project does not open again");
+        self.save_after_faults();
         self.run(Command::Connect { name: "dev".into() }).must();
         let Some(version) = self.model.stopped else {
             return;
@@ -1044,6 +1078,19 @@ impl Sim {
         assert!(self.record().must().done);
     }
 
+    /// A new change closes and opens again: the store is not left broken.
+    fn save_after_faults(&mut self) {
+        let table = "ADD TABLE \"AfterFaults\"\n  AREA \"Data\"\n\n".to_string();
+        self.run(Command::Edit {
+            edits: vec![Edit::Add { df: table }],
+        })
+        .must();
+        self.model.draft = self.draft();
+        self.run(Command::CloseProject).must();
+        self.left();
+        self.reopen();
+        assert!(self.model.open, "the project does not open again");
+    }
     fn check_project(&mut self) {
         let Ok(Reply::Project(project)) = self.run(Command::Project) else {
             panic!("project")

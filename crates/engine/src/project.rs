@@ -8,6 +8,15 @@ use oxabl_schema_store::{NewVersion, Store, StoreError};
 
 use crate::schema::{Answer, SchemaSide, Work, storage};
 
+/// Whether the working copy could be saved.
+#[derive(Debug, Default)]
+pub struct Saving {
+    /// Why the last save failed.
+    pub failed: Option<String>,
+    /// The working copy that the person may close without saving.
+    pub agreed: Option<oxabl_schema_image::Digest>,
+}
+
 /// The most bytes of a commit message or a tag.
 pub const MESSAGE_BYTES_MAX: usize = 4_096;
 
@@ -21,10 +30,10 @@ fn file_name(path: &str) -> String {
 impl SchemaSide {
     pub fn create(&mut self, path: &str, df: Option<&str>, events: &mut Vec<Event>) -> Answer {
         let first = match df {
-            Some(df) => Some((df, self.read_df(df)?.0)),
+            Some(df) => Some((df, self.read_df(df)?)),
             None => None,
         };
-        self.save_draft()?;
+        self.leave(events)?;
         self.work = None;
         let mut store = self.shelf.create(Path::new(path)).map_err(storage)?;
         let committed = match &first {
@@ -62,7 +71,7 @@ impl SchemaSide {
     }
 
     pub fn open(&mut self, path: &str, events: &mut Vec<Event>) -> Answer {
-        self.save_draft()?;
+        self.leave(events)?;
         self.work = None;
         let mut store = self.shelf.open(Path::new(path)).map_err(storage)?;
         let work = read_work(&mut *store).map_err(storage)?;
@@ -97,7 +106,7 @@ impl SchemaSide {
         if self.work.is_none() {
             return Ok(Reply::Done);
         }
-        self.save_draft()?;
+        self.leave(events)?;
         self.work = None;
         self.caches.history = None;
         self.changed(events);
@@ -124,7 +133,58 @@ impl SchemaSide {
             table_count: count(tables),
             finding_count: count(finding_count),
             revision,
+            save_failed: self.saving.failed.clone(),
         })
+    }
+
+    /// Saves the working copy before the project closes. When the save fails,
+    /// the first try is refused with the reason, and a second try with the
+    /// same working copy goes on without it: the person agreed to lose it.
+    fn leave(&mut self, events: &mut Vec<Event>) -> Result<(), Failure> {
+        let Some(work) = self.work.as_ref() else {
+            return Ok(());
+        };
+        let digest = work.draft.digest();
+        match self.save_draft() {
+            Ok(()) => {
+                self.saved(Ok(()), events);
+                Ok(())
+            }
+            Err(_) if self.saving.agreed == Some(digest) => {
+                self.saving = Saving::default();
+                Ok(())
+            }
+            Err(failure) => {
+                self.saving.agreed = Some(digest);
+                let message = format!(
+                    "Your changes could not be saved. {} Export the working copy as a .df file, or try again to go on without them.",
+                    failure.message
+                );
+                self.saved(Err(failure), events);
+                Err(Failure::new(FailureKind::Storage, message))
+            }
+        }
+    }
+
+    /// Saves the working copy; on a failure the clients hear why, and the
+    /// caller tries again later.
+    pub fn autosave(&mut self, events: &mut Vec<Event>) -> bool {
+        let result = self.save_draft();
+        let saved = result.is_ok();
+        self.saved(result, events);
+        saved
+    }
+
+    /// Keeps whether the last save worked, and tells the clients when that changes.
+    pub fn saved(&mut self, result: Result<(), Failure>, events: &mut Vec<Event>) {
+        let failed = result.err().map(|failure| failure.message);
+        if failed.is_none() {
+            self.saving.agreed = None;
+        }
+        if failed != self.saving.failed {
+            self.saving.failed = failed;
+            self.changed(events);
+        }
     }
 
     pub fn commit(&mut self, message: &str, tag: Option<&str>, events: &mut Vec<Event>) -> Answer {
@@ -158,6 +218,7 @@ impl SchemaSide {
         work.head_image = work.draft.clone();
         work.origin = Origin::Edit;
         work.unsaved = false;
+        self.saved(Ok(()), events);
         self.changed(events);
         Ok(Reply::Committed(id))
     }

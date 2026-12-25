@@ -71,6 +71,10 @@ pub struct Project {
     pub finding_count: u32,
     /// Grows with every change of the project.
     pub revision: u64,
+    /// Why the working copy could not be saved, until a save works. The app
+    /// keeps trying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_failed: Option<String>,
 }
 
 /// One version where an object changed.
