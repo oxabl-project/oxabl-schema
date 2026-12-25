@@ -145,18 +145,28 @@ impl<'t> Tokens<'t> {
         self.newlines_to(end);
     }
 
+    /// A string to its closing quote; a doubled quote inside is one quote.
     fn quoted(&mut self) {
         let bytes = self.text.as_bytes();
         let mut end = self.position + 1;
         let mut closed = false;
-        while end < bytes.len() && !closed {
-            let length = bytes[end..].iter().position(|byte| *byte == b'"');
-            end = length.map_or(bytes.len(), |length| end + length + 1);
-            closed = length.is_some() && bytes.get(end) != Some(&b'"');
-            end += usize::from(length.is_some() && !closed);
+        for _ in 0..bytes.len() {
+            let rest = bytes.get(end..).unwrap_or_default();
+            let Some(length) = rest.iter().position(|byte| *byte == b'"') else {
+                break;
+            };
+            end += length + 1;
+            if bytes.get(end) != Some(&b'"') {
+                closed = true;
+                break;
+            }
+            end += 1;
         }
-        self.cut |= !closed;
-        self.newlines_to(end.min(bytes.len()));
+        if !closed {
+            self.cut = true;
+            end = bytes.len();
+        }
+        self.newlines_to(end);
     }
 
     fn newlines_to(&mut self, end: usize) {
@@ -485,6 +495,10 @@ fn pieces(text: &str) -> Vec<&str> {
         let Some(cut) = verb_line_after(text, target) else {
             break;
         };
+        assert!(
+            text.as_bytes().get(cut - 1) == Some(&b'\n') && starts_with_verb(text, cut),
+            "a piece starts a line with a verb"
+        );
         pieces.push(text.get(start..cut).unwrap_or_default());
         start = cut;
     }
@@ -495,20 +509,22 @@ fn pieces(text: &str) -> Vec<&str> {
 /// The first position after `from` that follows a line feed and starts with a verb.
 fn verb_line_after(text: &str, from: usize) -> Option<usize> {
     let bytes = text.as_bytes();
-    let mut at = from;
-    while let Some(length) = bytes.get(at..)?.iter().position(|byte| *byte == b'\n') {
-        at += length + 1;
-        let rest = bytes.get(at..)?;
-        let word = rest
-            .iter()
-            .position(|byte| !byte.is_ascii_alphabetic())
-            .unwrap_or(rest.len());
-        let verb = std::str::from_utf8(&rest[..word]).is_ok_and(is_verb);
-        if verb && rest.get(word).is_some_and(|byte| *byte == b' ') {
-            return Some(at);
-        }
-    }
-    None
+    let feeds = bytes.get(from..)?.iter().enumerate();
+    let mut starts = feeds
+        .filter(|(_, byte)| **byte == b'\n')
+        .map(|(at, _)| from + at + 1);
+    starts.find(|&at| starts_with_verb(text, at))
+}
+
+/// Whether the line at `at` starts with a verb and a space.
+fn starts_with_verb(text: &str, at: usize) -> bool {
+    let rest = text.as_bytes().get(at..).unwrap_or_default();
+    let word = rest
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphabetic())
+        .count();
+    let verb = std::str::from_utf8(&rest[..word]).is_ok_and(is_verb);
+    verb && rest.get(word) == Some(&b' ')
 }
 
 /// The objects of `text`, read in pieces at the same time, with the answer of a reading of the
@@ -684,6 +700,8 @@ mod tests {
             "  /* a\ncomment */ CAN-WRITE \"x\"\n",
             "  # a comment\n  LABEL-SA \"R\"\n",
             "  LABEL \"a \"\"quoted\"\" word\" VALMSG-SA \"R\"\n",
+            "  VALMSG-SA a/b\n",
+            "  LABEL-SA \"*\"\n",
         ] {
             assert!(!agrees(&after_table(insert), true), "{insert}");
         }
@@ -693,9 +711,34 @@ mod tests {
         let index = "ADD INDEX \"Name\" ON \"Customer\" \n";
         let text = sports().replacen(index, &format!("{index}  BUFFER-POOL \"Alternate\"\n"), 1);
         assert!(!agrees(&text, true));
-        let update = "UPDATE TABLE \"customer\"\n  CAN-READ \"x\"\n\n";
-        let text = sports().replacen("ADD SEQUENCE", &format!("{update}ADD SEQUENCE"), 1);
-        assert!(!agrees(&text, true));
+        for added in [
+            "UPDATE TABLE \"customer\"\n  CAN-READ \"x\"\n\n",
+            "ADD UNIQUE INDEX \"ByCity\" ON \"Customer\"\n  AREA \"Schema Area\"\n  \
+             BUFFER-POOL \"Alternate\"\n  INDEX-FIELD \"City\" ASCENDING\n\n",
+        ] {
+            let text = sports().replacen("ADD SEQUENCE", &format!("{added}ADD SEQUENCE"), 1);
+            assert!(!agrees(&text, true), "{added}");
+        }
+    }
+
+    /// Texts that a load reads in a way of its own, where only the same rules give the same
+    /// answer.
+    #[test]
+    fn odd_texts_agree() {
+        let field = "UPDATE FIELD \"Name\" OF \"Customer\"";
+        for insert in [
+            format!("  DESCRIPTION \"a\nb\" {field} LABEL-SA \"x\"\n"),
+            format!("  /* a\nb */ {field} LABEL-SA \"x\"\n"),
+            format!("{field} AS NOT-CASE-SENSITIVE\n\n"),
+            format!("{field} TYPE NOT-CASE-SENSITIVE\n\n"),
+            format!("{field} OF NOT-CASE-SENSITIVE\n\n"),
+            format!("{field}\n  CAN-WRITE \"admin\"\n  CAN-WRITE \"*\"\n\n"),
+            "ADD TABLE\n\n".to_string(),
+            "ADD FIELD \"Lone\"\n  NOT-CASE-SENSITIVE\n\n".to_string(),
+            "ADD\n\n".to_string(),
+        ] {
+            agrees(&after_table(&insert), true);
+        }
     }
 
     #[test]
@@ -707,6 +750,8 @@ mod tests {
             "  CAN-READ \"*\"\n",
             "  CAN-READ \"*\" # a comment\n",
             "  CAN-READ\n  \"*\"\n",
+            "  can-read \"*\"\n",
+            "  CAN-READ \"*\"\n  COLOUR\n",
         ] {
             assert!(agrees(&after_table(insert), true), "{insert}");
         }
@@ -762,6 +807,9 @@ mod tests {
             tables(10, 10)
         );
         assert!(across.len() > 2 * super::PIECE_BYTES_MIN);
+        assert!(agrees(&across, true));
+        let fake = "\nADD TABLE \"t5\"\n  CAN-WRITE \"x\"".repeat(60_000);
+        let across = format!("{}/*{fake}\n*/\n{}", tables(0, 10), tables(10, 10));
         assert!(agrees(&across, true));
     }
 
