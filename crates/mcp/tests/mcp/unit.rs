@@ -493,3 +493,72 @@ fn objects_edits_and_scripts_are_described_in_full() {
     let phases = json!(["before", "during", "after"]);
     assert_eq!(scripts["items"]["properties"]["phase"]["enum"], phases);
 }
+
+#[test]
+fn windows_paths_are_placed_on_their_text_alone() {
+    use oxabl_schema_mcp::{Flavor, Problem, Root, text_path};
+    let windows = |text: &str| text_path(text, None, Flavor::Windows);
+    let place = |text: &str| windows(text).map(|path| path.text());
+    assert_eq!(place(r"C:\Users\me\a.df"), Ok(r"C:\Users\me\a.df".into()));
+    assert_eq!(
+        place("c:/Users/me/../you/./b.df"),
+        Ok(r"C:\Users\you\b.df".into())
+    );
+    assert_eq!(place(r"\\host\share\x.df"), Ok(r"\\host\share\x.df".into()));
+    assert_eq!(place("//host/share/x.df"), Ok(r"\\host\share\x.df".into()));
+    assert_eq!(
+        place(r"\\?\UNC\host\share\x.df"),
+        Ok(r"\\host\share\x.df".into())
+    );
+    assert_eq!(place(r"\\?\C:\x.df"), Ok(r"\\?\C:\x.df".into()));
+    assert_eq!(place(r"\\.\pipe\x"), Ok(r"\\.\pipe\x".into()));
+    assert_eq!(place(r"C:x.df"), Err(Problem::NoDrive));
+    assert_eq!(place("C:"), Err(Problem::NoDrive));
+    assert_eq!(place(r"\x.df"), Err(Problem::NoDrive));
+    assert_eq!(place(r"\\host"), Err(Problem::NoShare));
+    assert_eq!(place(r"\\host\"), Err(Problem::NoShare));
+    assert_eq!(place(r"\\?\"), Err(Problem::NoShare));
+    assert_eq!(place(r"C:\..\x.df"), Err(Problem::AboveRoot));
+    assert_eq!(place(r"C:\a\x.df:stream"), Err(Problem::Colon));
+    assert_eq!(place(r"C:\a\x.df."), Err(Problem::Trailing));
+    assert_eq!(place(r"C:\a\x.df "), Err(Problem::Trailing));
+    assert_eq!(place(r"C:\a\... \x.df"), Err(Problem::Trailing));
+    assert_eq!(place("a.df"), Err(Problem::NoBase));
+
+    let folder = windows(r"C:\Work\Schemas").must("a folder");
+    let below = |text: &str| {
+        let path = text_path(text, Some(&folder), Flavor::Windows).must("a path");
+        path.below(&folder).map(<[String]>::to_vec)
+    };
+    assert_eq!(below("a.df"), Some(vec!["a.df".to_string()]));
+    assert_eq!(
+        below(r"c:\work\SCHEMAS\b\a.df"),
+        Some(vec!["b".into(), "a.df".into()])
+    );
+    assert_eq!(below(r"..\Other\a.df"), None);
+    assert_eq!(below(r"\\host\share\a.df"), None);
+    assert_eq!(below(r"D:\Work\Schemas\a.df"), None);
+    assert_eq!(below(r"C:\Work\SchemasX\a.df"), None);
+    let share = windows(r"\\Host\Share\team").must("a share");
+    let on_share = windows(r"\\?\UNC\host\share\TEAM\a.df").must("a path");
+    assert_eq!(on_share.below(&share), Some(&["a.df".to_string()][..]));
+    assert_eq!(
+        share.root,
+        Root::Share {
+            server: "Host".into(),
+            share: "Share".into()
+        }
+    );
+    let unix = text_path("/Work/Schemas/a.df", None, Flavor::Unix).must("a path");
+    assert_eq!(unix.below(&folder), None);
+    let unix_folder = text_path("/work/schemas", None, Flavor::Unix).must("a folder");
+    assert_eq!(unix.below(&unix_folder), None, "Unix names keep their case");
+    assert_eq!(
+        text_path(r"\\host\share\x.df", None, Flavor::Unix).map(|path| path.text()),
+        Err(Problem::NoBase)
+    );
+    assert_eq!(
+        text_path("//host/share/x.df", None, Flavor::Unix).map(|path| path.text()),
+        Ok("/host/share/x.df".into())
+    );
+}

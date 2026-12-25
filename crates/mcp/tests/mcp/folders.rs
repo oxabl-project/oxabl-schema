@@ -108,22 +108,18 @@ fn a_path_cannot_climb_out_with_dots() {
         "export_df",
         &json!({ "path": path(&rig.folder, &format!("../{name}/up.df")) }),
     );
-    let message = refused(&rig, "export_df", &json!({ "path": "missing/../x.df" }));
-    assert_eq!(
-        message,
-        "Give missing/../x.df without .. in a part that is not there."
-    );
+    rig.ok("export_df", &json!({ "path": "missing/../x.df" }));
+    assert!(rig.folder.join("x.df").exists());
+    assert!(!rig.folder.join("missing").exists());
     assert!(!outside.join("up.df").exists());
     rig.ok("export_df", &json!({ "path": "./dot.df" }));
-    let given = path(&rig.folder, "a/../b.df");
-    let message = refused(&rig, "export_df", &json!({ "path": given }));
-    assert_eq!(
-        message,
-        format!("Give {given} without .. in a part that is not there.")
+    rig.ok(
+        "export_df",
+        &json!({ "path": path(&rig.folder, "a/../b.df") }),
     );
-    std::fs::create_dir_all(rig.folder.join("a")).must("a folder");
-    rig.ok("export_df", &json!({ "path": given }));
     assert!(rig.folder.join("b.df").exists());
+    let deep = format!("{}/x.df", "../".repeat(300));
+    refused(&rig, "export_df", &json!({ "path": deep }));
     std::fs::remove_dir_all(&outside).ok();
 }
 
@@ -265,17 +261,18 @@ fn a_pipe_is_never_opened() {
 fn the_project_file_is_not_a_place_to_export_to() {
     let rig = shop(ALL);
     let project = path(&rig.folder, "project.oxs");
-    let message = refused(&rig, "export_df", &json!({ "path": project }));
+    let message = refused(&rig, "create_project", &json!({ "path": project }));
     assert_eq!(
         message,
         format!("{project} is the project file. Give another path.")
     );
-    refused(&rig, "export_df", &json!({ "path": "project.oxs" }));
     refused(
         &rig,
-        "export_df",
+        "create_project",
         &json!({ "path": "./sub/../project.oxs" }),
     );
+    let message = refused(&rig, "export_df", &json!({ "path": "project.oxs" }));
+    assert_eq!(message, "Give a .df file in place of project.oxs.");
     rig.ok("open_project", &json!({ "path": "project.oxs" }));
     assert_eq!(rig.ok("project", &json!({}))["result"]["table_count"], 2);
 }
@@ -283,10 +280,10 @@ fn the_project_file_is_not_a_place_to_export_to() {
 #[test]
 fn a_folder_of_files_is_a_folder_and_a_file_is_a_file() {
     let rig = shop(ALL);
-    let target = path(&rig.folder, "dir");
+    let target = path(&rig.folder, "dir.df");
     let plan = json!({ "from": "empty", "to": "head", "directory": target });
     rig.ok("export_plan", &plan);
-    assert!(rig.folder.join("dir/up.df").exists());
+    assert!(rig.folder.join("dir.df/up.df").exists());
     let message = refused(&rig, "export_df", &json!({ "path": target }));
     assert!(message.ends_with("is not a file."), "{message}");
     let file = path(&rig.folder, "schema.df");
@@ -380,4 +377,232 @@ fn a_connection_is_known_by_its_name_and_its_access_only() {
     }
     let tools = rig.message("tools/list", &json!({}));
     assert!(!tools.to_string().contains(crate::common::SECRET));
+}
+
+#[test]
+fn hidden_files_and_folders_are_never_used() {
+    let rig = shop(ALL);
+    std::fs::create_dir_all(rig.folder.join(".ssh")).must("a folder");
+    for given in [".ssh/keys.df", ".bashrc", ".hidden.df", "sub/.x/y.df"] {
+        let message = refused(&rig, "export_df", &json!({ "path": given }));
+        assert_eq!(
+            message,
+            format!(
+                "{given} has a part that starts with a dot. An assistant may not use hidden files."
+            )
+        );
+    }
+    std::fs::write(rig.folder.join(".ssh/keys.df"), crate::common::SHOP).must("a file");
+    refused(&rig, "import_df", &json!({ "path": ".ssh/keys.df" }));
+    refused(
+        &rig,
+        "compare",
+        &json!({ "from": "file:.ssh/keys.df", "to": "head" }),
+    );
+    refused(
+        &rig,
+        "export_plan",
+        &json!({ "from": "empty", "to": "head", "directory": ".plan" }),
+    );
+    assert!(!rig.folder.join(".ssh/keys.df.html").exists());
+    assert!(!rig.folder.join(".plan").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_hidden_file_is_refused() {
+    use std::os::unix::fs::symlink;
+    let rig = shop(ALL);
+    std::fs::write(rig.folder.join(".secret"), "hello").must("a file");
+    symlink(rig.folder.join(".secret"), rig.folder.join("open.df")).must("a link");
+    let message = refused(&rig, "export_df", &json!({ "path": "open.df" }));
+    assert!(message.contains("starts with a dot"), "{message}");
+    assert_eq!(
+        std::fs::read_to_string(rig.folder.join(".secret")).must("the file"),
+        "hello"
+    );
+}
+
+#[test]
+fn each_tool_writes_and_reads_only_its_own_kind_of_file() {
+    let rig = shop(ALL);
+    for (tool, given, wanted) in [
+        ("export_df", "notes.txt", ".df"),
+        ("export_df", "page.html", ".df"),
+        ("export_df", "df", ".df"),
+        ("export_report", "out.df", ".html or .htm"),
+        ("create_project", "new.df", ".oxs"),
+    ] {
+        let message = refused(&rig, tool, &json!({ "path": given }));
+        assert_eq!(
+            message,
+            format!("Give a {wanted} file in place of {given}.")
+        );
+        assert!(!rig.folder.join(given).exists());
+    }
+    rig.ok("export_report", &json!({ "path": "page.HTML" }));
+    rig.ok("export_report", &json!({ "path": "page.htm" }));
+    std::fs::write(rig.folder.join("notes.txt"), crate::common::SHOP).must("a file");
+    refused(&rig, "import_df", &json!({ "path": "notes.txt" }));
+    refused(&rig, "open_project", &json!({ "path": "schema.df" }));
+    refused(
+        &rig,
+        "compare",
+        &json!({ "from": "file:notes.txt", "to": "head" }),
+    );
+}
+
+#[test]
+fn a_file_or_a_folder_that_the_app_did_not_write_is_not_replaced() {
+    let rig = shop(ALL);
+    std::fs::write(rig.folder.join("mine.df"), "hello\nssh-ed25519 AAAA").must("a file");
+    std::fs::write(rig.folder.join("mine.html"), "<p>notes</p>").must("a file");
+    let message = refused(&rig, "export_df", &json!({ "path": "mine.df" }));
+    assert_eq!(
+        message,
+        "mine.df is there already, and the app did not write it. Give a new name."
+    );
+    refused(&rig, "export_report", &json!({ "path": "mine.html" }));
+    assert_eq!(
+        std::fs::read_to_string(rig.folder.join("mine.df")).must("the file"),
+        "hello\nssh-ed25519 AAAA"
+    );
+    rig.ok("export_df", &json!({ "path": "schema.df" }));
+    rig.ok("export_df", &json!({ "path": "schema.df" }));
+    rig.ok("export_report", &json!({ "path": "page.html" }));
+    rig.ok("export_report", &json!({ "path": "page.html" }));
+    std::fs::write(rig.folder.join("empty.df"), "").must("a file");
+    rig.ok("export_df", &json!({ "path": "empty.df" }));
+
+    let plan = json!({ "from": "empty", "to": "head", "directory": "plan" });
+    rig.ok("export_plan", &plan);
+    rig.ok("export_plan", &plan);
+    std::fs::create_dir_all(rig.folder.join("papers")).must("a folder");
+    std::fs::write(rig.folder.join("papers/notes.txt"), "mine").must("a file");
+    let message = refused(
+        &rig,
+        "export_plan",
+        &json!({ "from": "empty", "to": "head", "directory": "papers" }),
+    );
+    assert_eq!(
+        message,
+        "papers holds files that the app did not write. Give a new folder."
+    );
+    std::fs::create_dir_all(rig.folder.join("blank")).must("a folder");
+    rig.ok(
+        "export_plan",
+        &json!({ "from": "empty", "to": "head", "directory": "blank" }),
+    );
+}
+
+/// The real file system, with a list of every path that the checks looked at.
+struct Recorder(std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>);
+
+impl Recorder {
+    fn note(&self, path: &std::path::Path) {
+        let mut seen = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        seen.push(path.to_path_buf());
+    }
+}
+
+impl oxabl_schema_mcp::Disk for Recorder {
+    fn real_path(&self, path: &std::path::Path) -> std::io::Result<PathBuf> {
+        self.note(path);
+        oxabl_schema_mcp::RealDisk.real_path(path)
+    }
+
+    fn kind(&self, path: &std::path::Path) -> Option<oxabl_schema_mcp::Kind> {
+        self.note(path);
+        oxabl_schema_mcp::RealDisk.kind(path)
+    }
+
+    fn head(&self, path: &std::path::Path, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.note(path);
+        oxabl_schema_mcp::RealDisk.head(path, buffer)
+    }
+
+    fn names(
+        &self,
+        path: &std::path::Path,
+        limit: usize,
+    ) -> std::io::Result<Vec<std::ffi::OsString>> {
+        self.note(path);
+        oxabl_schema_mcp::RealDisk.names(path, limit)
+    }
+}
+
+#[test]
+fn a_path_outside_is_never_looked_at() {
+    use oxabl_schema_mcp::Disk as _;
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let start = crate::common::Start {
+        permissions: ALL,
+        df: Some(crate::common::SHOP),
+        database: false,
+    };
+    let rig = crate::common::rig_on(&start, Box::new(Recorder(seen.clone())));
+    let outside = elsewhere(&rig);
+    let name = outside
+        .file_name()
+        .must("a name")
+        .to_string_lossy()
+        .into_owned();
+    let other = path(&outside, "other.df");
+    let given = [
+        other.clone(),
+        format!("../{name}/other.df"),
+        format!("{}/../{name}/other.df", rig.folder.display()),
+        "//host/share/x.df".to_string(),
+        "/net/host/share/x.df".to_string(),
+        "/dev/null".to_string(),
+        format!("{}x.df", "../".repeat(40)),
+    ];
+    for path in &given {
+        let refusal = refused(&rig, "import_df", &json!({ "path": path }));
+        refused(&rig, "export_df", &json!({ "path": path }));
+        refused(
+            &rig,
+            "schema_summary",
+            &json!({ "version": format!("file:{path}") }),
+        );
+        assert!(refusal.contains("is outside the folders"), "{refusal}");
+    }
+    let missing = refused(
+        &rig,
+        "import_df",
+        &json!({ "path": path(&outside, "none.df") }),
+    );
+    let there = refused(&rig, "import_df", &json!({ "path": other }));
+    assert_eq!(
+        missing.replace("none.df", ""),
+        there.replace("other.df", ""),
+        "the refusal does not say whether the file is there"
+    );
+    let inside = oxabl_schema_mcp::RealDisk
+        .real_path(&rig.folder)
+        .must("the folder");
+    let seen = seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let outside_real = oxabl_schema_mcp::RealDisk
+        .real_path(&outside)
+        .must("the folder");
+    for path in seen.iter() {
+        assert!(
+            !path.starts_with(&outside) && !path.starts_with(&outside_real),
+            "{} was looked at",
+            path.display()
+        );
+        assert!(
+            path.starts_with(&rig.folder)
+                || path.starts_with(&inside)
+                || path.ends_with("oxabl-schema"),
+            "{} was looked at",
+            path.display()
+        );
+    }
+    std::fs::remove_dir_all(&outside).ok();
 }

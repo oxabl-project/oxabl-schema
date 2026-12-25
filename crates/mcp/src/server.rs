@@ -11,6 +11,7 @@ use crate::http::{
     Connection, HEAD_BYTES_MAX, Head, ReadError, Response, find_head_end, parse_head, refuse,
 };
 use crate::protocol::{self, Call};
+use crate::scope::{Disk, RealDisk};
 use crate::{CONNECTIONS_MAX, Permissions, Server, ServerOptions, token};
 
 /// The most requests on one kept connection.
@@ -25,6 +26,7 @@ pub struct Shared {
     folders: Mutex<Vec<PathBuf>>,
     active: AtomicUsize,
     port: u16,
+    disk: Box<dyn Disk>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -72,10 +74,15 @@ pub fn shared(client: Client, options: ServerOptions, port: u16) -> std::io::Res
         folders: Mutex::new(Vec::new()),
         active: AtomicUsize::new(0),
         port,
+        disk: Box::new(RealDisk),
     })
 }
 
-pub fn start(client: Client, options: ServerOptions) -> std::io::Result<Server> {
+pub fn start(
+    client: Client,
+    options: ServerOptions,
+    disk: Box<dyn Disk>,
+) -> std::io::Result<Server> {
     if !token::is_valid(&options.token) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -85,7 +92,9 @@ pub fn start(client: Client, options: ServerOptions) -> std::io::Result<Server> 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.port))?;
     let address = listener.local_addr()?;
     assert!(address.ip().is_loopback());
-    let shared = Arc::new(shared(client, options, address.port())?);
+    let mut shared = shared(client, options, address.port())?;
+    shared.disk = disk;
+    let shared = Arc::new(shared);
     let (sender, receiver) = sync_channel::<TcpStream>(CONNECTIONS_MAX);
     let receiver = Arc::new(Mutex::new(receiver));
     let mut threads = Vec::with_capacity(CONNECTIONS_MAX + 1);
@@ -178,6 +187,7 @@ fn serve(shared: &Shared, mut connection: Connection) {
             stop: &shared.stop,
             gone: &|| connection.client_gone(),
             head: &head,
+            disk: shared.disk.as_ref(),
         };
         let Some(response) = protocol::handle(&call, &body) else {
             return;
@@ -226,6 +236,7 @@ fn answer_whole(shared: &Shared, bytes: &[u8]) -> Result<Option<Response>, ReadE
         stop: &shared.stop,
         gone: &|| false,
         head: &head,
+        disk: shared.disk.as_ref(),
     };
     Ok(protocol::handle(&call, &body[..head.content_length]))
 }
@@ -247,6 +258,7 @@ pub fn answer_message(shared: &Shared, body: &[u8]) -> Option<Vec<u8>> {
         stop: &shared.stop,
         gone: &|| false,
         head: &head,
+        disk: shared.disk.as_ref(),
     };
     protocol::handle(&call, body)
         .map(|response| response.body)

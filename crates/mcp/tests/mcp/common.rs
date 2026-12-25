@@ -10,7 +10,7 @@ use std::time::Duration;
 use oxabl_schema_api::{Access, Command, Connection};
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, World};
 use oxabl_schema_link::AblDialer;
-use oxabl_schema_mcp::{ANSWER_BYTES_MAX, Permissions, Server, ServerOptions};
+use oxabl_schema_mcp::{ANSWER_BYTES_MAX, Disk, Permissions, RealDisk, Server, ServerOptions};
 use serde_json::{Value, json};
 
 pub const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -244,6 +244,11 @@ fn shop_connection(folder: &Path, name: &str, extra: &[&str]) -> Connection {
 }
 
 pub fn rig(start: &Start<'_>) -> Rig {
+    rig_on(start, Box::new(RealDisk))
+}
+
+/// A rig whose checks of paths look at `disk`.
+pub fn rig_on(start: &Start<'_>, disk: Box<dyn Disk>) -> Rig {
     let folder = fresh_folder();
     let world = TestWorld {
         connections: Mutex::new(Vec::new()),
@@ -277,7 +282,7 @@ pub fn rig(start: &Start<'_>) -> Rig {
         token: TOKEN.into(),
         permissions: start.permissions,
     };
-    let server = Server::start(client, options).must("the server");
+    let server = Server::start_with_disk(client, options, disk).must("the server");
     let host = format!("127.0.0.1:{}", server.port());
     Rig {
         server,

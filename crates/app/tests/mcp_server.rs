@@ -968,3 +968,24 @@ fn files_outside_the_project_folder_need_a_folder_that_the_person_allowed() {
     let inside = served.folder.join("inside.df").display().to_string();
     tool_ok(&served, "export_df", json!({ "path": inside }));
 }
+
+#[test]
+fn the_folders_of_the_app_are_never_written() {
+    let served = serve("own-folders", "edit");
+    let own = served.folder.join("config/oxabl-schema");
+    for given in [
+        "config/oxabl-schema/out.df",
+        "config/oxabl-schema/new/out.df",
+    ] {
+        let refused = tool_error(&served, "export_df", json!({ "path": given }));
+        assert_eq!(refused["error"], "not_allowed");
+        assert_eq!(
+            refused["message"],
+            format!("{given} is in a folder of the app's own. Give another path.")
+        );
+    }
+    let report = json!({ "path": own.join("page.html").display().to_string() });
+    tool_error(&served, "export_report", report);
+    assert!(!own.join("out.df").exists() && !own.join("page.html").exists());
+    tool_ok(&served, "export_df", json!({ "path": "config/out.df" }));
+}

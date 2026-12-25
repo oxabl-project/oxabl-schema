@@ -10,6 +10,7 @@ mod base64;
 pub mod bridge;
 mod catalog;
 mod http;
+mod path_text;
 mod protocol;
 mod scope;
 mod server;
@@ -23,8 +24,9 @@ use std::thread::JoinHandle;
 
 use oxabl_schema_engine::Client;
 
+pub use path_text::{Flavor, Problem, Root, TextPath, absolute as text_path};
 pub use protocol::{LEGACY_VERSIONS, MODERN_VERSIONS};
-pub use scope::real_path;
+pub use scope::{Disk, Kind, RealDisk, real_path};
 pub use tools::{LEFT_OUT, tool_names, version_ref};
 
 /// The port of the server when the person names none.
@@ -145,7 +147,20 @@ impl Server {
     ///
     /// The error of the socket, or an invalid token.
     pub fn start(client: Client, options: ServerOptions) -> std::io::Result<Server> {
-        server::start(client, options)
+        server::start(client, options, Box::new(RealDisk))
+    }
+
+    /// Starts a server whose checks of paths look at `disk` in place of the file system.
+    ///
+    /// # Errors
+    ///
+    /// The error of the socket, or an invalid token.
+    pub fn start_with_disk(
+        client: Client,
+        options: ServerOptions,
+        disk: Box<dyn Disk>,
+    ) -> std::io::Result<Server> {
+        server::start(client, options, disk)
     }
 
     #[must_use]

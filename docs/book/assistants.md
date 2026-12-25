@@ -53,7 +53,17 @@ When a switch is off, the assistant gets an answer that names the switch, so it 
 
 ## Which files an assistant may use
 
-An assistant reads and writes files only in the folder of the open project and in the folders that you allow. A short path means a path in the folder of the project. A path that leads out, with `..` or through a link, is refused, and so is anything that is not a plain file, such as a pipe. The answer names the folder that is allowed.
+An assistant reads and writes files only in the folder of the open project, its subfolders, and the folders that you allow. A short path means a path in the folder of the project. The app checks the text of a path before it looks at the disk, so a path outside is refused before anything is opened. A path that leads out, with `..` or through a link, is refused, and so is anything that is not a plain file, such as a pipe. The answer names the folder that is allowed.
+
+Inside those folders, an assistant:
+
+- uses no file or folder whose name starts with a dot, such as `.ssh` or `.bashrc`;
+- uses nothing in the settings and data folders of the app;
+- reads only `.df` files, and opens only `.oxs` projects;
+- writes only `.df` files, reports as `.html` or `.htm`, new `.oxs` projects, and the files of an exported migration or plan;
+- replaces a file only when the app wrote it, and exports a migration or a plan only to a new folder, an empty one, or one that an export wrote before.
+
+On Windows, a path on a network share (`\\server\share`), a device path (`\\?\` or `\\.\`) or a path such as `C:folder` is refused, unless you allowed a folder on that very share.
 
 To allow another folder, open **Settings**, turn the server on, and under **AI assistants** choose **Add folder…** or type the whole path and press `Enter`. It works at once, with no restart. **Remove** takes a folder out again. You can allow up to 64 folders, and the app keeps the list for the next run. A folder that is gone shows **Not found**; the others still work.
 
