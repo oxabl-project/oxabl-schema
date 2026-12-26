@@ -1,6 +1,7 @@
 use oxabl_schema::{Field, SchemaType};
 
 use crate::convert::conversion;
+use crate::names::Name;
 
 /// Rows in one transaction of a script that writes.
 const BATCH_ROWS: u32 = 100;
@@ -63,87 +64,128 @@ fn plain_value(data_type: &SchemaType) -> Option<&'static str> {
     })
 }
 
+/// The formats that a script reads text in, named at its top so that a
+/// person can change them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextForm {
+    Numbers,
+    Dates,
+}
+
 /// A program that changes the rows of `table` in small transactions, with
 /// the schema triggers of the table off.
 pub(crate) struct Batch<'s> {
     pub purpose: &'s str,
-    pub table: &'s str,
+    pub table: Name<'s>,
+    pub text: Option<TextForm>,
     /// A `WHERE` condition on `bRead`.
     pub filter: Option<String>,
+    /// Functions and variables that `skip` and `body` use.
+    pub declare: String,
+    /// Statements on `bRead` that run `NEXT` for a row that stays as it is.
+    pub skip: String,
     /// Statements on `bWrite`, which holds an `EXCLUSIVE-LOCK`.
     pub body: String,
 }
 
 pub(crate) fn batch(batch: &Batch<'_>) -> String {
     let filter = (batch.filter.as_deref()).map_or(String::new(), |f| format!(" WHERE {f}"));
-    let mut out = String::with_capacity(2048);
-    out.push_str(&head(batch.purpose, "Safe to run again."));
+    let table = batch.table;
+    let mut out = String::with_capacity(4096);
+    out.push_str(&head(batch.purpose, "Safe to run again.", batch.text));
     out.push_str("DEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\n");
-    for name in ["iSeen", "iDone", "iFailed"] {
+    for name in ["iSeen", "iFound", "iDone"] {
         put(
             &mut out,
             &format!("DEFINE VARIABLE {name} AS INT64 NO-UNDO."),
         );
     }
-    out.push_str("DEFINE VARIABLE iElement AS INTEGER NO-UNDO.\n\n");
+    out.push_str("DEFINE VARIABLE iElement AS INTEGER NO-UNDO.\n");
+    out.push_str("DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.\n");
+    out.push_str("DEFINE VARIABLE rRow AS ROWID NO-UNDO.\n\n");
+    put(&mut out, &format!("DEFINE BUFFER bRead FOR {table}."));
+    put(&mut out, &format!("DEFINE BUFFER bWrite FOR {table}.\n"));
+    put(&mut out, &format!("DISABLE TRIGGERS FOR DUMP OF {table}."));
     put(
         &mut out,
-        &format!("DEFINE BUFFER bRead FOR {}.", batch.table),
+        &format!("DISABLE TRIGGERS FOR LOAD OF {table}.\n"),
     );
-    put(
-        &mut out,
-        &format!("DEFINE BUFFER bWrite FOR {}.\n", batch.table),
-    );
-    put(
-        &mut out,
-        &format!("DISABLE TRIGGERS FOR LOAD OF {}.\n", batch.table),
-    );
+    out.push_str(&batch.declare);
     put(&mut out, &format!("FOR EACH bRead NO-LOCK{filter}:"));
-    out.push_str("  CREATE ttBatch.\n  ttBatch.rRow = ROWID(bRead).\n  iSeen = iSeen + 1.\n");
+    out.push_str("  iSeen = iSeen + 1.\n");
     put(
         &mut out,
-        &format!("  IF iSeen MODULO {BATCH_ROWS} = 0 THEN\n    RUN writeBatch."),
+        &format!("  IF iSeen MODULO {PROGRESS_ROWS} = 0 THEN\n    MESSAGE \"Rows read:\" iSeen."),
+    );
+    out.push_str("  rRow = ROWID(bRead).\n");
+    out.push_str(&batch.skip);
+    out.push_str("  CREATE ttBatch.\n  ttBatch.rRow = rRow.\n  iFound = iFound + 1.\n");
+    put(
+        &mut out,
+        &format!("  IF iFound MODULO {BATCH_ROWS} = 0 THEN\n    RUN writeBatch."),
     );
     out.push_str("END.\nRUN writeBatch.\n");
-    out.push_str("MESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\n");
+    out.push_str("MESSAGE \"Done:\" iSeen \"rows read,\" iDone \"rows written.\".\n");
     out.push_str(TAIL);
     out.push('\n');
     out.push_str("PROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n");
-    out.push_str("      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.\n");
+    out.push_str("      rRow = ttBatch.rRow.\n");
+    out.push_str("      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.\n");
     out.push_str("      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n");
     out.push_str(&batch.body);
     out.push_str("      iDone = iDone + 1.\n    END.\n  END.\n");
-    out.push_str("  EMPTY TEMP-TABLE ttBatch.\n  MESSAGE \"Rows done:\" iDone.\nEND PROCEDURE.\n");
+    out.push_str("  EMPTY TEMP-TABLE ttBatch.\nEND PROCEDURE.\n");
     out
 }
 
 /// The start of a script: its purpose, and the formats that it reads and
 /// writes numbers and dates in, whatever the session uses.
-fn head(purpose: &str, note: &str) -> String {
+fn head(purpose: &str, note: &str, text: Option<TextForm>) -> String {
     let purpose = purpose.replace("*/", "* /");
-    format!(
-        "/* {purpose} {note} */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\n{}",
-        concat!(
-            "DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\n",
-            "DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\n",
-            "DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\n",
-            "ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n",
-            "       cDates = SESSION:DATE-FORMAT.\n",
-            "SESSION:NUMERIC-FORMAT = \"AMERICAN\".\n",
-            "SESSION:DATE-FORMAT = \"mdy\".\n\n",
-        )
-    )
+    let mut out = format!("/* {purpose} {note} */\n");
+    let (mut numbers, mut dates) = ("\"AMERICAN\"", "\"mdy\"");
+    match text {
+        Some(TextForm::Numbers) => {
+            numbers = "cNumberFormat";
+            out.push_str("/* It reads numbers such as 1,234.5. Use EUROPEAN for 1.234,5. */\n");
+            out.push_str(
+                "DEFINE VARIABLE cNumberFormat AS CHARACTER NO-UNDO INITIAL \"AMERICAN\".\n\n",
+            );
+        }
+        Some(TextForm::Dates) => {
+            dates = "cDateFormat";
+            out.push_str("/* It reads dates as month, day, year. Use dmy or ymd for others. */\n");
+            out.push_str("DEFINE VARIABLE cDateFormat AS CHARACTER NO-UNDO INITIAL \"mdy\".\n\n");
+        }
+        None => {}
+    }
+    out.push_str(concat!(
+        "BLOCK-LEVEL ON ERROR UNDO, THROW.\n\n",
+        "DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\n",
+        "DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\n",
+        "DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\n",
+        "ASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n",
+        "       cDates = SESSION:DATE-FORMAT.\n",
+    ));
+    out.push_str(&format!(
+        "SESSION:NUMERIC-FORMAT = {numbers}.\nSESSION:DATE-FORMAT = {dates}.\n\n"
+    ));
+    out
 }
 
-/// Gives the session its formats back.
-const TAIL: &str =
-    "SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n";
+/// Gives the session its formats back, also after an error.
+const TAIL: &str = concat!(
+    "FINALLY:\n",
+    "  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n",
+    "  SESSION:DATE-FORMAT = cDates.\n",
+    "END FINALLY.\n"
+);
 
-/// A program that reads every row of `table` and counts the rows for which
-/// `test` (a logical expression on `table`) is true.
+/// A program that reads every row of `table`, lists the rows for which
+/// `test` (a logical expression on `table`) is true, and fails when there is one.
 pub(crate) struct Scan<'s> {
     pub purpose: &'s str,
-    pub table: &'s str,
+    pub table: Name<'s>,
     /// `BY` phrases, with their leading space.
     pub order: String,
     /// Statements that run first for each row, such as `NEXT`.
@@ -158,7 +200,7 @@ pub(crate) struct Scan<'s> {
 
 pub(crate) fn scan(scan: &Scan<'_>) -> String {
     let mut out = String::with_capacity(2048);
-    out.push_str(&head(scan.purpose, "Changes nothing."));
+    out.push_str(&head(scan.purpose, "Changes nothing.", None));
     for name in ["iRows", "iFound"] {
         put(
             &mut out,
@@ -169,6 +211,10 @@ pub(crate) fn scan(scan: &Scan<'_>) -> String {
     out.push_str("DEFINE VARIABLE cText AS CHARACTER NO-UNDO.\n");
     out.push_str("DEFINE VARIABLE cKey AS CHARACTER NO-UNDO.\n");
     out.push_str("DEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.\n\n");
+    put(
+        &mut out,
+        &format!("DISABLE TRIGGERS FOR DUMP OF {}.\n", scan.table),
+    );
     put(
         &mut out,
         &format!("FOR EACH {} NO-LOCK{}:", scan.table, scan.order),
@@ -197,15 +243,20 @@ pub(crate) fn scan(scan: &Scan<'_>) -> String {
             string(scan.total)
         ),
     );
+    out.push_str("IF iFound > 0 THEN RETURN ERROR.\n");
     out.push_str(TAIL);
     out
 }
 
 /// A program that writes rows to a file with `EXPORT`.
-pub(crate) fn export(purpose: &str, table: &str, file: &str, values: &str) -> String {
+pub(crate) fn export(purpose: &str, table: Name<'_>, file: &str, values: &str) -> String {
     let mut out = String::with_capacity(1024);
-    out.push_str(&head(purpose, "Optional."));
+    out.push_str(&head(purpose, "Optional.", None));
     out.push_str("DEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\n");
+    put(
+        &mut out,
+        &format!("DISABLE TRIGGERS FOR DUMP OF {table}.\n"),
+    );
     put(
         &mut out,
         &format!("OUTPUT STREAM sOut TO VALUE({}).", string(file)),
@@ -234,4 +285,29 @@ pub(crate) fn export(purpose: &str, table: &str, file: &str, values: &str) -> St
 fn put(out: &mut String, line: &str) {
     out.push_str(line);
     out.push('\n');
+}
+
+/// The extent of `field`, or `None` for a scalar.
+pub(crate) fn extent_of(field: &Field) -> Option<u32> {
+    field.extent.filter(|extent| *extent > 0)
+}
+
+pub(crate) fn indented(text: &str, depth: usize) -> String {
+    let pad = "  ".repeat(depth);
+    text.lines().map(|line| format!("{pad}{line}\n")).collect()
+}
+
+/// Statements on `bWrite` that put the fill value of `field` in each unknown
+/// value of the field `name`, at the depth of a statement of `writeBatch`.
+pub(crate) fn fill_body(field: &Field, name: Name<'_>) -> String {
+    let Some(value) = fill_value(field) else {
+        return String::new();
+    };
+    let text = match extent_of(field) {
+        Some(_) => format!(
+            "DO iElement = 1 TO EXTENT(bWrite.{name}):\n  IF bWrite.{name}[iElement] = ? THEN\n    bWrite.{name}[iElement] = {value}.\nEND.\n"
+        ),
+        None => format!("IF bWrite.{name} = ? THEN\n  bWrite.{name} = {value}.\n"),
+    };
+    indented(&text, 3)
 }

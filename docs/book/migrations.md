@@ -43,9 +43,10 @@ A migration is a list of steps in one order. Simulate, Apply, the exported files
 4. The trigger section.
 5. The post-deploy section: changes that wait for the new programs, such as drops and fields that become mandatory.
 6. The index builds, with `proutil idxactivate`.
-7. The offline section: changes that need the database alone.
-8. The area moves, with `proutil tablemove` or `proutil idxmove`.
-9. The scripts on the new schema.
+7. The copies again, after the clients stop, for the rows that changed since the first copy.
+8. The offline section: changes that need the database alone.
+9. The area moves, with `proutil tablemove` or `proutil idxmove`.
+10. The scripts on the new schema.
 
 Loaded in this order, the steps give exactly the schema you chose. The app checks that when it plans. If it cannot split the change safely, it puts the whole change in the offline section. That section drops and adds a field whose data type or extent changes, and a field that goes from integer to int64. The data of these fields is lost, so the app writes an export of each one instead of a copy. It also writes no script that fills a new mandatory field.
 
@@ -66,10 +67,12 @@ The app writes an ABL program for the data work of a change:
 - A field that becomes mandatory.
 - A new unique index: a check that lists the duplicates first.
 - A dropped field or table: an export of its data.
-- A changed data type or extent: a copy to a new field, then the old field goes and the new one takes its name.
+- A changed data type or extent: a copy to a new field, then the old field goes and the new one takes its name. The copy stops at the first value that does not convert and prints it. It runs again after the clients stop, and writes only the rows that changed since. A copy that keeps less than the old field holds, such as a smaller extent, a decimal that becomes an integer or a date-time that becomes a date, is a **Data loss** risk, and an export of the old values runs first.
 - A narrower format or width: a check that lists the values that do not fit.
 
-A script runs at one of three points: **before**, on the old schema ahead of any load; **during**, after the pre-deploy section, with the new fields there; or **after**, at the end. It reads without locks, changes rows in small transactions, prints its progress, and can run again after a stop. It reads and writes numbers and dates in one format, whatever the formats of the session. The scripts that the app writes change rows with the triggers of the schema off, so a trigger does not run, and cannot fail, during a migration.
+A check that finds a row, such as a duplicate or a value that is too wide, fails its step, so nothing after it runs.
+
+A script runs at one of three points: **before**, on the old schema ahead of any load; **during**, after the pre-deploy section, with the new fields there; or **after**, at the end. It reads without locks, changes rows in small transactions, prints its progress, and can run again after a stop. It reads and writes numbers and dates in one format, whatever the formats of the session. A script that reads text as numbers or dates names the format in a line at its top: change that line when your text is in another format, such as `EUROPEAN` numbers or day-first dates. The scripts that the app writes change rows with the triggers of the schema off, so a trigger does not run, and cannot fail, during a migration.
 
 Pick a script to edit it. The app marks it **Edited** and does not write it again. Choose **Save** to keep it. Quitting, closing the window, or showing the migration of another version asks first when you edited a script and did not save it.
 
@@ -112,14 +115,14 @@ Choose **Simulate**. You need a [connection](database.md), and the migration mus
 1. Check the migration.
 2. Make a test database.
 3. Load the old schema.
-4. Make test rows: three rows in each table that changes, with the triggers of those tables off.
+4. Make test rows: three rows in each table that changes, with values that suit the new type of a field, and with the triggers of those tables off.
 5. Each step of the migration, in the order above.
 6. Read the new schema.
 7. Compare it with the new version.
 
 A script is a program: it runs on this computer with your rights, and can do anything you can. When the migration has scripts that the app did not write, such as scripts from a project that someone sent you, Simulate names them and stops. Read them, then choose **Run the scripts**. An assistant cannot answer for you. If a script changes after Simulate named it, Simulate names it again and runs nothing.
 
-The panel shows each step as it runs, with the time it takes. **Stop** ends the run. At the end it says **Every step passed.** or **A step failed.**, with the message of each step and what to do next. The scratch database is removed when the run ends, with the files that its exports wrote.
+The panel shows each step as it runs, with the time it takes and what its script printed. **Stop** ends the run. At the end it says **Every step passed.** or **A step failed.**, with the message of each step and what to do next. The scratch database is removed when the run ends, with the files that its exports wrote.
 
 A simulation shows that the steps work together. It does not use your data: a script can still be slow, or fail, on real rows.
 

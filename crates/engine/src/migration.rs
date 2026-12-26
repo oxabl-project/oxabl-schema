@@ -78,9 +78,14 @@ impl SchemaSide {
         Ok(Reply::Migration(Box::new(migration)))
     }
 
+    /// The renames and scripts that a project kept with `version`. A script
+    /// that it kept as generated is the text of the app of its time, so the
+    /// plan writes it again.
     fn stored(&mut self, version: VersionId) -> Result<StoredMigration, Failure> {
         let stored = self.work()?.store().migration(version).map_err(storage)?;
-        Ok(stored.unwrap_or_default())
+        let mut stored = stored.unwrap_or_default();
+        stored.scripts.retain(|script| !script.generated);
+        Ok(stored)
     }
 
     /// The version before `version`, or the empty schema for the first one.

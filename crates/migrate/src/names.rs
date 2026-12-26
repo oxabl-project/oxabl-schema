@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
+use std::fmt;
 
-use oxabl_schema::{Schema, SchemaType, Table};
+use oxabl_schema::{ObjectChange, SchemaType, Table};
 use oxabl_schema_image::Compared;
 
 /// The longest name of a schema object.
@@ -65,6 +66,35 @@ pub(crate) fn is_object_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || b"#$%&-_".contains(&byte))
 }
 
+/// A name that OpenEdge allows, so that it can go into a program. The
+/// generators take no other name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Name<'n>(&'n str);
+
+impl<'n> Name<'n> {
+    pub fn new(name: &'n str) -> Option<Name<'n>> {
+        is_object_name(name).then_some(Name(name))
+    }
+
+    pub fn text(self) -> &'n str {
+        self.0
+    }
+}
+
+impl fmt::Display for Name<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+/// The name of an object before a change that names it `name` after.
+fn name_before<'n>(change: &'n ObjectChange, name: &'n str) -> &'n str {
+    match change {
+        ObjectChange::Renamed { from } => from,
+        _ => name,
+    }
+}
+
 fn table_names(table: &Table) -> impl Iterator<Item = &str> {
     let fields = table.fields.iter().map(|field| field.display_name.as_str());
     let indexes = table
@@ -76,29 +106,25 @@ fn table_names(table: &Table) -> impl Iterator<Item = &str> {
         .chain(indexes)
 }
 
-/// A blocker for each name that a script or a step of the plan would name
-/// and that OpenEdge does not allow, so that no such name reaches code.
+/// A blocker for each name of either side that a script or a step of the plan
+/// would name and that OpenEdge does not allow, so that no such name reaches code.
 pub(crate) fn bad_names(compared: &Compared) -> Vec<String> {
-    let mut bad = BTreeSet::new();
-    let sides: [&Schema; 2] = [&compared.from, &compared.to];
+    let mut names: Vec<&str> = Vec::new();
     for table in &compared.diff.tables {
-        for side in sides {
-            let names = side.table(&table.name).into_iter().flat_map(table_names);
-            bad.extend(
-                names
-                    .filter(|name| !is_object_name(name))
-                    .map(str::to_string),
-            );
-        }
-        if !is_object_name(&table.name) {
-            bad.insert(table.name.clone());
-        }
+        let before = name_before(&table.change, &table.name);
+        names.extend([before, table.name.as_str()]);
+        names.extend((compared.from.table(before).into_iter()).flat_map(table_names));
+        names.extend((compared.to.table(&table.name).into_iter()).flat_map(table_names));
     }
     for sequence in &compared.diff.sequences {
-        if !is_object_name(&sequence.name) {
-            bad.insert(sequence.name.clone());
-        }
+        names.extend([
+            name_before(&sequence.change, &sequence.name),
+            sequence.name.as_str(),
+        ]);
     }
+    let bad: BTreeSet<&str> = (names.into_iter())
+        .filter(|name| !is_object_name(name))
+        .collect();
     bad.into_iter()
         .take(BAD_NAMES_MAX)
         .map(|name| format!("OpenEdge does not allow the name {name:?}"))

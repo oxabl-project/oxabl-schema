@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **A copy to a new field stops at a value that does not convert**, and prints it. A check that finds a duplicate or a value that is too wide fails its step. Before, both let the next step drop the old field.
+- **The copy runs again after the clients stop**, for the rows that changed since the first run, so that no write in between is lost. The export README has the step.
+- **A copy that keeps less than the old field holds is Data loss** (MG032): a smaller extent, a decimal that becomes an integer, a date-time that becomes a date. An export of the old values runs first.
+- **A script that reads text as numbers or dates names its format** in a line at its top.
+- **Names are checked on both sides of a rename**, and again in every script that the app writes, so that a name from a project cannot put code in a script.
+- **Multi-tenant tables block** a plan that needs a script to read or write them: a script sees one tenant only.
+- **Scripts turn FIND triggers off** with `DISABLE TRIGGERS FOR DUMP`, as well as the write triggers.
+- Simulate shows what each script printed, and writes test rows that suit the new type of a field.
+
 ## 0.1.1
 
 - **Open a `.df` file again:** when its project file is already there, the app asks whether to open the project, or to open it and load the `.df` file into its working copy. Before, it showed only an error.

@@ -2,6 +2,7 @@ use oxabl_schema_api::{
     MigrationScript, MigrationSection, MigrationStep, ScriptPhase, SectionKind, StepAction,
 };
 
+use crate::script::is_copy;
 use crate::storage::Move;
 use crate::table::TablePlan;
 
@@ -44,6 +45,23 @@ impl Steps<'_> {
         }
     }
 
+    /// The copies again, for the rows that the clients wrote after the first
+    /// copy, as the first step after they stop.
+    fn copies_again(&mut self) {
+        let scripts = self.scripts;
+        let copies = scripts
+            .iter()
+            .filter(|script| script.phase == ScriptPhase::During && is_copy(&script.name));
+        for script in copies {
+            self.push(
+                format!("Run {} again", script.name),
+                StepAction::Script {
+                    name: script.name.clone(),
+                },
+            );
+        }
+    }
+
     fn scripts(&mut self, phase: ScriptPhase) {
         let scripts = self.scripts;
         for script in scripts.iter().filter(|script| script.phase == phase) {
@@ -59,8 +77,8 @@ impl Steps<'_> {
 
 /// Every step of a migration in the order that it runs: the scripts on the
 /// old schema, the pre-deploy section, the copies and fills, the trigger and
-/// post-deploy sections, the index builds, the offline section, the area
-/// moves, and the scripts on the new schema.
+/// post-deploy sections, the index builds, the copies again, the offline
+/// section, the area moves, and the scripts on the new schema.
 pub(crate) fn steps(
     sections: &[MigrationSection],
     scripts: &[MigrationScript],
@@ -88,6 +106,9 @@ pub(crate) fn steps(
                 },
             );
         }
+    }
+    if sections.iter().any(|s| s.kind == SectionKind::Offline) {
+        steps.copies_again();
     }
     steps.load(SectionKind::Offline);
     for one in moves {

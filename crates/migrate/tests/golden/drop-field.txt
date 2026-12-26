@@ -36,7 +36,7 @@ From the newest version to the working copy.
     {
       "name": "export-item-code",
       "phase": "before",
-      "abl": "/* Writes Item.Code with the key of each row to Item-Code.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"Item-Code.d\").\nFOR EACH Item NO-LOCK:\n  EXPORT STREAM sOut Item.ItemNum Item.Code.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Item-Code.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "abl": "/* Writes Item.Code with the key of each row to Item-Code.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Item.\n\nOUTPUT STREAM sOut TO VALUE(\"Item-Code.d\").\nFOR EACH Item NO-LOCK:\n  EXPORT STREAM sOut Item.ItemNum Item.Code.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Item-Code.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
       "generated": true
     }
   ],
@@ -103,6 +103,8 @@ SESSION:DATE-FORMAT = "mdy".
 DEFINE VARIABLE iRows AS INT64 NO-UNDO.
 DEFINE STREAM sOut.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
+
 OUTPUT STREAM sOut TO VALUE("Item-Code.d").
 FOR EACH Item NO-LOCK:
   EXPORT STREAM sOut Item.ItemNum Item.Code.
@@ -112,6 +114,8 @@ FOR EACH Item NO-LOCK:
 END.
 OUTPUT STREAM sOut CLOSE.
 MESSAGE "Done:" iRows "rows written to" "Item-Code.d".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 

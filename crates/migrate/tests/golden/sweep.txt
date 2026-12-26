@@ -502,52 +502,52 @@ index plain on a field that changes type
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 index unique plain on a field that changes type
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name", "check-item-ix"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-ix", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-ix", "Run copy-item-name again", "Load the offline section"]
 index primary plain on a field that changes type
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 index unique primary plain on a field that changes type
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name", "check-item-ix"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-ix", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-ix", "Run copy-item-name again", "Load the offline section"]
 index word plain on a field that changes type
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 index inactive on a field that changes type
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 index unique inactive on a field that changes type
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name", "check-item-ix"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-ix", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-ix", "Run copy-item-name again", "Load the offline section"]
 index primary inactive on a field that changes type
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 index unique primary inactive on a field that changes type
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name", "check-item-ix"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-ix", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-ix", "Run copy-item-name again", "Load the offline section"]
 index word inactive on a field that changes type
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type character -> character
   sections []
   risks []
@@ -557,42 +557,42 @@ type character -> integer
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type character -> int64
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type character -> decimal
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type character -> logical
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type character -> date
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type character -> datetime
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type character -> datetime-tz
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type integer -> character
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type integer -> integer
   sections []
   risks []
@@ -607,7 +607,7 @@ type integer -> decimal
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type integer -> logical
   sections ["Offline"]
   risks ["MG016 Item.Name", "MG026 Item.Name"]
@@ -632,12 +632,12 @@ type int64 -> character
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type int64 -> integer
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type int64 -> int64
   sections []
   risks []
@@ -647,7 +647,7 @@ type int64 -> decimal
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type int64 -> logical
   sections ["Offline"]
   risks ["MG016 Item.Name", "MG026 Item.Name"]
@@ -672,17 +672,17 @@ type decimal -> character
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type decimal -> integer
   sections ["PreDeploy", "Offline"]
-  risks ["MG015 Item.Name"]
-  scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  risks ["MG032 Item.Name"]
+  scripts ["export-item-name", "copy-item-name"]
+  steps ["Run export-item-name", "Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type decimal -> int64
   sections ["PreDeploy", "Offline"]
-  risks ["MG015 Item.Name"]
-  scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  risks ["MG032 Item.Name"]
+  scripts ["export-item-name", "copy-item-name"]
+  steps ["Run export-item-name", "Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type decimal -> decimal
   sections []
   risks []
@@ -712,7 +712,7 @@ type logical -> character
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type logical -> integer
   sections ["Offline"]
   risks ["MG016 Item.Name"]
@@ -752,7 +752,7 @@ type date -> character
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type date -> integer
   sections ["Offline"]
   risks ["MG016 Item.Name"]
@@ -782,17 +782,17 @@ type date -> datetime
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type date -> datetime-tz
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type datetime -> character
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type datetime -> integer
   sections ["Offline"]
   risks ["MG016 Item.Name", "MG026 Item.Name"]
@@ -815,9 +815,9 @@ type datetime -> logical
   steps ["Run export-item-name", "Load the offline section"]
 type datetime -> date
   sections ["PreDeploy", "Offline"]
-  risks ["MG015 Item.Name", "MG026 Item.Name"]
-  scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  risks ["MG032 Item.Name", "MG026 Item.Name"]
+  scripts ["export-item-name", "copy-item-name"]
+  steps ["Run export-item-name", "Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type datetime -> datetime
   sections []
   risks []
@@ -827,12 +827,12 @@ type datetime -> datetime-tz
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type datetime-tz -> character
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type datetime-tz -> integer
   sections ["Offline"]
   risks ["MG016 Item.Name", "MG026 Item.Name"]
@@ -855,14 +855,14 @@ type datetime-tz -> logical
   steps ["Run export-item-name", "Load the offline section"]
 type datetime-tz -> date
   sections ["PreDeploy", "Offline"]
-  risks ["MG015 Item.Name", "MG026 Item.Name"]
-  scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  risks ["MG032 Item.Name", "MG026 Item.Name"]
+  scripts ["export-item-name", "copy-item-name"]
+  steps ["Run export-item-name", "Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type datetime-tz -> datetime
   sections ["PreDeploy", "Offline"]
-  risks ["MG015 Item.Name", "MG026 Item.Name"]
-  scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  risks ["MG032 Item.Name", "MG026 Item.Name"]
+  scripts ["export-item-name", "copy-item-name"]
+  steps ["Run export-item-name", "Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 type datetime-tz -> datetime-tz
   sections []
   risks []
@@ -889,31 +889,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -922,7 +932,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a character field that becomes mandatory with initial None
@@ -946,31 +955,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -979,7 +998,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory character field with initial Some("7")
@@ -1003,31 +1021,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1036,7 +1064,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a character field that becomes mandatory with initial Some("7")
@@ -1060,31 +1087,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1093,7 +1130,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory character field with initial Some("today")
@@ -1117,31 +1153,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1150,7 +1196,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a character field that becomes mandatory with initial Some("today")
@@ -1174,31 +1219,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1207,7 +1262,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory character field with initial Some("now")
@@ -1231,31 +1285,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1264,7 +1328,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a character field that becomes mandatory with initial Some("now")
@@ -1288,31 +1351,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1321,7 +1394,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory character field with initial Some("yes")
@@ -1345,31 +1417,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1378,7 +1460,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a character field that becomes mandatory with initial Some("yes")
@@ -1402,31 +1483,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1435,7 +1526,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory integer field with initial None
@@ -1459,31 +1549,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1492,7 +1592,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a integer field that becomes mandatory with initial None
@@ -1516,31 +1615,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1549,7 +1658,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory integer field with initial Some("7")
@@ -1573,31 +1681,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1606,7 +1724,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a integer field that becomes mandatory with initial Some("7")
@@ -1630,31 +1747,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1663,7 +1790,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory integer field with initial Some("today")
@@ -1687,31 +1813,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1720,7 +1856,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a integer field that becomes mandatory with initial Some("today")
@@ -1744,31 +1879,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1777,7 +1922,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory integer field with initial Some("now")
@@ -1801,31 +1945,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1834,7 +1988,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a integer field that becomes mandatory with initial Some("now")
@@ -1858,31 +2011,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1891,7 +2054,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory integer field with initial Some("yes")
@@ -1915,31 +2077,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -1948,7 +2120,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a integer field that becomes mandatory with initial Some("yes")
@@ -1972,31 +2143,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2005,7 +2186,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory int64 field with initial None
@@ -2029,31 +2209,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2062,7 +2252,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a int64 field that becomes mandatory with initial None
@@ -2086,31 +2275,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2119,7 +2318,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory int64 field with initial Some("7")
@@ -2143,31 +2341,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2176,7 +2384,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a int64 field that becomes mandatory with initial Some("7")
@@ -2200,31 +2407,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2233,7 +2450,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory int64 field with initial Some("today")
@@ -2257,31 +2473,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2290,7 +2516,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a int64 field that becomes mandatory with initial Some("today")
@@ -2314,31 +2539,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2347,7 +2582,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory int64 field with initial Some("now")
@@ -2371,31 +2605,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2404,7 +2648,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a int64 field that becomes mandatory with initial Some("now")
@@ -2428,31 +2671,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2461,7 +2714,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory int64 field with initial Some("yes")
@@ -2485,31 +2737,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2518,7 +2780,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a int64 field that becomes mandatory with initial Some("yes")
@@ -2542,31 +2803,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2575,7 +2846,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory decimal field with initial None
@@ -2599,31 +2869,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2632,7 +2912,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a decimal field that becomes mandatory with initial None
@@ -2656,31 +2935,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2689,7 +2978,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory decimal field with initial Some("7")
@@ -2713,31 +3001,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2746,7 +3044,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a decimal field that becomes mandatory with initial Some("7")
@@ -2770,31 +3067,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2803,7 +3110,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory decimal field with initial Some("today")
@@ -2827,31 +3133,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2860,7 +3176,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a decimal field that becomes mandatory with initial Some("today")
@@ -2884,31 +3199,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2917,7 +3242,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory decimal field with initial Some("now")
@@ -2941,31 +3265,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -2974,7 +3308,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a decimal field that becomes mandatory with initial Some("now")
@@ -2998,31 +3331,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3031,7 +3374,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory decimal field with initial Some("yes")
@@ -3055,31 +3397,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3088,7 +3440,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a decimal field that becomes mandatory with initial Some("yes")
@@ -3112,31 +3463,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3145,7 +3506,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory logical field with initial None
@@ -3169,31 +3529,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3202,7 +3572,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a logical field that becomes mandatory with initial None
@@ -3226,31 +3595,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3259,7 +3638,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory logical field with initial Some("7")
@@ -3283,31 +3661,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3316,7 +3704,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a logical field that becomes mandatory with initial Some("7")
@@ -3340,31 +3727,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3373,7 +3770,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory logical field with initial Some("today")
@@ -3397,31 +3793,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3430,7 +3836,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a logical field that becomes mandatory with initial Some("today")
@@ -3454,31 +3859,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3487,7 +3902,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory logical field with initial Some("now")
@@ -3511,31 +3925,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3544,7 +3968,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a logical field that becomes mandatory with initial Some("now")
@@ -3568,31 +3991,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3601,7 +4034,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory logical field with initial Some("yes")
@@ -3625,31 +4057,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3658,7 +4100,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a logical field that becomes mandatory with initial Some("yes")
@@ -3682,31 +4123,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3715,7 +4166,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory date field with initial None
@@ -3739,31 +4189,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3772,7 +4232,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a date field that becomes mandatory with initial None
@@ -3796,31 +4255,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3829,7 +4298,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory date field with initial Some("7")
@@ -3853,31 +4321,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3886,7 +4364,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a date field that becomes mandatory with initial Some("7")
@@ -3910,31 +4387,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -3943,7 +4430,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory date field with initial Some("today")
@@ -3967,31 +4453,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4000,7 +4496,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a date field that becomes mandatory with initial Some("today")
@@ -4024,31 +4519,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4057,7 +4562,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory date field with initial Some("now")
@@ -4081,31 +4585,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4114,7 +4628,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a date field that becomes mandatory with initial Some("now")
@@ -4138,31 +4651,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4171,7 +4694,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory date field with initial Some("yes")
@@ -4195,31 +4717,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4228,7 +4760,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a date field that becomes mandatory with initial Some("yes")
@@ -4252,31 +4783,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4285,7 +4826,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory datetime field with initial None
@@ -4309,31 +4849,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4342,7 +4892,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a datetime field that becomes mandatory with initial None
@@ -4366,31 +4915,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4399,7 +4958,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory datetime field with initial Some("7")
@@ -4423,31 +4981,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4456,7 +5024,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a datetime field that becomes mandatory with initial Some("7")
@@ -4480,31 +5047,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4513,7 +5090,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory datetime field with initial Some("today")
@@ -4537,31 +5113,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4570,7 +5156,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a datetime field that becomes mandatory with initial Some("today")
@@ -4594,31 +5179,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4627,7 +5222,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory datetime field with initial Some("now")
@@ -4651,31 +5245,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4684,7 +5288,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a datetime field that becomes mandatory with initial Some("now")
@@ -4708,31 +5311,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4741,7 +5354,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory datetime field with initial Some("yes")
@@ -4765,31 +5377,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4798,7 +5420,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a datetime field that becomes mandatory with initial Some("yes")
@@ -4822,31 +5443,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4855,7 +5486,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory datetime-tz field with initial None
@@ -4879,31 +5509,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4912,7 +5552,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a datetime-tz field that becomes mandatory with initial None
@@ -4936,31 +5575,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -4969,7 +5618,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory datetime-tz field with initial Some("7")
@@ -4993,31 +5641,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -5026,7 +5684,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a datetime-tz field that becomes mandatory with initial Some("7")
@@ -5050,31 +5707,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -5083,7 +5750,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory datetime-tz field with initial Some("today")
@@ -5107,31 +5773,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -5140,7 +5816,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a datetime-tz field that becomes mandatory with initial Some("today")
@@ -5164,31 +5839,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -5197,7 +5882,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory datetime-tz field with initial Some("now")
@@ -5221,31 +5905,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -5254,7 +5948,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a datetime-tz field that becomes mandatory with initial Some("now")
@@ -5278,31 +5971,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -5311,7 +6014,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a mandatory datetime-tz field with initial Some("yes")
@@ -5335,31 +6037,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -5368,7 +6080,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a datetime-tz field that becomes mandatory with initial Some("yes")
@@ -5392,31 +6103,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.Extra = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.Extra = ? THEN
@@ -5425,7 +6146,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 add a field
@@ -5454,7 +6174,7 @@ add a field, and a field gets an extent
   sections ["PreDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG018 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 add a field, and a field becomes case sensitive
   sections ["PreDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG020 Item.Name"]
@@ -5469,17 +6189,17 @@ add a field, and a decimal becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG015 Item.Price"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run copy-item-price again", "Load the offline section"]
 add a field, and a text becomes a number
   sections ["PreDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 add a field, and a date becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG015 Item.Since"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Run copy-item-since again", "Load the offline section"]
 add a field, and add an index
   sections ["PreDeploy"]
   risks ["MG003 Item.Extra", "MG005 Item.ByName"]
@@ -5541,7 +6261,7 @@ add a mandatory field, and a field gets an extent
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG019 Item.Extra", "MG018 Item.Name"]
   scripts ["copy-item-name", "fill-item-extra"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run fill-item-extra", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run fill-item-extra", "Load the post-deploy section", "Run copy-item-name again", "Load the offline section"]
 add a mandatory field, and a field becomes case sensitive
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG019 Item.Extra", "MG020 Item.Name"]
@@ -5556,17 +6276,17 @@ add a mandatory field, and a decimal becomes text
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG019 Item.Extra", "MG015 Item.Price"]
   scripts ["copy-item-price", "fill-item-extra"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Run fill-item-extra", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run fill-item-extra", "Load the post-deploy section", "Run copy-item-price again", "Load the offline section"]
 add a mandatory field, and a text becomes a number
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG019 Item.Extra", "MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name", "fill-item-extra"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run fill-item-extra", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run fill-item-extra", "Load the post-deploy section", "Run copy-item-name again", "Load the offline section"]
 add a mandatory field, and a date becomes text
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG019 Item.Extra", "MG015 Item.Since"]
   scripts ["copy-item-since", "fill-item-extra"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Run fill-item-extra", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Run fill-item-extra", "Load the post-deploy section", "Run copy-item-since again", "Load the offline section"]
 add a mandatory field, and add an index
   sections ["PreDeploy", "PostDeploy"]
   risks ["MG003 Item.Extra", "MG019 Item.Extra", "MG005 Item.ByName"]
@@ -5623,7 +6343,7 @@ drop a field, and a field gets an extent
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG011 Item.Since"]
   scripts ["export-item-since", "copy-item-name"]
-  steps ["Run export-item-since", "Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Run export-item-since", "Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 drop a field, and a field becomes case sensitive
   sections ["Offline"]
   risks ["MG020 Item.Name", "MG011 Item.Since"]
@@ -5638,12 +6358,12 @@ drop a field, and a decimal becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Price", "MG011 Item.Since"]
   scripts ["export-item-since", "copy-item-price"]
-  steps ["Run export-item-since", "Load the pre-deploy section", "Run copy-item-price", "Load the offline section"]
+  steps ["Run export-item-since", "Load the pre-deploy section", "Run copy-item-price", "Run copy-item-price again", "Load the offline section"]
 drop a field, and a text becomes a number
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG011 Item.Since"]
   scripts ["export-item-since", "copy-item-name"]
-  steps ["Run export-item-since", "Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Run export-item-since", "Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 drop a field, and a date becomes text
   sections ["Offline"]
   risks ["MG011 Item.Since"]
@@ -5703,7 +6423,7 @@ rename a field, and a field gets an extent
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG009 Item.Sku", "MG021 Item.ByCode"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Run copy-item-name again", "Load the offline section"]
 rename a field, and a field becomes case sensitive
   sections ["PostDeploy", "Offline"]
   risks ["MG020 Item.Name", "MG009 Item.Sku", "MG021 Item.ByCode"]
@@ -5718,17 +6438,17 @@ rename a field, and a decimal becomes text
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG015 Item.Price", "MG009 Item.Sku", "MG021 Item.ByCode"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the post-deploy section", "Run copy-item-price again", "Load the offline section"]
 rename a field, and a text becomes a number
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG009 Item.Sku", "MG021 Item.ByCode"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Run copy-item-name again", "Load the offline section"]
 rename a field, and a date becomes text
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG015 Item.Since", "MG009 Item.Sku", "MG021 Item.ByCode"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the post-deploy section", "Run copy-item-since again", "Load the offline section"]
 rename a field, and add an index
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG009 Item.Sku", "MG021 Item.ByCode", "MG005 Item.ByName"]
@@ -5778,7 +6498,7 @@ a field becomes mandatory, and a field gets an extent
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG019 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field becomes mandatory, and a field becomes case sensitive
   sections ["Offline"]
   risks ["MG019 Item.Name", "MG020 Item.Name"]
@@ -5793,17 +6513,17 @@ a field becomes mandatory, and a decimal becomes text
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG019 Item.Name", "MG015 Item.Price"]
   scripts ["copy-item-price", "fill-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Run fill-item-name", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run fill-item-name", "Load the post-deploy section", "Run copy-item-price again", "Load the offline section"]
 a field becomes mandatory, and a text becomes a number
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG019 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field becomes mandatory, and a date becomes text
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG019 Item.Name", "MG015 Item.Since"]
   scripts ["copy-item-since", "fill-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Run fill-item-name", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Run fill-item-name", "Load the post-deploy section", "Run copy-item-since again", "Load the offline section"]
 a field becomes mandatory, and add an index
   sections ["PreDeploy", "PostDeploy"]
   risks ["MG019 Item.Name", "MG005 Item.ByName"]
@@ -5848,72 +6568,72 @@ a field gets an extent
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and a field becomes case sensitive
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG020 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and integer widens
   sections ["PreDeploy", "Offline"]
   risks ["MG017 Item.Id", "MG018 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and a decimal becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG015 Item.Price"]
   scripts ["copy-item-name", "copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-price", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-price", "Run copy-item-name again", "Run copy-item-price again", "Load the offline section"]
 a field gets an extent, and a text becomes a number
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and a date becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG015 Item.Since"]
   scripts ["copy-item-name", "copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-since", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-since", "Run copy-item-name again", "Run copy-item-since again", "Load the offline section"]
 a field gets an extent, and add an index
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG023 Item.ByName"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and drop an index
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG013 Item.ByCode"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and rename an index
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG010 Item.ByCode2"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and an index becomes unique
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG021 Item.ByCode", "MG029 Item.ByCode"]
   scripts ["copy-item-name", "check-item-bycode"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-bycode", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-bycode", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and an index goes two fields wide
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG021 Item.ByCode"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and an index goes down
   sections ["PreDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG021 Item.ByCode"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and the primary index moves
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG018 Item.Name", "MG022 Item.ByCode"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Run copy-item-name again", "Load the offline section"]
 a field gets an extent, and an index is added on a new field
   sections ["PreDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG018 Item.Name", "MG005 Item.ByExtra"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Build the index Item.ByExtra", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Build the index Item.ByExtra", "Run copy-item-name again", "Load the offline section"]
 a field becomes case sensitive
   sections ["Offline"]
   risks ["MG020 Item.Name"]
@@ -5928,17 +6648,17 @@ a field becomes case sensitive, and a decimal becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG020 Item.Name", "MG015 Item.Price"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run copy-item-price again", "Load the offline section"]
 a field becomes case sensitive, and a text becomes a number
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG020 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a field becomes case sensitive, and a date becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG020 Item.Name", "MG015 Item.Since"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Run copy-item-since again", "Load the offline section"]
 a field becomes case sensitive, and add an index
   sections ["Offline"]
   risks ["MG020 Item.Name", "MG023 Item.ByName"]
@@ -5988,17 +6708,17 @@ integer widens, and a decimal becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG017 Item.Id", "MG015 Item.Price"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run copy-item-price again", "Load the offline section"]
 integer widens, and a text becomes a number
   sections ["PreDeploy", "Offline"]
   risks ["MG017 Item.Id", "MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 integer widens, and a date becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG017 Item.Id", "MG015 Item.Since"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Run copy-item-since again", "Load the offline section"]
 integer widens, and add an index
   sections ["PreDeploy"]
   risks ["MG017 Item.Id", "MG005 Item.ByName"]
@@ -6043,152 +6763,152 @@ a decimal becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Price"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run copy-item-price again", "Load the offline section"]
 a decimal becomes text, and a text becomes a number
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG015 Item.Price"]
   scripts ["copy-item-name", "copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-price", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-price", "Run copy-item-name again", "Run copy-item-price again", "Load the offline section"]
 a decimal becomes text, and a date becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Price", "MG015 Item.Since"]
   scripts ["copy-item-price", "copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Run copy-item-since", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run copy-item-since", "Run copy-item-price again", "Run copy-item-since again", "Load the offline section"]
 a decimal becomes text, and add an index
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Price", "MG005 Item.ByName"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Build the index Item.ByName", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Build the index Item.ByName", "Run copy-item-price again", "Load the offline section"]
 a decimal becomes text, and drop an index
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG015 Item.Price", "MG013 Item.ByCode"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the post-deploy section", "Run copy-item-price again", "Load the offline section"]
 a decimal becomes text, and rename an index
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Price", "MG010 Item.ByCode2"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run copy-item-price again", "Load the offline section"]
 a decimal becomes text, and an index becomes unique
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Price", "MG021 Item.ByCode", "MG029 Item.ByCode"]
   scripts ["copy-item-price", "check-item-bycode"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Run check-item-bycode", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run check-item-bycode", "Run copy-item-price again", "Load the offline section"]
 a decimal becomes text, and an index goes two fields wide
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Price", "MG021 Item.ByCode"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run copy-item-price again", "Load the offline section"]
 a decimal becomes text, and an index goes down
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Price", "MG021 Item.ByCode"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Run copy-item-price again", "Load the offline section"]
 a decimal becomes text, and the primary index moves
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG015 Item.Price", "MG022 Item.ByCode"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Load the post-deploy section", "Run copy-item-price again", "Load the offline section"]
 a decimal becomes text, and an index is added on a new field
   sections ["PreDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG015 Item.Price", "MG005 Item.ByExtra"]
   scripts ["copy-item-price"]
-  steps ["Load the pre-deploy section", "Run copy-item-price", "Build the index Item.ByExtra", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-price", "Build the index Item.ByExtra", "Run copy-item-price again", "Load the offline section"]
 a text becomes a number
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a text becomes a number, and a date becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG015 Item.Since"]
   scripts ["copy-item-name", "copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-since", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-since", "Run copy-item-name again", "Run copy-item-since again", "Load the offline section"]
 a text becomes a number, and add an index
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG023 Item.ByName"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a text becomes a number, and drop an index
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG013 Item.ByCode"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Run copy-item-name again", "Load the offline section"]
 a text becomes a number, and rename an index
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG010 Item.ByCode2"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a text becomes a number, and an index becomes unique
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG021 Item.ByCode", "MG029 Item.ByCode"]
   scripts ["copy-item-name", "check-item-bycode"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-bycode", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run check-item-bycode", "Run copy-item-name again", "Load the offline section"]
 a text becomes a number, and an index goes two fields wide
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG021 Item.ByCode"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a text becomes a number, and an index goes down
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG021 Item.ByCode"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Run copy-item-name again", "Load the offline section"]
 a text becomes a number, and the primary index moves
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG015 Item.Name", "MG026 Item.Name", "MG022 Item.ByCode"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Load the post-deploy section", "Run copy-item-name again", "Load the offline section"]
 a text becomes a number, and an index is added on a new field
   sections ["PreDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG015 Item.Name", "MG026 Item.Name", "MG005 Item.ByExtra"]
   scripts ["copy-item-name"]
-  steps ["Load the pre-deploy section", "Run copy-item-name", "Build the index Item.ByExtra", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-name", "Build the index Item.ByExtra", "Run copy-item-name again", "Load the offline section"]
 a date becomes text
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Since"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Run copy-item-since again", "Load the offline section"]
 a date becomes text, and add an index
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Since", "MG005 Item.ByName"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Build the index Item.ByName", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Build the index Item.ByName", "Run copy-item-since again", "Load the offline section"]
 a date becomes text, and drop an index
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG015 Item.Since", "MG013 Item.ByCode"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the post-deploy section", "Run copy-item-since again", "Load the offline section"]
 a date becomes text, and rename an index
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Since", "MG010 Item.ByCode2"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Run copy-item-since again", "Load the offline section"]
 a date becomes text, and an index becomes unique
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Since", "MG021 Item.ByCode", "MG029 Item.ByCode"]
   scripts ["copy-item-since", "check-item-bycode"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Run check-item-bycode", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Run check-item-bycode", "Run copy-item-since again", "Load the offline section"]
 a date becomes text, and an index goes two fields wide
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Since", "MG021 Item.ByCode"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Run copy-item-since again", "Load the offline section"]
 a date becomes text, and an index goes down
   sections ["PreDeploy", "Offline"]
   risks ["MG015 Item.Since", "MG021 Item.ByCode"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Run copy-item-since again", "Load the offline section"]
 a date becomes text, and the primary index moves
   sections ["PreDeploy", "PostDeploy", "Offline"]
   risks ["MG015 Item.Since", "MG022 Item.ByCode"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the post-deploy section", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Load the post-deploy section", "Run copy-item-since again", "Load the offline section"]
 a date becomes text, and an index is added on a new field
   sections ["PreDeploy", "Offline"]
   risks ["MG003 Item.Extra", "MG015 Item.Since", "MG005 Item.ByExtra"]
   scripts ["copy-item-since"]
-  steps ["Load the pre-deploy section", "Run copy-item-since", "Build the index Item.ByExtra", "Load the offline section"]
+  steps ["Load the pre-deploy section", "Run copy-item-since", "Build the index Item.ByExtra", "Run copy-item-since again", "Load the offline section"]
 add an index
   sections ["PreDeploy"]
   risks ["MG005 Item.ByName"]

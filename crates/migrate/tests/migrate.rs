@@ -229,6 +229,7 @@ fn a_bundle_holds_the_steps_and_the_files() {
         [
             "Load the pre-deploy section",
             "Run copy-item-price",
+            "Run copy-item-price again",
             "Load the offline section"
         ]
     );
@@ -256,19 +257,20 @@ fn every_case_runs_its_steps_in_one_order() {
             "{name}: {:?}",
             migration.steps
         );
-        let scripts = migration
+        let run: std::collections::BTreeSet<&str> = migration
             .steps
             .iter()
-            .filter(|s| matches!(s.action, StepAction::Script { .. }))
-            .count();
-        assert_eq!(
-            scripts,
-            migration.scripts.len(),
-            "{name}: every script is a step"
-        );
+            .filter_map(|step| match &step.action {
+                StepAction::Script { name } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        let written: std::collections::BTreeSet<&str> =
+            migration.scripts.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(run, written, "{name}: every script is a step");
         seen.extend(rank);
     }
-    for rank in 0..=7 {
+    for rank in 0..=8 {
         assert!(
             seen.contains(&rank),
             "no case has a step of rank {rank}: {seen:?}"
@@ -285,6 +287,7 @@ fn rank_of(migration: &Migration, step: &MigrationStep) -> u8 {
             .map(|s| s.phase)
     };
     match &step.action {
+        StepAction::Script { .. } if step.name.ends_with(" again") => 6,
         StepAction::Script { name } => match phase(name) {
             Some(ScriptPhase::Before) => 0,
             Some(ScriptPhase::During) => 2,
@@ -296,8 +299,8 @@ fn rank_of(migration: &Migration, step: &MigrationStep) -> u8 {
             section: PostDeploy,
         } => 4,
         StepAction::ActivateIndex { .. } => 5,
-        StepAction::Load { section: Offline } => 6,
-        StepAction::Move { .. } | StepAction::ForPerson { .. } => 7,
+        StepAction::Load { section: Offline } => 7,
+        StepAction::Move { .. } | StepAction::ForPerson { .. } => 8,
     }
 }
 

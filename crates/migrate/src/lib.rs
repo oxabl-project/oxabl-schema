@@ -8,6 +8,7 @@ mod abl;
 mod bundle;
 mod changes;
 mod convert;
+mod copy;
 mod hints;
 mod names;
 mod risk;
@@ -96,7 +97,7 @@ pub fn plan(
             risk::risk(risk::Code::AllOffline, first_object(&compared), title),
         );
     }
-    let generated = script::scripts(steps, step_plans, outcome.staged, offline);
+    let written = script::scripts(steps, step_plans, outcome.staged, offline);
     let codepage = to.image.codepage().or(from.image.codepage());
     let up: String = outcome.sections.iter().map(|s| s.df.as_str()).collect();
     let widened = int64_fields(step_plans);
@@ -106,8 +107,9 @@ pub fn plan(
         section.df = with_trailer(&section.df, codepage);
     }
     let mut blockers = names::bad_names(&compared);
+    blockers.extend(written.blockers);
     blockers.extend(outcome.blockers);
-    let scripts = merge(generated, scripts);
+    let scripts = merge(written.scripts, scripts);
     let activated = outcome.staged.then_some(step_plans.as_slice());
     let steps = steps::steps(&sections, &scripts, activated, &moves);
     Migration {

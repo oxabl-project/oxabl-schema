@@ -36,7 +36,7 @@ From the newest version to the working copy.
     {
       "name": "export-note",
       "phase": "before",
-      "abl": "/* Writes the rows of Note to note.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"note.d\").\nFOR EACH Note NO-LOCK:\n  EXPORT STREAM sOut Note.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"note.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "abl": "/* Writes the rows of Note to note.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Note.\n\nOUTPUT STREAM sOut TO VALUE(\"note.d\").\nFOR EACH Note NO-LOCK:\n  EXPORT STREAM sOut Note.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"note.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
       "generated": true
     }
   ],
@@ -118,6 +118,8 @@ SESSION:DATE-FORMAT = "mdy".
 DEFINE VARIABLE iRows AS INT64 NO-UNDO.
 DEFINE STREAM sOut.
 
+DISABLE TRIGGERS FOR DUMP OF Note.
+
 OUTPUT STREAM sOut TO VALUE("note.d").
 FOR EACH Note NO-LOCK:
   EXPORT STREAM sOut Note.
@@ -127,6 +129,8 @@ FOR EACH Note NO-LOCK:
 END.
 OUTPUT STREAM sOut CLOSE.
 MESSAGE "Done:" iRows "rows written to" "note.d".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 

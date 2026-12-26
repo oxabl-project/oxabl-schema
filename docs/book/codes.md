@@ -111,4 +111,5 @@ A risk belongs to one change in a [migration](migrations.md). **Online** says th
 | `MG029` | Caution | Yes | No | An index is new and unique, or becomes unique. A script lists the duplicate values first. |
 | `MG030` | Caution | Yes | No | A decimal field gets fewer decimal places. Values are rounded the next time they are written. |
 | `MG031` | Caution | Yes | No | The range of a sequence gets narrower, or its cycling changes. The next value can fail or repeat. |
+| `MG032` | Data loss | No | Yes | A copy to the new field keeps less than the old field holds: elements, decimal places or time. A script exports the old values first. |
 

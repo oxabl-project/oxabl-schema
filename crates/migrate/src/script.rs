@@ -4,15 +4,21 @@ use oxabl_schema::{Field, Index, ObjectChange, SchemaType, Table};
 use oxabl_schema_api::{MigrationScript, ScriptPhase};
 use oxabl_schema_image::Compared;
 
-use crate::abl::{self, Batch, Scan, fill_value, string};
-use crate::convert::{conversion, needs_new_field};
-use crate::names::type_name;
+use crate::abl::{self, Batch, Scan, extent_of, fill_body, indented, string};
+use crate::convert::needs_new_field;
+use crate::copy::{self, Copy};
+use crate::names::Name;
 use crate::table::{FieldWay, TablePlan};
 
 /// The longest name of a script.
 const SCRIPT_NAME_MAX: usize = 64;
 /// The longest name of a file that an export writes, without its extension.
 const FILE_STEM_MAX: usize = 64;
+
+/// Whether a script copies the data of a field to the field that replaces it.
+pub(crate) fn is_copy(name: &str) -> bool {
+    name.starts_with("copy-")
+}
 
 struct Scripts {
     list: Vec<MigrationScript>,
@@ -21,6 +27,8 @@ struct Scripts {
     files: BTreeSet<String>,
     /// The phase of the scripts pushed from now on.
     phase: ScriptPhase,
+    /// The tables that a script reads or writes and that have tenants.
+    tenants: BTreeSet<String>,
 }
 
 impl Scripts {
@@ -43,7 +51,8 @@ impl Scripts {
         format!("{stem}.d")
     }
 
-    fn push(&mut self, parts: &[&str], abl: String) {
+    fn push(&mut self, table: Name<'_>, parts: &[&str], abl: String) {
+        self.tenants.insert(table.text().to_string());
         let base = script_name(parts);
         let bound = self.names.len() + 1;
         let name = (1..=bound)
@@ -67,6 +76,12 @@ impl Scripts {
     }
 }
 
+/// The scripts of a plan, and the tables whose rows a script would miss.
+pub(crate) struct Written {
+    pub scripts: Vec<MigrationScript>,
+    pub blockers: Vec<String>,
+}
+
 /// The scripts that move and check data around the sections. `staged` says
 /// whether the plan has the sections in steps, so that new fields are there
 /// before the scripts run. `offline` says whether it runs as one delta. A plan
@@ -76,12 +91,13 @@ pub(crate) fn scripts(
     plans: &[TablePlan<'_>],
     staged: bool,
     offline: bool,
-) -> Vec<MigrationScript> {
+) -> Written {
     let mut out = Scripts {
         list: Vec::new(),
         names: BTreeSet::new(),
         files: BTreeSet::new(),
         phase: ScriptPhase::Before,
+        tenants: BTreeSet::new(),
     };
     for diff in &compared.diff.tables {
         if diff.change == ObjectChange::Removed {
@@ -104,7 +120,29 @@ pub(crate) fn scripts(
     for plan in plans {
         uniques(&mut out, plan, staged);
     }
-    out.list
+    let blockers = tenant_blockers(compared, &out.tenants);
+    Written {
+        scripts: out.list,
+        blockers,
+    }
+}
+
+fn tenant_blockers(compared: &Compared, tenants: &BTreeSet<String>) -> Vec<String> {
+    let multitenant = |table: &&String| {
+        compared
+            .from
+            .table(table)
+            .is_some_and(|table| table.multitenant)
+    };
+    tenants
+        .iter()
+        .filter(multitenant)
+        .map(|table| {
+            format!(
+                "{table} has tenants. A script sees the rows of one tenant, so the data of the others would be missed."
+            )
+        })
+        .collect()
 }
 
 fn script_name(parts: &[&str]) -> String {
@@ -143,166 +181,98 @@ fn plain_file_name(text: &str) -> bool {
 }
 
 fn export_table(out: &mut Scripts, table: &Table) {
+    let Some(name) = Name::new(&table.display_name) else {
+        return;
+    };
     let stem = match table.dump_name.as_deref() {
         Some(dump) if plain_file_name(dump) => dump,
-        _ => &table.display_name,
+        _ => name.text(),
     };
     let file = out.file(stem);
-    let purpose = format!(
-        "Writes the rows of {} to {file} before the table is dropped.",
-        table.display_name
-    );
-    let abl = abl::export(&purpose, &table.display_name, &file, &table.display_name);
-    out.push(&["export", &table.display_name], abl);
+    let purpose = format!("Writes the rows of {name} to {file} before the table is dropped.");
+    let abl = abl::export(&purpose, name, &file, name.text());
+    out.push(name, &["export", name.text()], abl);
+}
+
+/// Whether a copy keeps less than the old field holds.
+fn lossy(pair: &crate::table::FieldPair<'_>) -> bool {
+    copy::lost(pair.from, pair.to).is_some()
 }
 
 /// One offline delta drops and adds each field that it cannot update, staged or not.
+/// A copy that keeps less than the old field holds also exports the old values.
 fn exports(out: &mut Scripts, plan: &TablePlan<'_>, offline: bool) {
     let lost = (plan.fields.iter())
         .filter(|pair| match pair.way {
             FieldWay::Late => needs_new_field(pair.from, pair.to),
-            FieldWay::Staged { .. } | FieldWay::Int64 => offline,
+            FieldWay::Staged { .. } => offline || lossy(pair),
+            FieldWay::Int64 => offline,
             FieldWay::Normal => false,
         })
         .map(|pair| pair.from);
+    let Some(table) = Name::new(&plan.from.display_name) else {
+        return;
+    };
     for field in plan.dropped_fields.iter().copied().chain(lost) {
-        let table = &plan.from.display_name;
-        let keys = primary_keys(plan.from);
-        let values = format!("{keys} {table}.{}", field.display_name);
-        let file = out.file(&format!("{table}-{}", field.display_name));
+        let Some(name) = Name::new(&field.display_name) else {
+            continue;
+        };
+        let Some(keys) = primary_keys(plan.from, table) else {
+            continue;
+        };
+        let values = format!("{keys} {table}.{name}");
+        let file = out.file(&format!("{table}-{name}"));
         let purpose = format!(
-            "Writes {table}.{} with the key of each row to {file} before its data is lost.",
-            field.display_name
+            "Writes {table}.{name} with the key of each row to {file} before its data is lost."
         );
         let abl = abl::export(&purpose, table, &file, values.trim());
-        out.push(&["export", table, &field.display_name], abl);
+        out.push(table, &["export", table.text(), name.text()], abl);
     }
 }
 
-fn primary_keys(table: &Table) -> String {
+fn primary_keys(table: &Table, name: Name<'_>) -> Option<String> {
     let primary = table
         .indexes
         .iter()
         .find(|index| index.primary && !index.word);
-    match primary {
-        Some(index) => (index.fields.iter())
-            .map(|part| format!("{}.{}", table.display_name, part.display_name))
-            .collect::<Vec<_>>()
-            .join(" "),
-        None => format!("STRING(ROWID({}))", table.display_name),
-    }
+    let Some(index) = primary else {
+        return Some(format!("STRING(ROWID({name}))"));
+    };
+    let parts: Option<Vec<String>> = (index.fields.iter())
+        .map(|part| Name::new(&part.display_name).map(|part| format!("{name}.{part}")))
+        .collect();
+    parts.map(|parts| parts.join(" "))
 }
 
 fn copies(out: &mut Scripts, plan: &TablePlan<'_>) {
+    let Some(table) = Name::new(&plan.from.display_name) else {
+        return;
+    };
     for pair in &plan.fields {
         let FieldWay::Staged { temp, .. } = &pair.way else {
             continue;
         };
-        let Some(function) = conversion(&pair.from.data_type, &pair.to.data_type) else {
+        let (Some(source), Some(temp)) = (Name::new(&pair.from.display_name), Name::new(temp))
+        else {
             continue;
         };
-        let (from, to) = (pair.from, pair.to);
-        let table = &plan.from.display_name;
-        let mut body = copy_body(from, to, temp, function);
-        if to.mandatory {
-            body.push_str(&fill_body(to, temp));
-        }
-        let purpose = format!(
-            "Copies {table}.{} ({}) to {table}.{temp} ({}).",
-            from.display_name,
-            describe(from),
-            describe(to)
-        );
-        let program = abl::batch(&Batch {
-            purpose: &purpose,
+        let copy = Copy {
             table,
-            filter: None,
-            body,
-        });
-        out.push(&["copy", table, &from.display_name], program);
-    }
-}
-
-fn describe(field: &Field) -> String {
-    match field.extent {
-        Some(extent) if extent > 0 => format!("{} extent {extent}", type_name(&field.data_type)),
-        _ => type_name(&field.data_type).to_string(),
-    }
-}
-
-fn copy_body(from: &Field, to: &Field, temp: &str, function: &str) -> String {
-    let convert = |value: String| {
-        if function.is_empty() {
-            value
-        } else {
-            format!("{function}({value})")
+            from: pair.from,
+            to: pair.to,
+            source,
+            temp,
+        };
+        if let Some(program) = copy::script(&copy) {
+            out.push(table, &["copy", table.text(), source.text()], program);
         }
-    };
-    let (source, target) = (extent_of(from), extent_of(to));
-    let (read, write, indent) = match (source, target) {
-        (Some(a), Some(b)) => (
-            format!("bWrite.{}[iElement]", from.display_name),
-            format!("bWrite.{temp}[iElement]"),
-            Some(a.min(b)),
-        ),
-        (Some(_), None) => (
-            format!("bWrite.{}[1]", from.display_name),
-            format!("bWrite.{temp}"),
-            None,
-        ),
-        (None, Some(_)) => (
-            format!("bWrite.{}", from.display_name),
-            format!("bWrite.{temp}[1]"),
-            None,
-        ),
-        (None, None) => (
-            format!("bWrite.{}", from.display_name),
-            format!("bWrite.{temp}"),
-            None,
-        ),
-    };
-    let assign = format!(
-        "ASSIGN {write} = {} NO-ERROR.\nIF ERROR-STATUS:ERROR THEN\n  iFailed = iFailed + 1.\n",
-        convert(read)
-    );
-    match indent {
-        Some(count) => indented(
-            &format!(
-                "DO iElement = 1 TO {count}:\n{}END.\n",
-                indented(&assign, 1)
-            ),
-            3,
-        ),
-        None => indented(&assign, 3),
     }
-}
-
-fn extent_of(field: &Field) -> Option<u32> {
-    field.extent.filter(|extent| *extent > 0)
-}
-
-fn indented(text: &str, depth: usize) -> String {
-    let pad = "  ".repeat(depth);
-    text.lines().map(|line| format!("{pad}{line}\n")).collect()
-}
-
-/// Statements that put the fill value of `field` in each unknown value of
-/// `name` of `bWrite`.
-fn fill_body(field: &Field, name: &str) -> String {
-    let Some(value) = fill_value(field) else {
-        return String::new();
-    };
-    let text = match extent_of(field) {
-        Some(_) => format!(
-            "DO iElement = 1 TO EXTENT(bWrite.{name}):\n  IF bWrite.{name}[iElement] = ? THEN\n    bWrite.{name}[iElement] = {value}.\nEND.\n"
-        ),
-        None => format!("IF bWrite.{name} = ? THEN\n  bWrite.{name} = {value}.\n"),
-    };
-    indented(&text, 3)
 }
 
 fn fills(out: &mut Scripts, plan: &TablePlan<'_>, staged: bool) {
-    let table = &plan.from.display_name;
+    let Some(table) = Name::new(&plan.from.display_name) else {
+        return;
+    };
     let paired = (plan.fields.iter())
         .filter(|p| match p.way {
             FieldWay::Normal | FieldWay::Late => true,
@@ -315,24 +285,40 @@ fn fills(out: &mut Scripts, plan: &TablePlan<'_>, staged: bool) {
         .filter(|new| staged && new.early && new.field.mandatory)
         .map(|new| (new.field.display_name.as_str(), new.field));
     for (name, field) in paired.chain(new) {
+        let Some(name) = Name::new(name) else {
+            continue;
+        };
         let body = fill_body(field, name);
         if body.is_empty() {
             continue;
         }
-        let filter = extent_of(field)
-            .is_none()
-            .then(|| format!("bRead.{name} = ?"));
+        let (filter, skip) = match extent_of(field) {
+            None => (Some(format!("bRead.{name} = ?")), String::new()),
+            Some(_) => (None, unknown_elements(name)),
+        };
         let purpose = format!(
             "Fills the unknown values of {table}.{name} before the field becomes mandatory."
         );
         let program = abl::batch(&Batch {
             purpose: &purpose,
             table,
+            text: None,
             filter,
+            declare: String::new(),
+            skip,
             body,
         });
-        out.push(&["fill", table, name], program);
+        out.push(table, &["fill", table.text(), name.text()], program);
     }
+}
+
+/// Statements on `bRead` that run `NEXT` for a row with no unknown element
+/// in the field `name`.
+fn unknown_elements(name: Name<'_>) -> String {
+    let text = format!(
+        "lChange = NO.\nDO iElement = 1 TO EXTENT(bRead.{name}):\n  IF bRead.{name}[iElement] = ? THEN\n    lChange = YES.\nEND.\nIF NOT lChange THEN\n  NEXT.\n"
+    );
+    indented(&text, 1)
 }
 
 fn uniques(out: &mut Scripts, plan: &TablePlan<'_>, staged: bool) {
@@ -344,9 +330,13 @@ fn uniques(out: &mut Scripts, plan: &TablePlan<'_>, staged: bool) {
         if !index.unique || index.word {
             continue;
         }
-        if let Some(program) = unique_check(plan, index, staged) {
+        let Some(table) = Name::new(&plan.from.display_name) else {
+            continue;
+        };
+        if let Some(program) = unique_check(plan, table, index, staged) {
             out.push(
-                &["check", &plan.from.display_name, &index.display_name],
+                table,
+                &["check", table.text(), &index.display_name],
                 program,
             );
         }
@@ -369,13 +359,18 @@ fn folds_case(plan: &TablePlan<'_>, index: &Index) -> bool {
     })
 }
 
-fn unique_check(plan: &TablePlan<'_>, index: &Index, staged: bool) -> Option<String> {
-    let table = &plan.from.display_name;
+fn unique_check(
+    plan: &TablePlan<'_>,
+    table: Name<'_>,
+    index: &Index,
+    staged: bool,
+) -> Option<String> {
     let mut order = String::new();
     let mut unknown = Vec::with_capacity(index.fields.len());
     let mut key = Vec::with_capacity(index.fields.len());
     for part in &index.fields {
-        let name = plan.current_name(part.name.as_str(), staged)?;
+        let current = plan.current_name(part.name.as_str(), staged)?;
+        let name = Name::new(&current)?;
         let field = plan.to.get_field(&part.name)?;
         let value = format!("{table}.{name}");
         let folded = field.data_type == SchemaType::Character && !field.case_sensitive;
@@ -414,7 +409,9 @@ fn unique_check(plan: &TablePlan<'_>, index: &Index, staged: bool) -> Option<Str
 }
 
 fn widths(out: &mut Scripts, plan: &TablePlan<'_>) {
-    let table = &plan.from.display_name;
+    let Some(table) = Name::new(&plan.from.display_name) else {
+        return;
+    };
     for pair in &plan.fields {
         if !matches!(pair.way, FieldWay::Normal | FieldWay::Int64) {
             continue;
@@ -422,7 +419,9 @@ fn widths(out: &mut Scripts, plan: &TablePlan<'_>) {
         let Some(wide) = too_wide(pair.from, pair.to) else {
             continue;
         };
-        let name = &pair.from.display_name;
+        let Some(name) = Name::new(&pair.from.display_name) else {
+            continue;
+        };
         let value = format!("{table}.{name}");
         let each = match extent_of(pair.from) {
             Some(extent) => format!(
@@ -442,7 +441,7 @@ fn widths(out: &mut Scripts, plan: &TablePlan<'_>) {
             found: "Too wide:",
             total: "values too wide.",
         });
-        out.push(&["width", table, name], program);
+        out.push(table, &["width", table.text(), name.text()], program);
     }
 }
 
