@@ -4,9 +4,14 @@ use std::path::Path;
 use oxabl_schema_docs::page;
 
 /// The sections of `shortcuts.md` and the key context that each one lists.
-const SECTIONS: [(&str, &str); 4] = [
+const SECTIONS: [(&str, &str); 6] = [
     ("In the window", "Shell"),
-    ("In lists and grids", "SchemaGrid"),
+    ("On the Schema screen", "SchemaScreen"),
+    ("In lists and grids", "ListGrid"),
+    (
+        "In the field grid, the index list and the table list",
+        "SchemaGrid",
+    ),
     ("On the Data screen, the charts and the diagram", "DataGrid"),
     ("In the guide", "Guide"),
 ];
@@ -21,6 +26,8 @@ fn app_source(file: &str) -> String {
 fn context(token: &str) -> &'static str {
     match token.trim() {
         "shell" | "Some(SHELL)" => "Shell",
+        "schema" | "Some(SCHEMA)" => "SchemaScreen",
+        "list" | "Some(LIST)" => "ListGrid",
         "grid" | "Some(GRID)" => "SchemaGrid",
         "data" | "Some(DATA)" => "DataGrid",
         "Some(\"Guide\")" => "Guide",

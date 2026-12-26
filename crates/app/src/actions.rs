@@ -67,9 +67,12 @@ gpui_kit::actions!(
 pub const SHELL: &str = "Shell";
 /// The key context of the Schema screen, where the keys that change objects work.
 pub const SCHEMA: &str = "SchemaScreen";
-/// The key context of the field grid and the object list.
+/// The key context of the field grid, the index list and the table list: the keys that change
+/// objects. They also hold [`LIST`].
 pub const GRID: &str = "SchemaGrid";
-/// The key context of the lists of Versions, Changes and Migration, which change no object.
+/// The contexts of an element that is both a list and a grid of objects.
+pub const GRID_KEYS: &str = "ListGrid SchemaGrid";
+/// The key context of every list and grid: the keys of navigation.
 pub const LIST: &str = "ListGrid";
 /// The key context of the grid of rows on the Data screen.
 pub const DATA: &str = "DataGrid";
@@ -155,18 +158,6 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-shift-p", TogglePin, shell),
         KeyBinding::new("ctrl-v", PasteFields, grid),
         KeyBinding::new("ctrl-d", DuplicateTable, schema),
-        KeyBinding::new("up", CellUp, grid),
-        KeyBinding::new("down", CellDown, grid),
-        KeyBinding::new("left", CellLeft, grid),
-        KeyBinding::new("right", CellRight, grid),
-        KeyBinding::new("tab", CellNext, grid),
-        KeyBinding::new("shift-tab", CellPrevious, grid),
-        KeyBinding::new("enter", CellEdit, grid),
-        KeyBinding::new("f2", CellEdit, grid),
-        KeyBinding::new("escape", CellCancel, grid),
-        KeyBinding::new("space", CellToggle, grid),
-        KeyBinding::new("home", CellFirst, grid),
-        KeyBinding::new("end", CellLast, grid),
         KeyBinding::new("delete", RemoveSelected, grid),
         KeyBinding::new("shift-up", SelectUp, grid),
         KeyBinding::new("shift-down", SelectDown, grid),

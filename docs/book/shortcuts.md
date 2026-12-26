@@ -16,11 +16,6 @@ You can reach everything in the app from the keyboard. `Tab` and `Shift+Tab` mov
 | `Ctrl+S` | Commit. |
 | `Ctrl+Z` | Undo. |
 | `Ctrl+Shift+Z` or `Ctrl+Y` | Redo. |
-| `Ctrl+Shift+T` | Add a table. Schema only. |
-| `Ctrl+Shift+F` | Add a field. Schema only. |
-| `Ctrl+Shift+I` | Add an index. Schema only. |
-| `Ctrl+Shift+Q` | Add a sequence. Schema only. |
-| `Ctrl+D` | Duplicate the open table. Schema only. |
 | `Ctrl+F` | Go to the filter box. |
 | `Ctrl+B` | Show or hide the list of tables. |
 | `Ctrl+I` | Show or hide the details panel. |
@@ -43,9 +38,19 @@ You can reach everything in the app from the keyboard. `Tab` and `Shift+Tab` mov
 | `Ctrl+Q` | Quit. |
 | `Esc` | Close the panel or the dialog that is on top. |
 
-The keys marked "Schema only" do nothing on other screens, and nothing while the palette or a dialog is open. The palette has an entry for each of them.
-
 The `?` button in the title bar does what `F1` does.
+
+## On the Schema screen
+
+These keys work only on the Schema screen. They do nothing on other screens, or while the palette or a dialog is open. The palette has an entry for each of them.
+
+| Keys | What they do |
+| --- | --- |
+| `Ctrl+Shift+T` | Add a table. |
+| `Ctrl+Shift+F` | Add a field. |
+| `Ctrl+Shift+I` | Add an index. |
+| `Ctrl+Shift+Q` | Add a sequence. |
+| `Ctrl+D` | Duplicate the open table. |
 
 ## In lists and grids
 
@@ -60,7 +65,9 @@ This works in the field grid, the index list, the table list, the Changes tree, 
 | `Esc` | Cancel the edit. |
 | `Space` | Switch a yes or no cell, or tick a step of a migration. |
 
-These keys work only in the field grid, the index list and the table list, where the row that has the focus is the one they change. The Changes tree, the version list and the steps of a migration change no object.
+## In the field grid, the index list and the table list
+
+These keys work only here, where the row that has the focus is the one they change. The Changes tree, the version list and the steps of a migration change no object.
 
 | Keys | What they do |
 | --- | --- |

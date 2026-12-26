@@ -17,7 +17,7 @@ use oxabl_schema_api::{AttributeEdit, Edit, FieldView, TableView};
 use super::df;
 use crate::actions::{
     CellCancel, CellDown, CellEdit, CellFirst, CellLast, CellLeft, CellNext, CellPrevious,
-    CellRight, CellToggle, CellUp, CopyFields, CursorDown, CursorUp, GRID, MoveDown, MoveUp,
+    CellRight, CellToggle, CellUp, CopyFields, CursorDown, CursorUp, GRID_KEYS, MoveDown, MoveUp,
     SelectAll, SelectDown, SelectUp, ToggleMark,
 };
 use crate::session::{Session, SessionEvent};
@@ -1209,7 +1209,7 @@ impl Render for FieldGrid {
         let root = div()
             .id("fields")
             .test_support()
-            .key_context(GRID)
+            .key_context(GRID_KEYS)
             .track_focus(&self.focus)
             .role(Role::Grid)
             .aria_label("Fields of the table")

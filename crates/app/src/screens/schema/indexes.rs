@@ -15,7 +15,7 @@ use gpui_kit::{
 use oxabl_schema_api::{Edit, IndexFieldView, IndexView, TableView};
 
 use super::df;
-use crate::actions::{CellDown, CellFirst, CellLast, CellNext, CellPrevious, CellUp, GRID};
+use crate::actions::{CellDown, CellFirst, CellLast, CellNext, CellPrevious, CellUp, GRID_KEYS};
 use crate::session::{Session, SessionEvent};
 use crate::theme::Look;
 use crate::widgets::{caption, icon_button, quiet};
@@ -259,7 +259,7 @@ impl IndexPanel {
         div()
             .id("index-list")
             .test_support()
-            .key_context(GRID)
+            .key_context(GRID_KEYS)
             .track_focus(&self.focus)
             .role(Role::List)
             .aria_label("Indexes of the table")
