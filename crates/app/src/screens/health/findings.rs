@@ -92,6 +92,7 @@ impl HealthScreen {
                 }
                 this.update(cx, |screen, cx| {
                     screen.fixed = Some(fixed);
+                    screen.fix_seen = false;
                     cx.notify();
                 })
                 .ok();

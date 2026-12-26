@@ -54,6 +54,8 @@ pub struct HealthScreen {
     list: ListState,
     /// What the last fix did, for the person to see and undo.
     fixed: Option<Result<String, String>>,
+    /// Whether the revision that the fix made came; a later one takes the note away.
+    fix_seen: bool,
     sampling: bool,
     /// Why the last measure failed, while the connection still works.
     measure_failed: Option<String>,
@@ -91,6 +93,7 @@ impl HealthScreen {
             items: Rc::new(Vec::new()),
             list: ListState::new(0, ListAlignment::Top, gpui_kit::px(200.)),
             fixed: None,
+            fix_seen: false,
             sampling: false,
             measure_failed: None,
             drawn: false,
@@ -109,6 +112,12 @@ impl HealthScreen {
         let revision = self.session.read(cx).project.as_ref().map(|p| p.revision);
         if revision != self.revision {
             self.revision = revision;
+            if matches!(self.fixed, Some(Ok(_))) {
+                if self.fix_seen {
+                    self.fixed = None;
+                }
+                self.fix_seen = true;
+            }
             if revision.is_some() {
                 self.read_findings(cx);
                 self.read_measures(cx);

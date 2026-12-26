@@ -416,6 +416,7 @@ fn health_shows_findings_measures_and_fixes(cx: &mut TestAppContext) {
     });
 
     fix_and_undo(cx, handle, &shell, &client);
+    fix_then_edit(cx, handle, &client);
 }
 
 /// The level filter keeps the findings of one level.
@@ -457,20 +458,7 @@ fn fix_and_undo(
                 matches!(e.path().last(), Some(ElementId::NamedInteger(name, _)) if name.as_ref() == "health-fix")
             })
     });
-    let fix = cx.update_window(handle, |_, window, _| {
-        window
-            .elements()
-            .into_iter()
-            .find_map(|e| match e.path().last() {
-                Some(id @ ElementId::NamedInteger(name, _)) if name.as_ref() == "health-fix" => {
-                    Some(id.clone())
-                }
-                _ => None,
-            })
-    });
-    let Some(fix) = fix.sure() else {
-        panic!("the shop schema has a finding with a fix");
-    };
+    let fix = fix_button(cx, handle);
     let session = cx.update(|cx| shell.read(cx).session().clone());
     let before = cx.update(|cx| session.read(cx).project.as_ref().map(|p| p.changed_objects));
     act(cx, handle, |window, cx| window.click(fix, cx));
@@ -483,6 +471,53 @@ fn fix_and_undo(
     let after = session.clone();
     wait_until(cx, handle, "the undo", move |_, cx| {
         after.read(cx).project.as_ref().map(|p| p.changed_objects) == before
+    });
+}
+
+/// The button of the first finding that has a fix.
+fn fix_button(cx: &mut TestAppContext, handle: AnyWindowHandle) -> ElementId {
+    let fix = cx.update_window(handle, |_, window, _| {
+        window
+            .elements()
+            .into_iter()
+            .find_map(|e| match e.path().last() {
+                Some(id @ ElementId::NamedInteger(name, _)) if name.as_ref() == "health-fix" => {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+    });
+    fix.sure()
+        .unwrap_or_else(|| panic!("the shop schema has a finding with a fix"))
+}
+
+/// Fixes the finding again, then edits something else: the note of the fix, and its Undo, go.
+fn fix_then_edit(cx: &mut TestAppContext, handle: AnyWindowHandle, client: &Client) {
+    wait_until(cx, handle, "the finding again", |window, _| {
+        window.elements().into_iter().any(|e| {
+                matches!(e.path().last(), Some(ElementId::NamedInteger(name, _)) if name.as_ref() == "health-fix")
+            })
+    });
+    let fix = fix_button(cx, handle);
+    act(cx, handle, |window, cx| window.click(fix, cx));
+    wait_until(cx, handle, "the fix", |window, _| {
+        window.try_find("health-undo").is_some()
+    });
+    let object = oxabl_schema_api::ObjectName {
+        kind: oxabl_schema_api::ObjectKind::Field,
+        table: Some("Item".into()),
+        name: "Name".into(),
+    };
+    let label = oxabl_schema_api::Edit::Set {
+        object,
+        attribute: oxabl_schema_api::AttributeEdit {
+            keyword: "LABEL".into(),
+            value: Some("Later".into()),
+        },
+    };
+    client.call(Command::Edit { edits: vec![label] }).sure();
+    wait_until(cx, handle, "the note to go", |window, _| {
+        window.try_find("health-undo").is_none()
     });
 }
 
