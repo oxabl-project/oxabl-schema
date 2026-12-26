@@ -661,6 +661,18 @@ impl Session {
         self.send(Command::Edit { edits }, cx, |this, _, cx| this.refresh(cx));
     }
 
+    /// Applies the edits, and says `done` once the engine took them.
+    pub fn edit_announced(&mut self, edits: Vec<Edit>, done: String, cx: &mut Context<Self>) {
+        if edits.is_empty() {
+            self.announce(done, cx);
+            return;
+        }
+        self.send(Command::Edit { edits }, cx, move |this, _, cx| {
+            this.announce(done, cx);
+            this.refresh(cx);
+        });
+    }
+
     /// Applies the edits and selects `then` when they succeed.
     pub fn edit_and_select(&mut self, edits: Vec<Edit>, then: Selected, cx: &mut Context<Self>) {
         self.send(Command::Edit { edits }, cx, move |this, _, cx| {

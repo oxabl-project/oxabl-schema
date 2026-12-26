@@ -4,6 +4,8 @@
 
 - **Keys that change objects:** Delete, Ctrl+V, Ctrl+A, Alt+Up and Alt+Down no longer change the schema from the lists of Versions, Changes and Migration. Add table, Add field, Add index, Add sequence and Duplicate work on the Schema screen only, and not behind the palette.
 - **Remove and Rename buttons:** they name the table or sequence they act on, and act on it whatever has the focus. Remove with a key acts on the field, index or table that has the focus.
+- **Messages that say a change is done:** "N fields removed", "Moved down" and the like come after the engine took the change. Before, a refused change was announced as done.
+- **A version in between that loses data:** the refusal says to apply that version by itself first.
 - **Diagram:** it shows the table that you picked last on Schema, not the first one.
 - **Rename a field in the grid:** the Details panel and the cursor follow the field to its new name. Before, the panel went blank.
 - **Cancel on the connection dialog:** it stops the connection that the dialog started, and the answer of a connection that ends late no longer closes the next dialog.

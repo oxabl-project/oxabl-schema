@@ -620,16 +620,12 @@ impl SchemaScreen {
                 let count = fields.len();
                 let edits = fields.into_iter().map(|df| Edit::Add { df }).collect();
                 self.tab = TableTab::Fields;
-                self.session.update(cx, |s, cx| {
-                    s.edit(edits, cx);
-                    s.announce(
-                        match count {
-                            1 => "1 field added.".to_string(),
-                            n => format!("{n} fields added."),
-                        },
-                        cx,
-                    );
-                });
+                let text = match count {
+                    1 => "1 field added.".to_string(),
+                    n => format!("{n} fields added."),
+                };
+                self.session
+                    .update(cx, |s, cx| s.edit_announced(edits, text, cx));
             }
             Err(message) => self.session.update(cx, |s, cx| s.fail(message, cx)),
         }
@@ -750,10 +746,9 @@ impl SchemaScreen {
                     object: df::field(&table, name),
                 })
                 .collect();
-            self.session.update(cx, |s, cx| {
-                s.edit(edits, cx);
-                s.announce(format!("{count} fields removed."), cx);
-            });
+            let text = format!("{count} fields removed.");
+            self.session
+                .update(cx, |s, cx| s.edit_announced(edits, text, cx));
             return;
         }
         self.session

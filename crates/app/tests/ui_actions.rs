@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use oxabl_schema_api::{AttributeEdit, Command, Edit, ObjectKind, ObjectName};
 use oxabl_schema_app::screens::Screen;
-use oxabl_schema_app::session::Session;
+use oxabl_schema_app::session::{Session, SessionEvent};
 use oxabl_schema_app::{Options, Shell};
 use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
 use oxabl_schema_engine::{Client, MemoryShelf};
@@ -569,4 +569,36 @@ fn the_diagram_shows_the_table_that_schema_picked_last(cx: &mut TestAppContext) 
             .and_then(|e| e.label().map(str::to_string));
         status.is_some_and(|s| s.starts_with("Employee with"))
     });
+}
+
+#[gpui_kit::test]
+fn a_refused_removal_is_not_announced_as_done(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let log = said.clone();
+    let _listening = cx.update(|cx| {
+        cx.subscribe(&ui.session, move |_, event: &SessionEvent, _| {
+            if let SessionEvent::Announce(text) = event {
+                log.borrow_mut().push(text.clone());
+            }
+        })
+    });
+    ui.wait(cx, "the cells", |window, _| {
+        window.try_find_by_label("Name Country").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        let path = window.find_by_label("Name Country").path().to_vec();
+        window.click(path.last().cloned().unwrap_or_else(|| panic!("an id")), cx);
+        window.press("shift-down", cx);
+        window.press("delete", cx);
+    });
+    ui.settle(cx);
+    ui.settle(cx);
+    assert!(
+        ui.fields(cx).iter().any(|f| f == "Country"),
+        "the index holds it"
+    );
+    let said = said.borrow().join(" | ");
+    assert!(!said.contains("removed"), "{said}");
 }

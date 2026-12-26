@@ -610,9 +610,11 @@ impl FieldGrid {
             return;
         }
         self.session.update(cx, |s, cx| {
-            s.edit(edits, cx);
             if fields > 1 {
-                s.announce(format!("{} set on {fields} fields.", column.title()), cx);
+                let text = format!("{} set on {fields} fields.", column.title());
+                s.edit_announced(edits, text, cx);
+            } else {
+                s.edit(edits, cx);
             }
         });
     }
@@ -875,10 +877,8 @@ impl FieldGrid {
             self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
         }
         let text = if down { "Moved down." } else { "Moved up." };
-        self.session.update(cx, |s, cx| {
-            s.edit(edits, cx);
-            s.announce(text, cx);
-        });
+        self.session
+            .update(cx, |s, cx| s.edit_announced(edits, text.to_string(), cx));
     }
 
     /// Copies the chosen fields as rows of a spreadsheet, which Paste fields reads.
