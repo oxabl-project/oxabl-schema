@@ -79,9 +79,7 @@ fn a_last_change_that_was_cut_says_what_the_open_did() {
     let memory = read_bytes(&torn).must("the file opens");
     assert_eq!(
         memory.repaired().as_deref(),
-        Some(
-            "The last change in the project file was not written whole. The app opened the file without it."
-        )
+        Some("The project file was damaged. The app opened it with 1 whole version.")
     );
     std::fs::write(&path, &torn).must("a torn file");
     let store = FileShelf::default().open(&path).must("the file opens");
@@ -91,7 +89,7 @@ fn a_last_change_that_was_cut_says_what_the_open_did() {
         store.repaired().as_deref(),
         Some(
             format!(
-                "The last change in the project file was not written whole. The app opened the file without it and kept its bytes in {kept}."
+                "The project file was damaged. The app opened it with 1 whole version and kept the damaged file as {kept}."
             )
             .as_str()
         )
@@ -100,49 +98,24 @@ fn a_last_change_that_was_cut_says_what_the_open_did() {
 }
 
 #[test]
-fn the_zeros_of_a_cut_change_are_told_from_other_damage() {
+fn an_end_that_is_no_record_is_cut_and_told() {
     let directory = folder();
     let (_, short, bytes) = two_versions(&directory);
-    for zeros in [16, 17, 100] {
-        let mut torn = bytes.clone();
-        let len = torn.len();
-        torn[len - zeros..].fill(0);
-        assert_eq!(versions_of(&torn).must("the file opens"), 1, "{zeros}");
+    let mut long = vec![0; 1024 * 1024 + 100];
+    long.push(7);
+    let mut flipped = bytes[short..].to_vec();
+    flipped[40] ^= 1;
+    let mut zeros = bytes[short..].to_vec();
+    let len = zeros.len();
+    zeros[len - 15..].fill(0);
+    let ends = [vec![7; 24], vec![0; 25], vec![7; 25], long, flipped, zeros];
+    for (at, end) in ends.iter().enumerate() {
+        let store = read_bytes(&[&bytes[..short], end].concat()).must("the file opens");
+        assert_eq!(store.versions().len(), 1, "end {at}");
+        assert!(store.repaired().is_some(), "end {at}");
     }
-    let mut short_of_zeros = bytes.clone();
-    let len = short_of_zeros.len();
-    short_of_zeros[len - 15..].fill(0);
-    short_of_zeros[len - 16] ^= 0xff;
-    assert!(matches!(
-        versions_of(&short_of_zeros),
-        Err(StoreError::Damaged(_))
-    ));
-    let mut flipped = bytes.clone();
-    flipped[len - 40] ^= 1;
-    assert!(matches!(versions_of(&flipped), Err(StoreError::Damaged(_))));
-    assert_eq!(versions_of(&bytes[..short]).must("version 1 opens"), 1);
-}
-
-#[test]
-fn a_tail_that_is_no_record_is_cut_when_it_is_short_or_zero_and_damage_otherwise() {
-    let directory = folder();
-    let (_, short, bytes) = two_versions(&directory);
-    let first = &bytes[..short];
-    let with = |tail: &[u8]| [first, tail].concat();
-    assert_eq!(versions_of(&with(&[7; 24])).must("a short tail"), 1);
-    assert_eq!(versions_of(&with(&[0; 25])).must("a zero head"), 1);
-    assert_eq!(versions_of(&with(&[0; 600])).must("a zero tail"), 1);
-    assert!(matches!(
-        versions_of(&with(&[7; 25])),
-        Err(StoreError::Damaged(_))
-    ));
-    let mut late = vec![0; 1024 * 1024 + 100];
-    assert_eq!(versions_of(&with(&late)).must("a long zero tail"), 1);
-    late.push(7);
-    assert!(matches!(
-        versions_of(&with(&late)),
-        Err(StoreError::Damaged(_))
-    ));
+    let whole = read_bytes(&bytes[..short]).must("version 1 opens");
+    assert_eq!(whole.repaired(), None);
 }
 
 #[cfg(unix)]
@@ -187,10 +160,13 @@ fn an_unfinished_compaction_is_removed_when_a_project_opens() {
     let directory = folder();
     let (path, _, _) = two_versions(&directory);
     let left = directory.path().join("small.oxs.compact");
-    std::fs::write(&left, b"half a file").must("a leftover");
-    let store = FileShelf::default().open(&path).must("the project opens");
-    assert_eq!(store.versions().len(), 2);
-    assert!(!left.exists());
+    let whole = std::fs::read(&path).must("the file");
+    for unfinished in [&[][..], &whole[..5], &whole[..60], &[0; 40]] {
+        std::fs::write(&left, unfinished).must("a leftover");
+        let store = FileShelf::default().open(&path).must("the project opens");
+        assert_eq!(store.versions().len(), 2);
+        assert!(!left.exists(), "{unfinished:?}");
+    }
 }
 
 struct Inner {
@@ -380,7 +356,7 @@ fn a_cut_change_takes_the_next_free_name_and_stops_when_there_is_none() {
     std::fs::write(&path, &torn).must("a torn file");
     let store = FileShelf::default().open(&path).must("the project opens");
     assert!(store.repaired().must("it says").ends_with("-63."));
-    assert!(torn.ends_with(&std::fs::read(&taken[63]).must("the cut")));
+    assert_eq!(std::fs::read(&taken[63]).must("the copy"), torn);
     drop(store);
     std::fs::write(&path, &torn).must("a torn file again");
     let Err(StoreError::Io(said)) = FileShelf::default().open(&path).map(|_| ()) else {
@@ -413,17 +389,74 @@ fn a_file_that_cannot_be_looked_up_before_the_lock_is_not_called_missing() {
 }
 
 #[test]
+fn a_file_of_another_program_where_a_compaction_goes_stays() {
+    let directory = folder();
+    let (path, _, _) = two_versions(&directory);
+    let theirs = directory.path().join("small.oxs.compact");
+    let limits = Limits {
+        garbage_bytes: 1,
+        ..Limits::default()
+    };
+    std::fs::write(&theirs, b"mine").must("a file of another program");
+    let mut store = FileShelf { limits }.open(&path).must("the project opens");
+    for round in 0..20 {
+        let draft = image(&format!("draft {round}"));
+        store.save_draft(Some(&draft)).must("a draft");
+    }
+    store
+        .commit(&image("three"), &version("third"))
+        .must("a commit");
+    drop(store);
+    assert_eq!(std::fs::read(&theirs).must("their file"), b"mine");
+    std::fs::remove_file(&theirs).must("the file goes");
+    std::fs::create_dir(&theirs).must("a folder of that name");
+    let store = FileShelf::default().open(&path).must("the project opens");
+    assert_eq!(store.versions().len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
 fn an_unfinished_compaction_that_cannot_be_removed_stops_the_open() {
+    use std::os::unix::fs::PermissionsExt;
     let directory = folder();
     let (path, _, _) = two_versions(&directory);
     let left = directory.path().join("small.oxs.compact");
-    std::fs::create_dir(&left).must("a folder in the way");
-    std::fs::write(left.join("inside"), b"x").must("a file inside");
-    let Err(StoreError::Io(said)) = FileShelf::default().open(&path).map(|_| ()) else {
+    std::fs::write(&left, b"").must("a leftover");
+    let mode = std::fs::Permissions::from_mode;
+    std::fs::set_permissions(directory.path(), mode(0o555)).must("a folder that keeps its files");
+    let refused = FileShelf::default().open(&path).map(|_| ());
+    std::fs::set_permissions(directory.path(), mode(0o755)).must("the folder back");
+    let Err(StoreError::Io(said)) = refused else {
         panic!("the open went on")
     };
     assert!(
         said.starts_with("Could not remove an unfinished compaction"),
         "{said}"
     );
+}
+
+/// A new project where the system refuses every byte, in a process of its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_project_that_cannot_be_written_leaves_no_file() {
+    const PATH: &str = "OXS_TEST_NEW_PROJECT";
+    if let Some(path) = std::env::var_os(PATH) {
+        assert!(FileShelf::default().create(path.as_ref()).is_err());
+        return;
+    }
+    let directory = folder();
+    let path = directory.path().join("new.oxs");
+    let ran = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$@\" | cat", "sh"])
+        .arg(std::env::current_exe().must("this test"))
+        .args([
+            "--exact",
+            "a_new_project_that_cannot_be_written_leaves_no_file",
+        ])
+        .env(PATH, &path)
+        .output()
+        .must("the process");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(said.contains("1 passed"), "{said}");
+    assert!(!path.exists(), "an empty file is left");
 }

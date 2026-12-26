@@ -47,7 +47,8 @@ pub(crate) struct Known {
     in_version: bool,
 }
 
-/// What the records of a file say, the newest record winning.
+/// What the records of a file say, the newest record winning. A record that is
+/// refused as [`Bad`] changes nothing.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct State {
     pub(crate) versions: Vec<Version>,
@@ -66,8 +67,8 @@ pub(crate) struct State {
     pub(crate) next_blob: u32,
     pub(crate) full_bytes: u64,
     pub(crate) version_objects: u32,
-    /// What the open cut off and kept beside the file, for the person.
-    pub(crate) set_aside: Option<String>,
+    /// What the open cut off, for the person.
+    pub(crate) repaired: Option<String>,
 }
 
 impl State {
@@ -81,19 +82,11 @@ impl State {
 
     pub(crate) fn add_blob(&mut self, id: u32, span: Span) -> Result<(), Bad> {
         let next = id.checked_add(1).ok_or(Bad)?;
-        if self
-            .blobs
-            .insert(
-                id,
-                Blob {
-                    span,
-                    pinned: false,
-                },
-            )
-            .is_some()
-        {
+        if self.blobs.contains_key(&id) {
             return Err(Bad);
         }
+        let pinned = false;
+        self.blobs.insert(id, Blob { span, pinned });
         self.next_blob = self.next_blob.max(next);
         Ok(())
     }
@@ -104,10 +97,10 @@ impl State {
         if !in_order || self.versions.len() >= VERSIONS_MAX || !self.knows_blobs(&delta) {
             return Err(Bad);
         }
-        delta.apply(&mut self.head_map);
-        if self.head_map.len() > OBJECTS_MAX {
+        if delta.count_over(&self.head_map) > OBJECTS_MAX {
             return Err(Bad);
         }
+        delta.apply(&mut self.head_map);
         let mut layer_bytes = span.len;
         for (_, reference) in &delta.entries {
             let known = self.index.entry(reference.digest).or_insert(Known {
@@ -137,9 +130,10 @@ impl State {
     }
 
     pub(crate) fn add_manifest(&mut self, id: u32, span: Span) -> Result<(), Bad> {
-        if id == 0 || id > self.head() || self.manifests.insert(id, span).is_some() {
+        if id == 0 || id > self.head() || self.manifests.contains_key(&id) {
             return Err(Bad);
         }
+        self.manifests.insert(id, span);
         Ok(())
     }
 

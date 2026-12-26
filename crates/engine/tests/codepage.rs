@@ -109,3 +109,135 @@ fn a_character_above_latin_1_is_refused_with_its_name() {
     assert!(refused.message.contains("U+20AC"), "{refused}");
     assert!(!out.exists(), "a file was written");
 }
+
+fn client() -> Client {
+    Client::start(Parts {
+        world: Box::new(RealWorld::new()),
+        shelf: Box::new(FileShelf::default()),
+        dialer: Box::new(NoDatabase),
+    })
+}
+
+/// Makes a project from `df` and gives its note and the bytes of its export.
+fn through_a_project(directory: &Path, name: &str, df: &[u8]) -> (Option<String>, Vec<u8>) {
+    let file = directory.join(format!("{name}.df"));
+    std::fs::write(&file, df).must();
+    let app = client();
+    let made = app.call(Command::CreateProject {
+        path: text(&directory.join(format!("{name}.oxs"))),
+        df: Some(text(&file)),
+    });
+    let Reply::Project(Some(project)) = made.must() else {
+        panic!("a project")
+    };
+    let out = directory.join(format!("{name}-out.df"));
+    app.call(Command::ExportDf {
+        version: VersionRef::Draft,
+        path: text(&out),
+    })
+    .must();
+    (project.not_kept, std::fs::read(&out).must())
+}
+
+#[test]
+fn accents_come_back_as_the_same_bytes_whatever_the_end_of_the_file_is() {
+    let directory = folder("ends");
+    let whole = latin1_df(b"caf\xe9");
+    let body = &whole[..whole.windows(5).position(|w| w == b".\nPSC").must()];
+    let ends: [(&str, &[u8], Option<&str>); 5] = [
+        (
+            "none",
+            b"",
+            Some(
+                "has no trailer at its end, so a part of it can be missing. Its text was read as 1252.",
+            ),
+        ),
+        (
+            "nameless",
+            b".\nPSC\n.\n0000000000\n",
+            Some("names no code page. Its text was read as 1252."),
+        ),
+        ("uncounted", b".\nPSC\ncpstream=ISO8859-1\n.\n", None),
+        (
+            "ctrl-z",
+            b".\nPSC\ncpstream=ISO8859-1\n.\n0000000100\n\x1a",
+            None,
+        ),
+        (
+            "comment",
+            b".\nPSC\ncpstream=ISO8859-1\n.\n0000000100\n# mine\n",
+            None,
+        ),
+    ];
+    for (name, end, said) in ends {
+        let (note, out) = through_a_project(&directory, name, &[body, end].concat());
+        match said {
+            Some(said) => assert!(note.must().contains(said), "{name}"),
+            None => assert_eq!(note, None, "{name}"),
+        }
+        assert!(out.windows(4).any(|w| w == b"caf\xe9"), "{name}");
+        let page: &[u8] = if said.is_some() {
+            b"cpstream=1252\n"
+        } else {
+            b"cpstream=ISO8859-1\n"
+        };
+        assert!(out.windows(page.len()).any(|w| w == page), "{name}");
+    }
+}
+
+#[test]
+fn an_empty_file_is_refused_and_changes_nothing() {
+    let directory = folder("empty");
+    let app = project(&directory, b"plain");
+    for bytes in [&b""[..], b" \r\n\n"] {
+        let empty = directory.join("empty.df");
+        std::fs::write(&empty, bytes).must();
+        let refused = app
+            .call(Command::ImportDf { path: text(&empty) })
+            .err()
+            .must();
+        assert_eq!(refused.message, "The file is empty.");
+    }
+    assert_eq!(label_of(&app), "plain");
+}
+
+#[test]
+fn an_import_says_when_it_changes_the_code_page_and_a_delta_never_does() {
+    let directory = folder("moved");
+    let app = project(&directory, b"plain");
+    let import = |name: &str, df: &str| {
+        let file = directory.join(name);
+        std::fs::write(&file, df).must();
+        let Reply::Project(Some(project)) =
+            app.call(Command::ImportDf { path: text(&file) }).must()
+        else {
+            panic!("a project")
+        };
+        project.not_kept
+    };
+    let page = || {
+        let out = directory.join("page.df");
+        app.call(Command::ExportDf {
+            version: VersionRef::Draft,
+            path: text(&out),
+        })
+        .must();
+        let bytes = std::fs::read(&out).must();
+        let line = bytes
+            .split(|byte| *byte == b'\n')
+            .find(|line| line.starts_with(b"cpstream="));
+        String::from_utf8_lossy(line.must()).into_owned()
+    };
+    let end = ".\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
+    let delta = format!("UPDATE TABLE \"Item\"\n  LABEL \"new\"\n\n{end}");
+    assert_eq!(import("delta.df", &delta), None);
+    assert_eq!(page(), "cpstream=ISO8859-1");
+    let table = "ADD TABLE \"Item\"\n  AREA \"Data\"\n  DUMP-NAME \"item\"\n\n";
+    import("nameless.df", &format!("{table}.\nPSC\n.\n0000000000\n"));
+    assert_eq!(page(), "cpstream=ISO8859-1");
+    assert_eq!(
+        import("whole.df", &format!("{table}{end}")).as_deref(),
+        Some("The code page of the project is now UTF-8. It was ISO8859-1.")
+    );
+    assert_eq!(page(), "cpstream=UTF-8");
+}

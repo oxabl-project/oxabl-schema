@@ -2,7 +2,7 @@
 
 use oxabl_schema_api::{
     AttributeEdit, ChangeKind, Command, Connection, ConnectionState, Edit, Event, FailureKind,
-    ObjectKind, ObjectName, Project, Reply, VersionId, VersionRef,
+    ObjectKind, ObjectName, Origin, Project, Reply, VersionId, VersionRef,
 };
 use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, World};
@@ -326,4 +326,73 @@ fn saved_connections_are_private() {
     call(&client, Command::RemoveConnection { name: "dev".into() });
     assert_eq!(world.connections().unwrap(), Vec::new());
     std::fs::remove_file(&file).unwrap();
+}
+
+#[test]
+fn an_open_that_fails_keeps_the_project_and_its_undo_steps() {
+    let (world, _shelf, client) = start();
+    call(&client, set_label("Buyer"));
+    let before = project(&client);
+    let failing = [
+        Command::OpenProject {
+            path: "missing.oxs".into(),
+        },
+        Command::CreateProject {
+            path: "sports.oxs".into(),
+            df: None,
+        },
+    ];
+    for command in failing {
+        assert!(client.call(command.clone()).is_err(), "{command:?}");
+        assert_eq!(project(&client), before, "{command:?}");
+    }
+    call(
+        &client,
+        Command::OpenProject {
+            path: "sports.oxs".into(),
+        },
+    );
+    assert!(project(&client).can_undo, "the file is open already");
+    call(&client, Command::Undo);
+    assert_eq!(project(&client).changed_objects, 0);
+    drop(world);
+}
+
+#[test]
+fn an_undone_import_does_not_name_its_file_in_the_next_version() {
+    let (world, _shelf, client) = start();
+    world.put("other.df", b"ADD TABLE \"Other\"\n  AREA \"Data\"\n\n");
+    call(&client, set_label("Buyer"));
+    call(
+        &client,
+        Command::ImportDf {
+            path: "other.df".into(),
+        },
+    );
+    call(&client, Command::Undo);
+    let commit = |message: &str| Command::Commit {
+        message: message.into(),
+        tag: None,
+    };
+    call(&client, commit("A label"));
+    call(&client, Command::Undo);
+    call(&client, Command::Redo);
+    call(
+        &client,
+        Command::ImportDf {
+            path: "other.df".into(),
+        },
+    );
+    call(&client, Command::Undo);
+    call(&client, Command::Redo);
+    call(&client, commit("The import"));
+    let Reply::Versions(versions) = call(&client, Command::Versions) else {
+        panic!("the versions")
+    };
+    let origins: Vec<&Origin> = versions
+        .iter()
+        .skip(1)
+        .map(|version| &version.origin)
+        .collect();
+    assert_eq!(origins, [&Origin::Edit, &Origin::File("other.df".into())]);
 }

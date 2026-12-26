@@ -2,6 +2,7 @@ use oxabl_schema::{DfEdit, ObjectRef};
 use oxabl_schema_api::{Edit, Event, Failure, FailureKind, ObjectKind, ObjectName, Origin, Reply};
 use oxabl_schema_image::{Image, not_kept_sentence};
 
+use crate::codepage::Decoded;
 use crate::schema::{Answer, Miss, SchemaSide};
 
 /// What the loads of schemas did not keep, as sentences.
@@ -13,6 +14,27 @@ pub struct Notes {
     pub database: Option<String>,
     /// The `.df` files that the running comparison read.
     pub file: Option<String>,
+}
+
+/// The sentences that are there, as one text.
+pub fn joined<const N: usize>(sentences: [Option<String>; N]) -> Option<String> {
+    let there: Vec<String> = sentences.into_iter().flatten().collect();
+    (!there.is_empty()).then(|| there.join(" "))
+}
+
+/// `image` with the code page that `file` was read in, when its text gave none.
+pub fn read_as(image: Image, file: &Decoded) -> Image {
+    match image.codepage() {
+        Some(_) => image,
+        None => image.with_codepage(Some(file.codepage.clone())),
+    }
+}
+
+/// Says that an import gives the working copy another code page.
+fn moved_codepage(from: &Image, to: &Image) -> Option<String> {
+    let (from, to) = (from.codepage()?, to.codepage()?);
+    (!from.eq_ignore_ascii_case(to))
+        .then(|| format!("The code page of the project is now {to}. It was {from}."))
 }
 
 impl Notes {
@@ -146,27 +168,22 @@ impl SchemaSide {
 
     pub fn undo(&mut self, events: &mut Vec<Event>) -> Answer {
         let work = self.work_mut()?;
-        let Some(image) = work.undo.pop_back() else {
+        let Some(step) = work.undo.pop_back() else {
             return Err(invalid("There is nothing to undo.").into());
         };
-        let current = std::mem::replace(&mut work.draft, image);
+        let current = work.swap(step);
         work.redo.push(current);
-        work.unsaved = true;
         self.changed(events);
         Ok(Reply::Done)
     }
 
     pub fn redo(&mut self, events: &mut Vec<Event>) -> Answer {
         let work = self.work_mut()?;
-        let Some(image) = work.redo.pop() else {
+        let Some(step) = work.redo.pop() else {
             return Err(invalid("There is nothing to redo.").into());
         };
-        let current = std::mem::replace(&mut work.draft, image);
-        if work.undo.len() == crate::UNDO_MAX {
-            work.undo.pop_front();
-        }
-        work.undo.push_back(current);
-        work.unsaved = true;
+        let current = work.swap(step);
+        work.remember(current);
         self.changed(events);
         Ok(Reply::Done)
     }
@@ -179,9 +196,10 @@ impl SchemaSide {
 
     pub fn import_df(&mut self, path: &str, events: &mut Vec<Event>) -> Answer {
         let draft = self.work()?.draft.clone();
-        let text = self.read_text(path)?;
+        let file = self.read_file(path)?;
+        let text = &file.text;
         let read = |base: &Image| {
-            base.apply_df(&text)
+            base.apply_df(text)
                 .map_err(|error| invalid(error.to_string()))
         };
         let alone = read(&Image::default())?;
@@ -190,13 +208,21 @@ impl SchemaSide {
         if let Some(problem) = loaded.problems.into_iter().next() {
             return Err(invalid(format!("The file has an error: {problem}")).into());
         }
-        let image = loaded.image;
+        // A file that names no code page takes that of the project.
+        let named = file.guessed.is_none();
+        let own = draft.codepage().map(str::to_string);
+        let image = match own {
+            Some(own) if !named => loaded.image.with_codepage(Some(own)),
+            _ => read_as(loaded.image, &file),
+        };
+        let moved = moved_codepage(&draft, &image);
         let note = std::thread::scope(|scope| {
-            let note = scope.spawn(|| not_kept_sentence(&image.not_kept(&text)));
+            let note = scope.spawn(|| not_kept_sentence(&image.not_kept(text)));
             let origin = Origin::File(path.to_string());
             let replaced = self.replace_draft(image.clone(), origin, events);
             replaced.map(|()| note.join().ok().flatten())
         })?;
+        let note = joined([file.guessed, moved, note]);
         self.notes.loaded = if delta {
             note.or(self.notes.loaded.take())
         } else {

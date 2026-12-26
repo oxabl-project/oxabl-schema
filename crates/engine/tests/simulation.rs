@@ -867,8 +867,8 @@ impl Sim {
             path: "version.df".into(),
         };
         self.run(export).must();
-        let text = codepage::decode(&self.world.get("version.df").must()).must();
-        Image::from_df(&text).must().image
+        let file = codepage::decode(&self.world.get("version.df").must()).must();
+        Image::from_df(&file.text).must().image
     }
 
     fn record(&mut self) -> Option<AppliedMigration> {

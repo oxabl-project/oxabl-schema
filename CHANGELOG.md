@@ -16,6 +16,16 @@
 - A command refuses an option that it does not take, with exit code 2. Before, it ignored the option.
 - The commands print control characters in names and messages as spaces, and stop quietly when the reader of their output goes away.
 - The advice from measurements starts again after a restart of the server that happened between two measurements. Before, an index could be called unused in days that the app did not see.
+- A `.df` file keeps the code page that it was read in, also when its last lines are changed or missing, so accents come back as the same bytes in an export. Before, such a file was exported as UTF-8 with no code page name.
+- The app says when a `.df` file has no trailer, because a part of it can be missing, and refuses an empty file. Before, a dump that was cut short replaced the working copy with no word.
+- A delta never changes the code page of a project, and the import of a whole schema says so when it does.
+- A project stays open, with its undo steps, when another one cannot be opened or made. Before, the window showed a project that was closed already.
+- A version names the file or the database of an import only when that import is still in the working copy. Before, an import that was undone gave its name to the next version.
+- A `.df` file with Windows line ends gives the same schema as one without. Before, texts of several lines counted as changed.
+- The note about what a file holds and the app does not keep also names attributes that the app does not know, constraints and the settings of the database.
+- **A damaged project file opens** with every whole version before the damage. The app says how many there are and keeps a copy of the file as it was.
+- A project that is opened through a symbolic link stays one file, and keeps its permissions.
+- A table or a sequence with a name of more than 4,096 bytes is refused. Before, the project did not open again.
 
 ## 0.1.1
 

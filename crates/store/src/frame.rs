@@ -113,8 +113,22 @@ pub(crate) fn parse_head(head: &[u8; HEAD_BYTES]) -> Option<Head> {
     })
 }
 
+/// Whether a whole head names a kind of record that this app does not know.
+pub(crate) fn is_of_newer_app(head: &[u8; HEAD_BYTES]) -> bool {
+    head[5..9] == head_check(&head[..5]) && Kind::of(head[4]).is_none()
+}
+
 pub(crate) fn payload_is_whole(head: &[u8; HEAD_BYTES], payload: &[u8]) -> bool {
     head[9..25] == payload_check(&head[..5], payload)
+}
+
+/// Whether bytes are one record, and a whole one.
+pub(crate) fn record_is_whole(record: &[u8]) -> bool {
+    let Some((head, payload)) = record.split_first_chunk::<HEAD_BYTES>() else {
+        return false;
+    };
+    parse_head(head).is_some_and(|head| head.payload_bytes == payload.len())
+        && payload_is_whole(head, payload)
 }
 
 pub(crate) fn subject(payload: &[u8]) -> u32 {

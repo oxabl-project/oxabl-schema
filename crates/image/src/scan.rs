@@ -280,6 +280,9 @@ struct Directive<'t> {
     reading: Reading,
     keywords: Keywords,
     attribute: Option<Attribute>,
+    /// Whether it says something that no load reads: an attribute that is no keyword of the
+    /// kind, or an object of another kind.
+    unread: bool,
 }
 
 /// What the keywords of an object hold.
@@ -293,6 +296,8 @@ enum Reading {
 
 /// The attribute that the reading is in.
 struct Attribute {
+    /// Whether it is a word that is no keyword of the kind.
+    unread: bool,
     keyword: Keywords,
     can: bool,
     values: u8,
@@ -318,6 +323,7 @@ impl<'t> Directive<'t> {
             reading,
             keywords: 0,
             attribute: None,
+            unread: false,
         }
     }
 
@@ -369,7 +375,10 @@ impl<'t> Directive<'t> {
                 self.kind = kind;
                 Step::FirstName
             }
-            None => Step::Ignored,
+            None => {
+                self.unread = self.add_or_update;
+                Step::Ignored
+            }
         }
     }
 
@@ -386,6 +395,8 @@ impl<'t> Directive<'t> {
                 .get(..4)
                 .is_some_and(|start| start.eq_ignore_ascii_case("CAN-"));
             self.attribute = Some(Attribute {
+                unread: index.is_none()
+                    && token.text.starts_with(|c: char| c.is_ascii_alphabetic()),
                 keyword: index.map_or(0, |index| 1 << index),
                 can,
                 values: 0,
@@ -409,12 +420,13 @@ impl<'t> Directive<'t> {
         let nothing = attribute.values == 1 && attribute.nothing;
         if self.reading == Reading::All || !nothing {
             self.keywords |= attribute.keyword;
+            self.unread |= attribute.unread;
         }
     }
 
     /// The object of an `ADD` or `UPDATE` of a table, a field, an index or a sequence, with its
     /// keywords.
-    fn finish(mut self) -> Option<(Key<'t>, Keywords)> {
+    fn finish(&mut self) -> Option<(Key<'t>, Keywords)> {
         self.close();
         if !self.add_or_update {
             return None;
@@ -447,8 +459,21 @@ struct Piece<'t> {
     cut: bool,
 }
 
+impl<'t> Piece<'t> {
+    /// Keeps the object of a directive that ended, or gives `None` when no load reads all of it.
+    fn take(&mut self, directive: Option<Directive<'t>>) -> Option<()> {
+        if let Some(mut directive) = directive {
+            self.objects.extend(directive.finish());
+            if directive.unread {
+                return None;
+            }
+        }
+        Some(())
+    }
+}
+
 /// The objects of the `ADD` and `UPDATE` directives of `text`, or `None` for a text with an
-/// annotation.
+/// annotation or with something that no load reads.
 fn objects(text: &str, reading: Reading) -> Option<Piece<'_>> {
     let mut piece = Piece::default();
     let mut directive: Option<Directive> = None;
@@ -466,14 +491,11 @@ fn objects(text: &str, reading: Reading) -> Option<Piece<'_>> {
         match (&mut directive, verb.flatten()) {
             (Some(current), None) => current.feed(token),
             (_, verb) => {
-                piece
-                    .objects
-                    .extend(directive.take().and_then(Directive::finish));
-                directive = Some(Directive::start(verb, reading));
+                piece.take(directive.replace(Directive::start(verb, reading)))?;
             }
         }
     }
-    piece.objects.extend(directive.and_then(Directive::finish));
+    piece.take(directive)?;
     piece.cut = tokens.cut;
     Some(piece)
 }
@@ -630,9 +652,11 @@ mod tests {
     //! The reading of this file decides alone that a text needs no note, so it must agree with the
     //! reading of the whole syntax tree on every text, which only the crate can compare.
 
+    use oxabl_schema::attribute_keywords;
+
     use super::all_held;
-    use crate::Image;
     use crate::kept::listed;
+    use crate::{Image, NotKept};
 
     const SPORTS: &str = include_str!("../tests/fixtures/sp2k.df");
     const FINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/findings/df");
@@ -640,16 +664,22 @@ mod tests {
     const FIELD: &str = "UPDATE FIELD \"Name\" OF \"Customer\"";
 
     /// Whether the full reading lists nothing, after a check that the reading of this file says
-    /// the same. Without `exact`, it may also send the text to the full reading, as for a text
-    /// with an annotation.
+    /// the same, or that it cannot tell for a text with what no load reads. Without `exact`, it
+    /// may also send the text to the full reading, as for a text with an annotation.
     fn agrees(text: &str, exact: bool) -> bool {
         let Ok(loaded) = Image::from_df(text) else {
             panic!("the text is in the limits")
         };
         let kept = loaded.image.to_df();
-        let none = listed(text, &kept).is_empty();
+        let list = listed(text, &kept);
+        let none = list.is_empty();
         let fast = all_held(text, &kept);
-        if exact {
+        let unread = |entry: &NotKept| {
+            !attribute_keywords(entry.kind).any(|keyword| keyword == entry.keyword)
+        };
+        if list.iter().any(unread) {
+            assert_eq!(fast, None, "{text}");
+        } else if exact {
             assert_eq!(fast, Some(none), "{text}");
         } else if fast == Some(true) {
             assert!(none, "{text}");
@@ -657,8 +687,12 @@ mod tests {
         none
     }
 
+    /// The sample without what a load leaves out: a buffer pool and a constraint.
     fn sports() -> String {
-        SPORTS.replace("  BUFFER-POOL \"Alternate\"\n", "")
+        let kept = SPORTS.replace("  BUFFER-POOL \"Alternate\"\n", "");
+        let (before, rest) = kept.split_once("ADD CONSTRAINT").unwrap_or_default();
+        let (_, after) = rest.split_once("\n\n").unwrap_or_default();
+        format!("{before}{after}")
     }
 
     /// The sample with `insert` among the attributes of the table Customer.
@@ -680,7 +714,7 @@ mod tests {
         };
         assert!(agrees(&loaded.image.to_df(), true));
         let marked = sports().replace(TABLE, "\u{feff}ADD TABLE \"Customer\"\n");
-        assert!(agrees(&marked, true));
+        assert!(!agrees(&marked, true));
     }
 
     #[test]
@@ -758,7 +792,6 @@ mod tests {
             "  CAN-READ \"*\" # a comment\n",
             "  CAN-READ\n  \"*\"\n",
             "  can-read \"*\"\n",
-            "  CAN-READ \"*\"\n  COLOUR\n",
         ] {
             assert!(agrees(&after_table(insert), true), "{insert}");
         }
@@ -777,6 +810,19 @@ mod tests {
         let body = text.split(".\nPSC").next().unwrap_or_default();
         let open = format!("{body}{late}  DESCRIPTION \"no end");
         assert!(!agrees(&open, true));
+    }
+
+    #[test]
+    fn a_text_with_what_no_load_reads_goes_to_the_full_reading() {
+        let texts = [
+            after_table("  COLOUR \"red\"\n"),
+            after_table("  colour\n"),
+            before_sequences("UPDATE DATABASE \"?\"\n  FOREIGN-NAME \"x\"\n\n"),
+            before_sequences("ADD CONSTRAINT \"c\" PRIMARY INDEX \"i\" ON \"Item\"\n\n"),
+        ];
+        for text in texts {
+            assert!(!agrees(&text, true), "{text}");
+        }
     }
 
     #[test]

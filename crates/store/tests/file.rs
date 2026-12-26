@@ -119,7 +119,7 @@ fn other_files_are_refused() {
 }
 
 #[test]
-fn a_torn_tail_is_cut_and_damage_is_named() {
+fn a_torn_tail_and_damage_leave_the_versions_before_them() {
     let (_directory, path) = project();
     let (first, _) = two_versions(&path);
     let bytes = std::fs::read(&path).must("the file");
@@ -131,7 +131,9 @@ fn a_torn_tail_is_cut_and_damage_is_named() {
     let mut damaged = bytes.clone();
     damaged[200] ^= 1;
     std::fs::write(&path, &damaged).must("a damaged file");
-    assert!(matches!(open(&path).err(), Some(StoreError::Damaged(_))));
+    let store = open(&path).must("the project opens");
+    assert!(store.versions().len() < 2);
+    assert!(store.repaired().is_some());
 }
 
 #[cfg(unix)]
@@ -291,8 +293,8 @@ fn a_last_change_whose_end_did_not_reach_the_disk_is_set_aside() {
         .collect();
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert!(said.contains(&kept[0].display().to_string()), "{said}");
-    let aside = std::fs::read(&kept[0]).must("the bytes that were cut");
-    assert!(torn.ends_with(&aside) && aside.len() > 40);
+    let aside = std::fs::read(&kept[0]).must("the damaged file");
+    assert_eq!(aside, torn);
     drop(store);
     assert_eq!(open(&path).must("the project opens").repaired(), None);
 }
@@ -335,7 +337,7 @@ fn a_second_cut_at_the_same_place_keeps_the_first() {
         .find(|kept| **kept != first[0])
         .must("a new cut");
     assert!(said.contains(&second.display().to_string()), "{said}");
-    assert!(torn.ends_with(&std::fs::read(second).must("the new cut")));
+    assert_eq!(std::fs::read(second).must("the new cut"), torn);
 }
 
 #[cfg(unix)]
@@ -357,4 +359,94 @@ fn a_cut_that_cannot_be_kept_leaves_the_file_and_says_what_to_do() {
     assert_eq!(std::fs::read(&path).must("the file"), torn);
     assert!(beside(directory.path(), &path).is_empty());
     assert!(open(&path).must("the project opens").repaired().is_some());
+}
+
+#[test]
+fn a_file_that_lost_its_end_says_how_many_versions_are_left() {
+    let (directory, path) = project();
+    let mut store = FileShelf::default().create(&path).must("a new project");
+    for at in 0..10 {
+        let text = format!("ADD TABLE \"t\"\n  LABEL \"{at}\"\n\n");
+        let image = Image::from_df(&text).must("a schema").image;
+        store.commit(&image, &version("more")).must("a commit");
+    }
+    drop(store);
+    let bytes = std::fs::read(&path).must("the file");
+    let half = &bytes[..bytes.len() / 2];
+    std::fs::write(&path, half).must("half a file");
+    let store = open(&path).must("the project opens");
+    let left = store.versions().len();
+    assert!((2..9).contains(&left), "{left}");
+    let said = store.repaired().must("the open says what it lost");
+    assert!(said.contains(&format!("{left} whole versions")), "{said}");
+    let kept = beside(directory.path(), &path);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).must("the copy"), half);
+}
+
+#[test]
+fn a_page_that_did_not_reach_the_disk_costs_only_the_last_write() {
+    const PAGE: usize = 4096;
+    let (_directory, path) = project();
+    let mut store = FileShelf::default().create(&path).must("a new project");
+    let small = Image::from_df("ADD TABLE \"t\"\n\n").must("a schema").image;
+    store.commit(&small, &version("first")).must("a commit");
+    let short = usize::try_from(store.stats().file_bytes).must("a small file");
+    store.commit(&sports(), &version("second")).must("a commit");
+    drop(store);
+    let bytes = std::fs::read(&path).must("the file");
+    assert!(bytes.len() > 2 * PAGE, "{} bytes", bytes.len());
+    for page in 0..bytes.len().div_ceil(PAGE) {
+        let mut holed = bytes.clone();
+        let end = ((page + 1) * PAGE).min(bytes.len());
+        holed[(page * PAGE).max(short)..end].fill(0);
+        std::fs::write(&path, &holed).must("a file with a hole");
+        let mut store = open(&path).must("the project opens");
+        assert_eq!(store.versions().len(), 1, "page {page}");
+        assert_eq!(store.image(VersionId(1)).must("version 1"), small);
+        assert!(store.repaired().is_some());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_opened_through_a_link_stays_one_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let (directory, real) = project();
+    let links = directory.path().join("links");
+    std::fs::create_dir(&links).must("a folder");
+    let link = links.join("link.oxs");
+    let shelf = FileShelf {
+        limits: Limits {
+            garbage_bytes: 1,
+            ..Limits::default()
+        },
+    };
+    let small = Image::from_df("ADD TABLE \"t\"\n\n").must("a schema").image;
+    let mut store = shelf.create(&real).must("a new project");
+    store.commit(&small, &version("first")).must("a commit");
+    drop(store);
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).must("a private file");
+    std::os::unix::fs::symlink(&real, &link).must("a link");
+    let mut store = shelf.open(&link).must("the project opens");
+    let before = store.stats().file_bytes;
+    store.save_draft(Some(&sports())).must("a draft");
+    store.save_draft(None).must("no draft");
+    assert!(store.stats().file_bytes <= before, "it did not compact");
+    store.commit(&sports(), &version("second")).must("a commit");
+    assert_eq!(shelf.open(&real).err(), Some(StoreError::Locked));
+    drop(store);
+    let kind = std::fs::symlink_metadata(&link).must("the link");
+    assert!(kind.is_symlink(), "the link is a file now");
+    let mode = std::fs::metadata(&real).must("the file").permissions();
+    assert_eq!(mode.mode() & 0o777, 0o600);
+    assert_eq!(open(&real).must("the project opens").versions().len(), 2);
+    tear(&link);
+    let store = shelf.open(&link).must("the project opens");
+    assert!(store.repaired().is_some());
+    assert_eq!(beside(&links, &link), Vec::<PathBuf>::new());
+    let kept = beside(directory.path(), &real);
+    let kept = kept.iter().find(|kept| **kept != links).must("the copy");
+    let mode = std::fs::metadata(kept).must("the copy").permissions();
+    assert_eq!(mode.mode() & 0o777, 0o600);
 }

@@ -1,12 +1,12 @@
 //! The versions where one object changed.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use oxabl_schema_api::VersionId;
 use oxabl_schema_image::{Digest, Object, ObjectKey};
 
-use crate::file::FileStore;
+use crate::file::{FileStore, Found};
 use crate::format::Ref;
 use crate::{Store, StoreError, Touches};
 
@@ -63,18 +63,18 @@ impl FileStore {
             let list = wanted.entry(reference.loc.blob).or_default();
             list.push((reference.loc.index, key, reference.digest));
         }
-        let mut found: HashMap<Digest, Arc<Object>> = HashMap::new();
+        let mut found = Found::default();
         for (blob, objects) in wanted {
             self.read_objects(blob, &objects, &mut found)?;
         }
         let out = touches
             .into_iter()
             .map(|(version, reference)| {
-                let object = reference.and_then(|r| found.get(&r.digest).cloned());
+                let object = reference.and_then(|r| found.objects.get(&r.digest).cloned());
                 (VersionId(version), object)
             })
             .collect();
-        self.remember(found.into_values());
+        self.remember(found.objects.into_values());
         Ok(out)
     }
 }

@@ -6,7 +6,8 @@ use oxabl_schema_api::{Event, Failure, FailureKind, Origin, Project, Reply, Vers
 use oxabl_schema_image::{Image, not_kept_sentence};
 use oxabl_schema_store::{NewVersion, Store, StoreError};
 
-use crate::schema::{Answer, Miss, SchemaSide, Work, storage};
+use crate::edits::joined;
+use crate::schema::{Answer, Miss, SchemaSide, Work, WorkingCopy, storage};
 
 /// Whether the working copy could be saved.
 #[derive(Debug, Default)]
@@ -29,6 +30,12 @@ fn file_name(path: &str) -> String {
     )
 }
 
+/// Whether two paths name one file, also through a link.
+fn is_same(one: &Path, other: &Path) -> bool {
+    one == other
+        || matches!((one.canonicalize(), other.canonicalize()), (Ok(one), Ok(other)) if one == other)
+}
+
 impl SchemaSide {
     /// Makes a project, from a `.df` file when `df` names one. What the image does not keep of
     /// the file is worked out while the first version is written.
@@ -38,17 +45,19 @@ impl SchemaSide {
             None => None,
         };
         self.leave(events)?;
-        self.work = None;
         let loaded = first
             .as_ref()
-            .map(|(_, (image, text))| (image, text.as_str()));
+            .map(|(_, (image, read))| (image, read.text.as_str()));
         std::thread::scope(|scope| {
             let note = loaded
                 .map(|(image, text)| scope.spawn(move || not_kept_sentence(&image.not_kept(text))));
             let made = self.make(path, first.as_ref().map(|(df, (image, _))| (*df, image)));
             let note = note.and_then(|note| note.join().ok().flatten());
+            let guessed = first
+                .as_ref()
+                .and_then(|(_, (_, read))| read.guessed.clone());
             made.map(|(store, work)| {
-                self.notes.loaded = note;
+                self.notes.loaded = joined([guessed, note]);
                 self.start(path, store, work, events)
             })
         })
@@ -95,9 +104,16 @@ impl SchemaSide {
         }
     }
 
+    /// Opens a project in place of the one that is open, which stays when that fails.
     pub fn open(&mut self, path: &str, events: &mut Vec<Event>) -> Answer {
         self.leave(events)?;
-        self.work = None;
+        if self
+            .work
+            .as_ref()
+            .is_some_and(|work| is_same(&work.path, Path::new(path)))
+        {
+            return Ok(Reply::Project(self.project()));
+        }
         let mut store = self.shelf.open(Path::new(path)).map_err(storage)?;
         let work = read_work(&mut *store).map_err(storage)?;
         self.notes.loaded = None;
@@ -285,14 +301,9 @@ impl SchemaSide {
         if image == work.draft {
             return Ok(());
         }
-        let old = std::mem::replace(&mut work.draft, image);
-        if work.undo.len() == crate::UNDO_MAX {
-            work.undo.pop_front();
-        }
-        work.undo.push_back(old);
+        let old = work.swap(WorkingCopy { image, origin });
+        work.remember(old);
         work.redo.clear();
-        work.origin = origin;
-        work.unsaved = true;
         self.changed(events);
         Ok(())
     }

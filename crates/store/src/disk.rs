@@ -4,14 +4,16 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::StoreError;
+use crate::scan::MAGIC;
 
 /// Windows can hold a file of a program for a moment after it ended.
 const LOCK_ATTEMPTS: u32 = 20;
 const LOCK_RETRY: Duration = Duration::from_millis(50);
 /// How often an open follows the path to a file that took the place of the one it locked.
 const REOPEN_ATTEMPTS: u32 = 8;
-/// How many names a cut change tries beside the project file.
+/// How many names the copy of a damaged file tries beside the project file.
 const ASIDE_NAMES_MAX: u32 = 64;
+const COPY_CHUNK_BYTES: usize = 1024 * 1024;
 
 /// On Windows the open is the lock: other programs may read the file, and may
 /// not write it. A lock of a range would keep a backup from reading it.
@@ -30,8 +32,8 @@ pub trait Disk: Send {
     fn truncate(&mut self, len: u64) -> Result<(), StoreError>;
     /// Puts `bytes` in place of the whole file at once, durably.
     fn replace(&mut self, bytes: &[u8]) -> Result<(), StoreError>;
-    /// Copies the bytes from `at` to the end into a file beside this one, and
-    /// names it. A disk that has no place beside it keeps nothing.
+    /// Copies the whole file, which is to be cut at `at`, into a file beside it,
+    /// and names the copy. A disk that has no place beside it keeps nothing.
     fn set_aside(&mut self, at: u64) -> Result<Option<String>, StoreError> {
         let _ = at;
         Ok(None)
@@ -79,6 +81,7 @@ impl FileDisk {
     /// [`StoreError::Io`] when the file is not there or cannot be written, and
     /// [`StoreError::Locked`] when another program on Windows has it open.
     pub fn open(path: &Path) -> Result<FileDisk, StoreError> {
+        let path = &behind_links(path);
         let file = open_shared(&options(), path).map_err(|error| match error {
             Opened::Io(error) if error.kind() == ErrorKind::NotFound => {
                 StoreError::Io(format!("{} is not there.", path.display()))
@@ -110,18 +113,28 @@ impl FileDisk {
         self.path.with_file_name(name)
     }
 
+    /// Writes a new file beside this one, with the permissions of this one.
     fn write_temporary(&self, bytes: &[u8]) -> Result<File, StoreError> {
         let failed = |error: std::io::Error| io_error("Could not compact the project file", &error);
+        let permissions = self.file.metadata().map_err(failed)?.permissions();
+        let path = self.temporary_path();
         let mut options = options();
-        options.create(true).truncate(true);
-        let mut file =
-            open_shared(&options, &self.temporary_path()).map_err(|error| match error {
-                Opened::Io(error) => failed(error),
-                Opened::Locked => StoreError::Locked,
-            })?;
-        lock(&file)?;
-        file.write_all(bytes).map_err(failed)?;
-        file.sync_all().map_err(failed)?;
+        options.create_new(true);
+        let mut file = open_shared(&options, &path).map_err(|error| match error {
+            Opened::Io(error) => failed(error),
+            Opened::Locked => StoreError::Locked,
+        })?;
+        let written = file
+            .set_permissions(permissions)
+            .map_err(failed)
+            .and_then(|()| lock(&file))
+            .and_then(|()| file.write_all(bytes).map_err(failed))
+            .and_then(|()| file.sync_all().map_err(failed));
+        if let Err(error) = written {
+            drop(file);
+            std::fs::remove_file(&path).ok();
+            return Err(error);
+        }
         Ok(file)
     }
 }
@@ -160,15 +173,12 @@ impl Disk for FileDisk {
     }
 
     fn replace(&mut self, bytes: &[u8]) -> Result<(), StoreError> {
-        let file = match self.write_temporary(bytes) {
-            Ok(file) => file,
-            Err(error) => {
-                std::fs::remove_file(self.temporary_path()).ok();
-                return Err(error);
-            }
-        };
-        std::fs::rename(self.temporary_path(), &self.path)
-            .map_err(|error| io_error("Could not compact the project file", &error))?;
+        let file = self.write_temporary(bytes)?;
+        if let Err(error) = std::fs::rename(self.temporary_path(), &self.path) {
+            drop(file);
+            std::fs::remove_file(self.temporary_path()).ok();
+            return Err(io_error("Could not compact the project file", &error));
+        }
         self.file = file;
         self.locked = true;
         self.len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
@@ -176,13 +186,14 @@ impl Disk for FileDisk {
     }
 
     fn set_aside(&mut self, at: u64) -> Result<Option<String>, StoreError> {
-        let mut bytes = vec![0; usize::try_from(self.len.saturating_sub(at)).unwrap_or(0)];
-        self.read_at(at, &mut bytes)?;
         let (path, mut file) = self.new_aside(at)?;
-        if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+        let copied = self
+            .copy_to(&mut file)
+            .and_then(|()| file.sync_all().map_err(|error| not_kept(&error)));
+        if let Err(error) = copied {
             drop(file);
             std::fs::remove_file(&path).ok();
-            return Err(not_kept(&error));
+            return Err(error);
         }
         sync_directory(&path)?;
         Ok(Some(path.display().to_string()))
@@ -211,6 +222,26 @@ impl Disk for FileDisk {
 }
 
 impl FileDisk {
+    fn copy_to(&mut self, copy: &mut File) -> Result<(), StoreError> {
+        let permissions = self
+            .file
+            .metadata()
+            .map_err(|error| not_kept(&error))?
+            .permissions();
+        copy.set_permissions(permissions)
+            .map_err(|error| not_kept(&error))?;
+        let mut at = 0;
+        let mut chunk = vec![0; COPY_CHUNK_BYTES];
+        while at < self.len {
+            let bytes = (self.len - at).min(COPY_CHUNK_BYTES as u64);
+            chunk.truncate(usize::try_from(bytes).unwrap_or(COPY_CHUNK_BYTES));
+            self.read_at(at, &mut chunk)?;
+            copy.write_all(&chunk).map_err(|error| not_kept(&error))?;
+            at += bytes;
+        }
+        Ok(())
+    }
+
     /// Makes a file beside this one under a name that no file has yet.
     fn new_aside(&self, at: u64) -> Result<(PathBuf, File), StoreError> {
         for attempt in 0..ASIDE_NAMES_MAX {
@@ -227,7 +258,7 @@ impl FileDisk {
             }
         }
         Err(StoreError::Io(format!(
-            "The last change in the project file was not written whole, and the app could not keep its bytes: {ASIDE_NAMES_MAX} files named {}.cut-at-{at} are there already. Move them out of the folder, then open the project again. The project file was not changed.",
+            "The project file is damaged, and the app could not keep a copy of it: {ASIDE_NAMES_MAX} files named {}.cut-at-{at} are there already. Move them out of the folder, then open the project again. The project file was not changed.",
             self.path.file_name().unwrap_or_default().to_string_lossy()
         )))
     }
@@ -256,8 +287,14 @@ impl FileDisk {
         Ok(true)
     }
 
+    /// Removes what a compaction that did not end left. A file of another program with that name
+    /// stays, and the project is not compacted.
     fn remove_temporary(&self) -> Result<(), StoreError> {
-        match std::fs::remove_file(self.temporary_path()) {
+        let path = self.temporary_path();
+        if !is_unfinished(&path) {
+            return Ok(());
+        }
+        match std::fs::remove_file(&path) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(io_error(
                 "Could not remove an unfinished compaction",
                 &error,
@@ -265,6 +302,26 @@ impl FileDisk {
             _ => Ok(()),
         }
     }
+}
+
+/// Whether a file starts as a project does, or holds nothing: its first bytes are zeros or are
+/// not there when a crash came before they reached the disk.
+fn is_unfinished(path: &Path) -> bool {
+    let is_file = std::fs::symlink_metadata(path).is_ok_and(|found| found.is_file());
+    let mut start = Vec::new();
+    let read = is_file
+        && File::open(path)
+            .and_then(|file| file.take(MAGIC.len() as u64).read_to_end(&mut start))
+            .is_ok();
+    read && (MAGIC.starts_with(&start) || start.iter().all(|byte| *byte == 0))
+}
+
+/// The file that a path names through symbolic links, so that what replaces the file and what
+/// stands beside it are where the file is.
+fn behind_links(path: &Path) -> PathBuf {
+    let link = std::fs::symlink_metadata(path).is_ok_and(|found| found.is_symlink());
+    let real = if link { path.canonicalize().ok() } else { None };
+    real.unwrap_or_else(|| path.to_path_buf())
 }
 
 /// A project file in memory, such as one that a fuzzer made.
@@ -402,7 +459,7 @@ fn sync_directory(_path: &Path) -> Result<(), StoreError> {
 
 fn not_kept(error: &std::io::Error) -> StoreError {
     StoreError::Io(format!(
-        "The last change in the project file was not written whole, and the app could not keep its bytes beside the file: {error}. Free some disk space, or allow new files in the folder, then open the project again. The project file was not changed."
+        "The project file is damaged, and the app could not keep a copy beside it: {error}. Free some disk space, or allow new files in the folder, then open the project again. The project file was not changed."
     ))
 }
 

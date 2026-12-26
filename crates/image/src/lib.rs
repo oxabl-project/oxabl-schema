@@ -13,7 +13,9 @@ mod object;
 mod part;
 mod retype;
 mod scan;
+mod trailer;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -28,9 +30,13 @@ pub use compare::Compared;
 pub use edit::EditProblem;
 pub use kept::{NAMES_SHOWN_MAX, NotKept, not_kept_sentence};
 pub use object::{Digest, Object, ObjectKey};
+pub use trailer::Trailer;
 
 /// The most objects of one image.
 pub const OBJECTS_MAX: usize = 100_000;
+
+/// The most bytes of the name of an object.
+pub const NAME_BYTES_MAX: usize = 4096;
 
 /// The most bytes of one `.df` text.
 pub const DF_BYTES_MAX: usize = 256 * 1024 * 1024;
@@ -80,7 +86,8 @@ impl Image {
         Image::default().apply_df(text)
     }
 
-    /// Reads `.df` text over this image: new objects and the changes of a delta.
+    /// Reads `.df` text over this image: new objects and the changes of a delta. The code page
+    /// of this image stays, and the trailer of the text gives one to an image without.
     ///
     /// # Errors
     ///
@@ -89,8 +96,13 @@ impl Image {
         if text.len() > DF_BYTES_MAX {
             return Err(ImageError::TooLarge);
         }
-        self.apply_to_part(text)
-            .map_or_else(|| self.apply_to_all(text), Ok)
+        // A line end is one character in the database, whatever program wrote the file.
+        let text = match text.contains("\r\n") {
+            true => Cow::Owned(text.replace("\r\n", "\n")),
+            false => Cow::Borrowed(text),
+        };
+        self.apply_to_part(&text)
+            .map_or_else(|| self.apply_to_all(&text), Ok)
     }
 
     fn apply_to_all(&self, text: &str) -> Result<Loaded, ImageError> {
@@ -100,7 +112,7 @@ impl Image {
             .iter()
             .map(|diagnostic| format!("{}: {}", diagnostic.code.0, diagnostic.message))
             .collect();
-        let codepage = codepage_of(text).or_else(|| self.codepage.clone());
+        let codepage = self.codepage.clone().or_else(|| codepage_of(text));
         let careful = !read.diagnostics.is_empty();
         let (image, left_out) = Image::settled(&read.folded, codepage, careful)?;
         problems.extend(left_out);
@@ -240,6 +252,21 @@ impl Image {
     }
 
     #[must_use]
+    pub fn with_codepage(self, codepage: Option<String>) -> Image {
+        Image { codepage, ..self }
+    }
+
+    /// This image, with each object of `other` in place of its own object of that name.
+    ///
+    /// # Errors
+    ///
+    /// [`ImageError::TooManyObjects`] when there are more than [`OBJECTS_MAX`].
+    pub fn with_objects_of(&self, other: &Image) -> Result<Image, ImageError> {
+        let objects = self.objects.values().chain(other.objects.values());
+        Image::from_objects(objects.cloned(), self.codepage.clone())
+    }
+
+    #[must_use]
     pub fn codepage(&self) -> Option<&str> {
         self.codepage.as_deref()
     }
@@ -270,6 +297,9 @@ const THREADS_MAX: usize = 8;
 /// The fewest objects that are worth a thread.
 const THREAD_OBJECTS_MIN: usize = 64;
 
+/// How much of a name that is too long a problem shows.
+const NAME_SHOWN_CHARS: usize = 32;
+
 #[derive(Clone, Copy)]
 enum Source<'s> {
     Sequence(&'s Sequence),
@@ -288,6 +318,10 @@ impl Source<'_> {
         };
         if key.name().is_empty() {
             return Err("An object without a name was left out.".to_owned());
+        }
+        if key.name().len() > NAME_BYTES_MAX {
+            let start: String = key.name().chars().take(NAME_SHOWN_CHARS).collect();
+            return Err(format!("{start}... was left out: its name is too long."));
         }
         match canonical::settle(&key, text, careful) {
             Some(text) => Ok(Object::new(key, text)),
@@ -332,44 +366,9 @@ fn schema_of<'t>(texts: impl Iterator<Item = &'t str>) -> Schema {
     SchemaLoader::load_file_after(&text, FILE, Schema::empty()).folded
 }
 
-/// The code page of the trailer that ends `text`: `.`, `PSC`, settings such as `cpstream=UTF-8`,
-/// `.` and a count of digits.
+/// The code page that the trailer of `text` names, when a trailer can carry the name.
 fn codepage_of(text: &str) -> Option<String> {
-    const TRAILER_LINES_MAX: usize = 32;
-    const COUNT_DIGITS_MAX: usize = 10;
-    let mut lines = text
-        .lines()
-        .rev()
-        .map(str::trim_end)
-        .skip_while(|line| line.is_empty())
-        .take(TRAILER_LINES_MAX);
-    let count = lines.next()?;
-    let digits = !count.is_empty() && count.len() <= COUNT_DIGITS_MAX;
-    if !digits || !count.bytes().all(|byte| byte.is_ascii_digit()) || lines.next()? != "." {
-        return None;
-    }
-    let mut name = None;
-    for line in lines.by_ref() {
-        if line == "PSC" {
-            return (lines.next()? == ".").then_some(name).flatten();
-        }
-        let (key, value) = line.split_once('=')?;
-        if !key.bytes().all(|byte| byte.is_ascii_alphanumeric()) || line.contains('"') {
-            return None;
-        }
-        if key == "cpstream" {
-            name = codepage_name(value).then(|| value.to_string());
-        }
-    }
-    None
-}
-
-/// A code page name that a trailer carries as it is, such as `UTF-8` or `ISO8859-15`.
-fn codepage_name(name: &str) -> bool {
-    const NAME_BYTES_MAX: usize = 64;
-    !name.is_empty()
-        && name.len() <= NAME_BYTES_MAX
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
+    Trailer::find(text.as_bytes())?
+        .codepage
+        .filter(|name| trailer::is_codepage_name(name))
 }

@@ -1,41 +1,60 @@
 use encoding_rs::Encoding;
 use oxabl_schema_api::{Failure, FailureKind};
+use oxabl_schema_image::Trailer;
 
-const TRAILER_BYTES_MAX: usize = 1024;
-
-/// The code page that the trailer of `bytes` names, as written there.
-#[must_use]
-pub fn named(bytes: &[u8]) -> Option<String> {
-    let start = bytes.len().saturating_sub(TRAILER_BYTES_MAX);
-    let tail = String::from_utf8_lossy(&bytes[start..]);
-    let line = tail
-        .lines()
-        .rev()
-        .find(|line| line.starts_with("cpstream="))?;
-    let name = line.trim_start_matches("cpstream=").trim();
-    (!name.is_empty()).then(|| name.to_string())
+/// The text of a `.df` file, and how it was read.
+pub struct Decoded {
+    pub text: String,
+    /// The code page that the trailer names, or the one that the bytes fit.
+    pub codepage: String,
+    /// What a person should know when the trailer or the name in it is missing.
+    pub guessed: Option<String>,
 }
 
-/// Reads the text of a `.df` file in the code page that its trailer names.
+/// Reads the text of a `.df` file in the code page that its trailer names. Without a name it is
+/// UTF-8 when the bytes are, and 1252 when they are not.
 ///
 /// # Errors
 ///
-/// A [`Failure`] when the code page is not known or the bytes do not fit it.
-pub fn decode(bytes: &[u8]) -> Result<String, Failure> {
-    let Some(name) = named(bytes) else {
-        return match std::str::from_utf8(bytes) {
-            Ok(text) => Ok(text.to_string()),
-            Err(_) => Ok(encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned()),
-        };
+/// A [`Failure`] when the file is empty, the code page is not known or the bytes do not fit it.
+pub fn decode(bytes: &[u8]) -> Result<Decoded, Failure> {
+    if bytes.trim_ascii().is_empty() {
+        return Err(Failure::new(FailureKind::Invalid, "The file is empty."));
+    }
+    let trailer = Trailer::find(bytes);
+    let why = match trailer {
+        Some(_) => "The end of the file names no code page.",
+        None => "The file has no trailer at its end, so a part of it can be missing.",
     };
-    if is_ibm850(&name) {
+    if let Some(name) = trailer.and_then(|trailer| trailer.codepage) {
+        return Ok(Decoded {
+            text: decode_as(bytes, &name)?,
+            codepage: name,
+            guessed: None,
+        });
+    }
+    let (text, codepage) = match std::str::from_utf8(bytes) {
+        Ok(text) => (text.to_string(), "UTF-8"),
+        Err(_) => {
+            let (text, _, _) = encoding_rs::WINDOWS_1252.decode(bytes);
+            (text.into_owned(), "1252")
+        }
+    };
+    Ok(Decoded {
+        text,
+        codepage: codepage.to_string(),
+        guessed: Some(format!("{why} Its text was read as {codepage}.")),
+    })
+}
+
+fn decode_as(bytes: &[u8], name: &str) -> Result<String, Failure> {
+    if is_ibm850(name) {
         return Ok(bytes.iter().map(|byte| ibm850_char(*byte)).collect());
     }
-    if oxabl_schema_link::is_latin1(&name) {
+    if oxabl_schema_link::is_latin1(name) {
         return Ok(bytes.iter().map(|byte| char::from(*byte)).collect());
     }
-    let encoding = encoding(&name)?;
-    let (text, had_errors) = encoding.decode_without_bom_handling(bytes);
+    let (text, had_errors) = encoding(name)?.decode_without_bom_handling(bytes);
     if had_errors {
         return Err(Failure::new(
             FailureKind::Invalid,
@@ -52,11 +71,9 @@ pub fn decode(bytes: &[u8]) -> Result<String, Failure> {
 ///
 /// A [`Failure`] when the code page is not known or lacks a character.
 pub fn encode_df(text: &str) -> Result<Vec<u8>, Failure> {
-    let Some(name) = named(text.as_bytes()) else {
+    let trailer = Trailer::find(text.as_bytes());
+    let Some((at, name)) = trailer.and_then(|trailer| Some((trailer.at, trailer.codepage?))) else {
         return Ok(text.as_bytes().to_vec());
-    };
-    let Some(at) = text.rfind("\n.\nPSC\n").map(|at| at + 1) else {
-        return encode(text, Some(&name));
     };
     let mut bytes = encode(&text[..at], Some(&name))?;
     let count = bytes.len().saturating_add(2);

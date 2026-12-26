@@ -10,6 +10,8 @@ pub(crate) fn is_delta(text: &str) -> bool {
     let mut tables = HashSet::new();
     for directive in tree.directives() {
         match (directive.verb, directive.object) {
+            // What the app does not read of a database says nothing about its tables.
+            (_, ObjectKind::Database | ObjectKind::Constraint) => {}
             (Verb::Update | Verb::Drop | Verb::Rename, _) => return true,
             (Verb::Add, ObjectKind::Table) => {
                 if let Some(name) = directive.names.first() {

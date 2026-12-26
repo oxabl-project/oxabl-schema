@@ -87,7 +87,7 @@ fn a_real_schema_and_its_export_are_told_apart() {
     assert_eq!(
         sentence.as_deref(),
         Some(
-            "Not kept: BUFFER-POOL on 1 index (Warehouse.warehousenum). \
+            "Not kept: BUFFER-POOL on 1 index (Warehouse.warehousenum), 1 constraint (xxx). \
              An export leaves them out."
         )
     );
@@ -177,12 +177,26 @@ fn the_sentence_counts_each_kind_of_object() {
 }
 
 #[test]
-fn a_word_that_is_no_attribute_is_not_listed() {
-    let text = table("Alpha", "  CAN-WRITE \"admin\"\n  COLOUR \"red\"\n", "");
+fn what_no_load_reads_is_listed() {
+    let odd = "UPDATE DATABASE \"?\"\n  MULTITENANCY yes\n\n\
+               ADD CONSTRAINT \"One\" UNIQUE ON \"Alpha\"\n  ACTIVE\n\n\
+               ADD CONSTRAINT \"Two\" UNIQUE ON \"Alpha\"\n  ACTIVE\n\n";
+    let text = table(
+        "Alpha",
+        "  CAN-WRITE \"admin\"\n  FOREIGN-NAME \"a\"\n  MISC1 ?\n",
+        "",
+    ) + odd;
     let Ok(loaded) = Image::from_df(&text) else {
         panic!("the text is in the limits")
     };
     let list = loaded.image.not_kept(&text);
-    let keywords: Vec<&str> = list.iter().map(|entry| entry.keyword.as_str()).collect();
-    assert_eq!(keywords, ["CAN-WRITE"]);
+    assert_eq!(
+        not_kept_sentence(&list).as_deref(),
+        Some(
+            "Not kept: MULTITENANCY of the database, CAN-WRITE on 1 table (Alpha), \
+             FOREIGN-NAME on 1 table (Alpha), 2 constraints (One, Two). \
+             An export leaves them out."
+        )
+    );
+    assert!(!loaded.is_delta, "a whole schema");
 }

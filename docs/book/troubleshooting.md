@@ -17,12 +17,12 @@ VK_ICD_FILENAMES=/nonexistent oxabl-schema
 ## A project will not open
 
 - **The project is open in another window.** Close it there, or stop the `oxabl-schema serve` that has it, then open it again.
-- **The file is damaged.** The message says where. Open a backup copy. The versions before the damage may still be fine.
+- **The project file was damaged.** The app opened it with the versions before the damage, and kept a copy of the file as it was. The message says how many versions there are and names the copy. If versions are missing, open a backup.
 - **The file cannot be written.** Check the folder and your permissions. The app needs to write to open a project.
 
 ## A `.df` file shows odd characters
 
-The file names its code page in its last lines. If that is wrong or missing, text with accents can look wrong. Fix the end of the file, or dump it again from the Data Dictionary with the right code page.
+The file names its code page in its last lines, the trailer. When the app says that a file has no trailer, the dump was probably cut short: compare it with the original before you commit. If that is wrong or missing, text with accents can look wrong. Fix the end of the file, or dump it again from the Data Dictionary with the right code page.
 
 A character that the code page lacks, such as the euro sign in `ISO8859-1`, is refused by name when the app writes or loads the text. Take the character out, or move the project to UTF-8.
 
