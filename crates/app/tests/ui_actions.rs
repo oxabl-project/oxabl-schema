@@ -602,3 +602,107 @@ fn a_refused_removal_is_not_announced_as_done(cx: &mut TestAppContext) {
     let said = said.borrow().join(" | ");
     assert!(!said.contains("removed"), "{said}");
 }
+
+fn first_item(window: &Window) -> Option<u64> {
+    window
+        .elements()
+        .into_iter()
+        .filter_map(|e| match e.path().last() {
+            Some(ElementId::NamedInteger(name, at)) if name.as_ref() == "health-item" => Some(*at),
+            _ => None,
+        })
+        .min()
+}
+
+#[gpui_kit::test]
+fn the_findings_keep_their_place_and_say_all_their_advice(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    ui.go(cx, "health");
+    ui.wait(cx, "the findings", |window, _| first_item(window).is_some());
+    let client = cx.update(|cx| ui.session.read(cx).client().clone());
+    let Ok(oxabl_schema_api::Reply::Findings(findings)) = client.call(Command::Findings) else {
+        panic!("findings")
+    };
+    let advice = findings
+        .first()
+        .map(|f| f.advice.clone())
+        .unwrap_or_default();
+    assert!(!advice.is_empty());
+    ui.act(cx, |window, _| {
+        let said = window.elements().into_iter().any(|e| {
+            e.role() == Some(gpui_kit::Role::ListItem)
+                && e.label()
+                    .is_some_and(|l| l.ends_with(&format!(". {advice}")))
+        });
+        assert!(said, "a finding says its advice to a screen reader");
+    });
+    ui.act(cx, |window, cx| {
+        window.scroll(
+            "health-finding-list",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-1500.))),
+            cx,
+        );
+    });
+    ui.wait(cx, "the scroll", |window, _| {
+        first_item(window).is_some_and(|at| at > 3)
+    });
+    ui.call(cx, label("Country", "Pays"));
+    ui.settle(cx);
+    for _ in 0..6 {
+        ui.wait(cx, "a frame", |_, _| true);
+    }
+    ui.act(cx, |window, _| {
+        assert!(
+            first_item(window).is_some_and(|at| at > 3),
+            "the list stayed"
+        );
+    });
+}
+
+fn sides(ui: &Ui, cx: &mut TestAppContext) -> String {
+    let mut text = String::new();
+    ui.act(cx, |window, _| {
+        let side = |id: &'static str| {
+            window
+                .try_find(id)
+                .and_then(|e| e.label().map(str::to_string))
+        };
+        text = format!(
+            "{} {}",
+            side("changes-from").unwrap_or_default(),
+            side("changes-to").unwrap_or_default()
+        );
+    });
+    text
+}
+
+#[gpui_kit::test]
+fn changes_forgets_the_sides_of_the_project_before(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    ui.go(cx, "changes");
+    ui.wait(cx, "the sides", |window, _| {
+        window.try_find("changes-swap").is_some()
+    });
+    let first = sides(&ui, cx);
+    ui.act(cx, |window, cx| window.click("changes-swap", cx));
+    ui.settle(cx);
+    assert_ne!(sides(&ui, cx), first, "the swap shows");
+    let client = cx.update(|cx| ui.session.read(cx).client().clone());
+    client
+        .call(Command::CloseProject)
+        .unwrap_or_else(|f| panic!("{f}"));
+    client
+        .call(Command::CreateProject {
+            path: "/work/other.oxs".into(),
+            df: None,
+        })
+        .unwrap_or_else(|f| panic!("{f}"));
+    ui.act(cx, |_, cx| ui.session.update(cx, |s, cx| s.refresh(cx)));
+    ui.settle(cx);
+    ui.wait(cx, "the sides again", |window, _| {
+        window.try_find("changes-swap").is_some()
+    });
+    assert_eq!(sides(&ui, cx), first);
+}

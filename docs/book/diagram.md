@@ -26,7 +26,7 @@ Point at a line to read it, such as "Customer to Order by CustNum". `Tab` moves 
 
 ## Save it
 
-- **Save SVG** writes the part of the diagram that is in view as a picture.
+- **Save SVG** writes the whole diagram as a picture: the tables that the view shows, with their joins, wherever you panned or zoomed.
 - **Save DBML** writes every table, its fields, its indexes and the joins as DBML, which many diagram tools read.
 
 ## Limits
