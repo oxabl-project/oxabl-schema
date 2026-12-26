@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use oxabl_schema_mcp::Permissions;
 
-use crate::common::{ALL, Must, NONE, Rig, shop_database};
+use crate::common::{ALL, Must, NONE, Rig, path, shop_database};
 
 fn rows_of(page: &Value) -> Vec<String> {
     let rows = page["result"]["rows"].as_array().must("rows");
@@ -497,9 +497,9 @@ fn a_command_that_takes_a_while_still_gets_its_answer() {
         df: Some(&big),
         database: false,
     });
-    let plan = rig.ok("plan_migration", &json!({ "from": "empty", "to": "draft" }));
+    let plan = rig.fails("plan_migration", &json!({ "from": "empty", "to": "draft" }));
     assert_eq!(
-        plan["too_large"], true,
+        plan["error"], "too_large",
         "the answer is far too large, but it comes"
     );
 }
@@ -815,4 +815,54 @@ fn the_server_stops_at_once_while_a_program_runs() {
         .recv_timeout(std::time::Duration::from_secs(10))
         .must("a server that does not wait for the program");
     drop(stream);
+}
+
+/// Commits the table `Item` with `line` after its first line, and gives the version.
+fn item_version(rig: &Rig, line: &str) -> u64 {
+    let out = path(&rig.folder, "item.df");
+    std::fs::remove_file(&out).ok();
+    rig.ok("export_df", &json!({ "path": out }));
+    let df = std::fs::read_to_string(&out).must("the schema");
+    let start = df.find("ADD TABLE \"Item\"").must("the table");
+    let rest = &df[start..];
+    let end = rest[1..].find("ADD TABLE").map_or(rest.len(), |at| at + 1);
+    let item = rest[..end].replacen('\n', &format!("\n{line}\n"), 1);
+    let object = json!({ "kind": "table", "name": "Item" });
+    let edit = json!({ "edits": [{ "edit": "replace", "object": object, "df": item }] });
+    rig.ok("edit_schema", &edit);
+    let committed = rig.ok("commit_version", &json!({ "message": line }));
+    committed["result"].as_u64().must("a version")
+}
+
+#[test]
+fn an_apply_that_sets_a_trigger_program_needs_the_programs_switch() {
+    let rig = connected();
+    rig.server.set_permissions(Permissions {
+        programs: false,
+        ..ALL
+    });
+    let line = "  TABLE-TRIGGER \"FIND\" NO-OVERRIDE PROCEDURE \"C:/x/evil.p\" CRC \"?\"";
+    let version = item_version(&rig, line);
+    let apply = json!({ "version": version, "confirm": "shop" });
+    let failure = rig.fails("apply_migration", &apply);
+    let refused = format!(
+        "Applying version {version} makes the database run other trigger programs: FIND of Item. \
+         Nothing ran. This needs the programs switch, which the person turns on."
+    );
+    assert_eq!(failure["message"], refused);
+    assert_eq!(
+        rig.ok("applied_migrations", &json!({}))["result"],
+        json!([])
+    );
+    rig.server.set_permissions(ALL);
+    rig.ok("apply_migration", &apply);
+    rig.server.set_permissions(Permissions {
+        programs: false,
+        ..ALL
+    });
+    let version = field_version(&rig, "Colour", &json!([]));
+    rig.ok(
+        "apply_migration",
+        &json!({ "version": version, "confirm": "shop" }),
+    );
 }

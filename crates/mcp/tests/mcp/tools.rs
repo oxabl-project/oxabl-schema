@@ -54,7 +54,7 @@ fn the_project_and_the_summary_say_what_is_open() {
     let summary = rig.ok("schema_summary", &json!({}));
     assert_eq!(
         summary["page"],
-        json!({ "offset": 0, "count": 25, "total": 25, "next_offset": null })
+        json!({ "offset": 0, "count": 38, "total": 38, "next_offset": null })
     );
     let tables = summary["result"]["tables"].as_array().must("tables");
     assert_eq!(tables.len(), 25);
@@ -75,16 +75,16 @@ fn the_project_and_the_summary_say_what_is_open() {
     let tail = rig.ok("schema_summary", &json!({ "offset": 23 }));
     assert_eq!(
         tail["page"],
-        json!({ "offset": 23, "count": 2, "total": 25, "next_offset": null })
+        json!({ "offset": 23, "count": 15, "total": 38, "next_offset": null })
     );
     assert_eq!(tail["result"]["tables"][0], tables[23]);
     let beyond = rig.ok("schema_summary", &json!({ "offset": 99 }));
     assert_eq!(beyond["page"]["count"], 0);
-    assert_eq!(beyond["page"]["offset"], 25);
+    assert_eq!(beyond["page"]["offset"], 38);
     let empty = rig.ok("schema_summary", &json!({ "version": "empty" }));
     assert_eq!(empty["page"]["total"], 0);
     let numbered = rig.ok("schema_summary", &json!({ "version": 1 }));
-    assert_eq!(numbered["page"]["total"], 25);
+    assert_eq!(numbered["page"]["total"], 38);
     let message = rig.failure_message("schema_summary", &json!({ "offset": "x" }));
     assert_eq!(message, "offset must be a whole number from 0.");
     rig.fails("schema_summary", &json!({ "offset": -1 }));
@@ -112,10 +112,12 @@ fn a_list_is_cut_into_pages_that_fit_and_that_cover_it() {
         let answer = rig.ok("schema_summary", &json!({ "offset": offset }));
         let page = &answer["page"];
         assert_eq!(page["offset"], offset);
-        assert_eq!(page["total"], 1500);
+        assert_eq!(page["total"], 1515, "the tables, then the sequences");
         let tables = answer["result"]["tables"].as_array().must("tables");
-        assert_eq!(page["count"].as_u64().must("a count"), tables.len() as u64);
-        assert!(!tables.is_empty());
+        let sequences = answer["result"]["sequences"].as_array().must("sequences");
+        let count = (tables.len() + sequences.len()) as u64;
+        assert_eq!(page["count"].as_u64().must("a count"), count);
+        assert!(count > 0);
         if page["next_offset"].is_u64() {
             let bytes = answer["result"].to_string().len();
             assert!(
@@ -129,7 +131,7 @@ fn a_list_is_cut_into_pages_that_fit_and_that_cover_it() {
         pages += 1;
         match page["next_offset"].as_u64() {
             Some(next) => {
-                assert_eq!(next, offset + tables.len() as u64);
+                assert_eq!(next, offset + count);
                 offset = next;
             }
             None => break,
@@ -139,6 +141,7 @@ fn a_list_is_cut_into_pages_that_fit_and_that_cover_it() {
     assert!(pages > 1);
     let found = rig.ok("find", &json!({ "text": "tab", "limit": 1000 }));
     assert_eq!(found["page"]["total"], 1000);
+    assert_eq!(found["page"]["total_is_at_least"], true);
     assert!(
         found["page"]["count"].as_u64().must("a count") < 1000,
         "the page is cut to fit"
@@ -154,7 +157,7 @@ fn table_reads_one_table_or_up_to_twenty() {
     assert!(item["result"].get("df").is_none());
     assert_eq!(field(&item, "Price")["decimals"], 2);
     assert_eq!(field(&item, "Name")["data_type"], "character");
-    assert!(item.get("page").is_none());
+    assert_eq!(item["page"]["next_offset"], Value::Null, "all on one page");
     let with = rig.ok("table", &json!({ "name": "Item", "include_df": true }));
     assert!(
         with["result"]["df"]
@@ -247,11 +250,21 @@ fn find_and_relations_search_the_schema() {
     assert_eq!(first["text"], "Customer");
     assert!(first.get("ranges").is_none());
     let two = rig.ok("find", &json!({ "text": "cust", "limit": 2 }));
-    assert_eq!(two["page"]["total"], 2);
+    assert_eq!(
+        two["page"],
+        json!({ "offset": 0, "count": 2, "total": 30, "next_offset": 2 })
+    );
+    let next = rig.ok("find", &json!({ "text": "cust", "limit": 2, "offset": 2 }));
+    assert_eq!(next["result"][0], found["result"][2]);
     let rest = rig.ok("find", &json!({ "text": "cust", "offset": 28 }));
     assert_eq!(rest["page"]["count"], 2);
     let many = rig.ok("find", &json!({ "text": "num" }));
-    assert_eq!(many["page"]["total"], 50, "the default is 50");
+    assert_eq!(many["page"]["count"], 50, "the default is 50");
+    assert_eq!(many["page"]["next_offset"], 50);
+    let every = rig.ok("find", &json!({ "text": "num", "limit": 1000 }));
+    let total = every["result"].as_array().must("matches").len();
+    assert!(total > 50);
+    assert_eq!(many["page"]["total"], total);
     assert_eq!(rig.failure_message("find", &json!({})), "text is missing.");
     assert_eq!(
         rig.failure_message("find", &json!({ "text": "a", "limit": "x" })),
@@ -276,6 +289,15 @@ fn find_and_relations_search_the_schema() {
         rig.failure_message("relations", &json!({ "table": 1 })),
         "table must be a string."
     );
+}
+
+#[test]
+fn findings_take_codes_in_letters_of_any_case() {
+    let rig = sports(NONE);
+    let large = rig.ok("findings", &json!({ "codes": ["IX", "SQ001"] }));
+    let small = rig.ok("findings", &json!({ "codes": ["ix", "sq001"] }));
+    assert_eq!(small["result"], large["result"]);
+    assert_ne!(small["result"], json!([]));
 }
 
 #[test]
@@ -507,7 +529,7 @@ fn every_kind_of_edit_changes_the_working_copy_in_one_step() {
     );
     assert_eq!(rig.ok("project", &json!({}))["result"]["table_count"], 1);
     let head = rig.ok("schema_summary", &json!({ "version": "head" }));
-    assert_eq!(head["page"]["total"], 2);
+    assert_eq!(head["page"]["total"], 3);
 }
 
 #[test]
@@ -924,6 +946,98 @@ fn plans_and_saved_migrations_are_written_as_files() {
     );
 }
 
+/// A project whose migration of version 2 has one script, exported to `out`.
+fn exported() -> (Rig, String) {
+    let rig = labelled();
+    let script =
+        json!([{ "name": "check", "phase": "before", "abl": "MESSAGE 1.", "generated": false }]);
+    rig.ok(
+        "save_migration",
+        &json!({ "version": 2, "scripts": script }),
+    );
+    let out = path(&rig.folder, "out");
+    rig.ok(
+        "export_migration",
+        &json!({ "version": 2, "directory": out }),
+    );
+    assert!(
+        std::path::Path::new(&out)
+            .join("before/01-check.p")
+            .exists()
+    );
+    (rig, out)
+}
+
+#[test]
+fn an_export_removes_the_scripts_of_the_one_before() {
+    let (rig, out) = exported();
+    let again = json!({ "version": 2, "directory": out });
+    let kept = std::path::Path::new(&out).join("before/mine.p");
+    std::fs::write(&kept, "MESSAGE 2.").must("a file of the person");
+    rig.ok("save_migration", &json!({ "version": 2, "scripts": [] }));
+    rig.ok("export_migration", &again);
+    assert!(
+        !std::path::Path::new(&out)
+            .join("before/01-check.p")
+            .exists()
+    );
+    assert!(kept.exists());
+    rig.ok("export_migration", &again);
+}
+
+#[test]
+fn an_export_stops_at_an_old_script_that_a_person_changed() {
+    let (rig, out) = exported();
+    let script = std::path::Path::new(&out).join("before/01-check.p");
+    let manifest = std::path::Path::new(&out).join("migration.json");
+    let before = std::fs::read(&manifest).must("the manifest");
+    std::fs::write(&script, "MESSAGE 3.").must("a changed script");
+    rig.ok("save_migration", &json!({ "version": 2, "scripts": [] }));
+    let again = json!({ "version": 2, "directory": out });
+    let message = rig.failure_message("export_migration", &again);
+    assert!(
+        message.ends_with("is not in the new export, and it was changed. Choose another folder."),
+        "{message}"
+    );
+    assert_eq!(std::fs::read(&script).must("the script"), b"MESSAGE 3.");
+    assert_eq!(std::fs::read(&manifest).must("the manifest"), before);
+}
+
+#[test]
+fn an_export_does_not_take_another_file_for_its_manifest() {
+    let (rig, out) = exported();
+    let manifest = std::path::Path::new(&out).join("migration.json");
+    std::fs::write(&manifest, "{}").must("another file");
+    let again = json!({ "version": 2, "directory": out });
+    let message = rig.failure_message("export_migration", &again);
+    assert!(
+        message.ends_with("is not a file that this app exported. Choose another folder."),
+        "{message}"
+    );
+    assert_eq!(std::fs::read(&manifest).must("the file"), b"{}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_export_does_not_follow_a_link_out_of_its_folder() {
+    let (rig, out) = exported();
+    let before = std::path::Path::new(&out).join("before");
+    let outside = rig.folder.join("outside");
+    std::fs::rename(&before, &outside).must("another folder");
+    std::os::unix::fs::symlink(&outside, &before).must("a link");
+    let script = outside.join("01-check.p");
+    std::fs::write(&script, "MESSAGE 4.").must("a file outside");
+    let again = json!({ "version": 2, "directory": out });
+    let message = rig.failure_message("export_migration", &again);
+    assert!(
+        message.ends_with("is a link. Choose another folder."),
+        "{message}"
+    );
+    rig.ok("save_migration", &json!({ "version": 2, "scripts": [] }));
+    rig.failure_message("export_migration", &again);
+    assert_eq!(std::fs::read(&script).must("the script"), b"MESSAGE 4.");
+}
+
 #[test]
 fn files_go_in_and_out_as_df_text() {
     let rig = shop(ALL);
@@ -963,7 +1077,7 @@ fn files_go_in_and_out_as_df_text() {
 
     rig.ok("import_df", &json!({ "path": first }));
     let summary = rig.ok("schema_summary", &json!({}));
-    assert_eq!(summary["page"]["total"], 2);
+    assert_eq!(summary["page"]["total"], 3);
     assert_eq!(
         rig.failure_message("import_df", &json!({})),
         "path is missing."
@@ -1141,13 +1255,13 @@ fn with_no_project_open_every_tool_says_how_to_open_one() {
 fn a_long_text_is_cut_so_that_the_answer_fits_and_says_so() {
     let rig = shop(ALL);
     add_big_table(&rig, "Big", 4);
-    let answer = rig.ok("table", &json!({ "name": "Big" }));
+    let answer = rig.ok("table", &json!({ "names": ["Big"] }));
     assert_eq!(answer["truncated"], true);
     assert_eq!(
         answer["truncated_note"],
         "Long text was cut to fit. Ask for less, or export to a file."
     );
-    let fields = answer["result"]["fields"].as_array().must("fields");
+    let fields = answer["result"][0]["fields"].as_array().must("fields");
     assert_eq!(fields.len(), 4, "the rest is whole");
     let texts: Vec<&str> = fields
         .iter()
@@ -1180,13 +1294,122 @@ fn a_long_text_is_cut_so_that_the_answer_fits_and_says_so() {
 fn an_answer_that_is_far_too_large_is_not_given() {
     let rig = shop(ALL);
     add_big_table(&rig, "Big", 100);
-    let answer = rig.ok("table", &json!({ "name": "Big" }));
+    let plan = rig.fails("plan_migration", &json!({}));
     assert_eq!(
-        answer,
-        json!({ "too_large": true, "message": "The answer is too large. Ask for less, or export to a file." })
+        plan,
+        json!({ "error": "too_large", "message": "The answer is too large. Ask for less, or export to a file." })
     );
+    let named = rig.fails("table", &json!({ "names": ["Item", "Big"], "offset": 1 }));
+    assert_eq!(named["error"], "too_large");
+    let message = named["message"].as_str().must("a message");
+    assert!(message.starts_with("Big is too large"), "{message}");
     let still = rig.ok("table", &json!({ "name": "Item" }));
     assert_eq!(still["result"]["name"], "Item");
+}
+
+/// Every page of a call, and the items of the lists that page, in order.
+fn walk(rig: &Rig, tool: &str, arguments: &Value, lists: &[&str]) -> (usize, Vec<Value>) {
+    let mut found: Vec<Vec<Value>> = vec![Vec::new(); lists.len()];
+    let mut offset = 0_u64;
+    for pages in 1..=1_000 {
+        let mut asked = arguments.clone();
+        asked["offset"] = json!(offset);
+        let answer = rig.ok(tool, &asked);
+        assert!(answer.to_string().len() <= ANSWER_BYTES_MAX);
+        assert!(answer.get("truncated").is_none());
+        for (list, items) in lists.iter().zip(&mut found) {
+            items.extend(answer["result"][list].as_array().must("a list").clone());
+        }
+        match answer["page"]["next_offset"].as_u64() {
+            Some(next) => offset = next,
+            None => return (pages, found.concat()),
+        }
+    }
+    panic!("{tool} never ends");
+}
+
+#[test]
+fn many_sequences_and_a_wide_table_come_in_pages() {
+    let mut df = String::new();
+    for at in 0..600 {
+        df.push_str(&format!(
+            "ADD SEQUENCE \"NextNumber{at}\"\n  INITIAL 1\n  INCREMENT 1\n  \
+             CYCLE-ON-LIMIT no\n  MIN-VAL 1\n\n"
+        ));
+    }
+    df.push_str("ADD TABLE \"Wide\"\n  AREA \"Schema Area\"\n\n");
+    for at in 0..200 {
+        df.push_str(&format!(
+            "ADD FIELD \"FieldName{at}\" OF \"Wide\" AS character\n  FORMAT \"x(20)\"\n  \
+             INITIAL \"\"\n  LABEL \"Field name {at}\"\n  POSITION {}\n  \
+             HELP \"Enter the name number {at}\"\n  ORDER {}\n\n",
+            at + 2,
+            (at + 1) * 10
+        ));
+    }
+    df.push_str(
+        "ADD INDEX \"Pk\" ON \"Wide\"\n  AREA \"Schema Area\"\n  UNIQUE\n  PRIMARY\n  \
+         INDEX-FIELD \"FieldName0\" ASCENDING\n\n",
+    );
+    let rig = rig(&Start {
+        permissions: NONE,
+        df: Some(&df),
+        database: false,
+    });
+    let (pages, all) = walk(&rig, "schema_summary", &json!({}), &["tables", "sequences"]);
+    assert!(pages > 1);
+    assert_eq!(all.len(), 601);
+    assert_eq!(all[600]["name"], "NextNumber99");
+    let lists = ["fields", "indexes", "triggers"];
+    let (pages, all) = walk(&rig, "table", &json!({ "name": "Wide" }), &lists);
+    assert!(pages > 1);
+    assert_eq!(all.len(), 201);
+    assert_eq!(all[199]["name"], "FieldName199");
+    assert_eq!(all[200]["name"], "Pk");
+}
+
+#[test]
+fn an_argument_that_the_tool_does_not_have_is_refused() {
+    let rig = shop(ALL);
+    let before = changed(&rig);
+    let item = object("table", None, "Item");
+    for (tool, arguments, message) in [
+        (
+            "table",
+            json!({ "name": "Item", "verison": 3 }),
+            "table has no verison. It takes include_df, name, names, offset, version.",
+        ),
+        (
+            "undo",
+            json!({ "steps": 2 }),
+            "undo has no steps. It takes nothing.",
+        ),
+        (
+            "guide",
+            json!({ "query": "locks" }),
+            "guide has no query. It takes page, search.",
+        ),
+        (
+            "rows",
+            json!({ "table": "Item", "filters": [{ "field": "ItemNum", "operator": "less", "value": "3" }] }),
+            "filters has no operator. It takes field, op, value.",
+        ),
+        (
+            "edit_schema",
+            json!({ "edits": [{ "edit": "rename", "object": item, "new_name": "Part", "force": true }] }),
+            "edits has no force. It takes edit, new_name, object.",
+        ),
+        (
+            "compare",
+            json!({ "from": 1, "to": "draft", "renames": [{ "object": item, "new_name": "Part", "old": "x" }] }),
+            "renames has no old. It takes new_name, object.",
+        ),
+    ] {
+        let failed = rig.fails(tool, &arguments);
+        assert_eq!(failed["error"], "invalid", "{tool}");
+        assert_eq!(failed["message"], message);
+    }
+    assert_eq!(changed(&rig), before, "nothing was done");
 }
 
 #[test]

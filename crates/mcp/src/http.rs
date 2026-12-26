@@ -9,6 +9,8 @@ pub const HEADERS_MAX: usize = 64;
 pub const BODY_BYTES_MAX: usize = 4 * 1024 * 1024;
 /// The longest time from the first byte of a request to its last.
 pub const REQUEST_TIME: Duration = Duration::from_secs(10);
+/// The longest time that a connection waits before it sent the token.
+pub const GUEST_TIME: Duration = Duration::from_secs(5);
 /// The longest time that a kept connection waits for its next request.
 pub const IDLE_TIME: Duration = Duration::from_secs(30);
 pub const WRITE_TIME: Duration = Duration::from_secs(10);
@@ -128,13 +130,13 @@ impl Connection {
         })
     }
 
-    /// Waits for the next request and reads its line and headers.
+    /// Waits up to `wait` for the next request and reads its line and headers.
     ///
     /// # Errors
     ///
     /// [`ReadError`] when the request is not there, too slow or not valid.
-    pub fn read_head(&mut self, stop: &AtomicBool) -> Result<Head, ReadError> {
-        let idle = Instant::now() + IDLE_TIME;
+    pub fn read_head(&mut self, wait: Duration, stop: &AtomicBool) -> Result<Head, ReadError> {
+        let idle = Instant::now() + wait;
         if self.buffer.is_empty() {
             self.fill(idle, stop).map_err(|_| ReadError::Closed)?;
         }

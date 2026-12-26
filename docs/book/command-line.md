@@ -32,18 +32,18 @@ oxabl-schema serve project.oxs --allow edit --allow-folder ~/exports
 
 The server works on the project as the window does, and prints its address. With a `.df` file, it makes or opens the project next to the file, as the window does. If that project has changes that no version holds, the server stops and says so: keep the changes with `commit`, or add `--force` to replace them with the file. `--port` picks the port; the default is 7431, and `0` picks a free one. `--allow` turns on switches; see [AI assistants](assistants.md). `--allow-folder DIR` lets an assistant read and write files in `DIR` as well as in the folder of the project; give it as often as you need. `--connection NAME` lets an assistant connect to the Develop connection `NAME`; it can always connect to a read-only one. Stop the server with Ctrl+C. When an assistant is applying a migration, ending an apply or running ABL, the server says so and waits for it to end; press Ctrl+C again to stop it at once.
 
-`oxabl-schema mcp-stdio` connects an MCP client that speaks over standard input and output to a server that runs. It finds the address in the file `mcp-address` that the server writes beside its token, so it follows the server to another port. Before it sends the token, it checks that the server holds the same token, so another program on that port never gets it. `--url` gives the address yourself.
+`oxabl-schema mcp-stdio` connects an MCP client that speaks over standard input and output to a server that runs. It finds the address in the file `mcp-address` that the server writes beside its token, so it follows the server to another port. When two servers run, it uses the one that started first until that one stops. Before it sends the token, it checks that the server holds the same token, so another program on that port never gets it. `--url` gives the address yourself.
 
 ## Commands for scripts
 
-Each command does one thing and prints the answer. Add `--json` to print JSON instead of text.
+Each command does one thing and prints the answer. Add `--json` to print JSON instead of text. A command refuses an option that it does not take.
 
 | Command | What it does |
 | --- | --- |
 | `oxabl-schema summary FILE` | Counts the tables, fields, indexes and sequences, and lists the tables. |
 | `oxabl-schema check FILE` | Lists the findings. See [Health](health.md). |
 | `oxabl-schema diff A B` | Shows what changed from `A` to `B`. |
-| `oxabl-schema migrate A B --out DIR` | Writes the migration from `A` to `B` into the folder `DIR`. |
+| `oxabl-schema migrate A B --out DIR` | Writes the migration from `A` to `B` into the folder `DIR`. With `--json`, prints the files, the risks and the changes that it cannot make (`blockers`). |
 | `oxabl-schema import PROJECT DF` | Puts a `.df` file in the working copy of a project, or makes the project. A working copy with changes is kept unless you add `--force`. |
 | `oxabl-schema export PROJECT OUT.df` | Writes the working copy as a `.df` file. `--version V` writes another version. |
 | `oxabl-schema report FILE OUT.html` | Writes the schema as one web page with the tables, fields, indexes and joins. `--version V` writes another version and `--findings` adds the findings. It never replaces a project. |
@@ -74,7 +74,7 @@ oxabl-schema rows shop Item --fields Name,Price --index Name --json
 | Code | Meaning |
 | --- | --- |
 | 0 | The command worked. |
-| 1 | `check` found a problem. Hints and warnings do not count. |
+| 1 | `check` found a problem; hints and warnings do not count. Or `migrate` met a change that it cannot make, and names it on standard error. |
 | 2 | The command could not run. The reason is on standard error. |
 
 A `.df` file with [attributes the app does not keep](open-a-schema.md#what-the-app-does-not-keep) makes the command say so on standard error. It changes no code and no output.

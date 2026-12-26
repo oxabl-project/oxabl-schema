@@ -18,7 +18,7 @@ use oxabl_schema_api::{
     ScriptPhase, ScriptRun, SearchQuery, SearchResult, Simulation, Telemetry, VersionId,
 };
 use oxabl_schema_engine::synthetic::MemoryWorld;
-use oxabl_schema_engine::{Client, MemoryShelf, Parts, World};
+use oxabl_schema_engine::{Client, MemoryShelf, Parts, PathKind, World};
 use oxabl_schema_image::Image;
 use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, LinkError, Storage};
 
@@ -1104,6 +1104,12 @@ impl World for Frozen {
     }
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         self.0.write(path, bytes)
+    }
+    fn kind(&self, path: &Path) -> Result<PathKind, String> {
+        self.0.kind(path)
+    }
+    fn remove(&self, path: &Path) -> Result<(), String> {
+        self.0.remove(path)
     }
     fn connections(&self) -> Result<Vec<Connection>, String> {
         self.0.connections()

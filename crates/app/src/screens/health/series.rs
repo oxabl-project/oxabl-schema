@@ -65,7 +65,7 @@ fn grew(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 /// The value of one interval, from the counters at its two ends.
 fn interval(rate: Rate, a: &Telemetry, b: &Telemetry) -> Option<f64> {
     let seconds = (b.taken_ms - a.taken_ms) as f64 / 1000.0;
-    if seconds <= 0.0 || b.uptime_s < a.uptime_s {
+    if seconds <= 0.0 || b.restarted_since(a) {
         return None;
     }
     let per_second = |d: u64| Some(d as f64 / seconds);

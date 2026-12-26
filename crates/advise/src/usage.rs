@@ -144,14 +144,17 @@ fn unused_indexes(lookup: &Lookup<'_>, window: &Window<'_>, out: &mut Vec<Findin
 
 fn hot_tables(window: &Window<'_>, out: &mut Vec<Finding>) {
     let before = table_map(window.first);
-    let rows: Vec<(&TableActivity, u64, u64)> = window
+    let rows: Vec<(&TableActivity, u64, Option<u64>)> = window
         .last
         .tables
         .iter()
         .filter_map(|now| {
             let then = before.get(&now.table.to_ascii_lowercase())?;
             let reads = delta(then.reads, now.reads)?;
-            let creates = delta(then.creates, now.creates).unwrap_or(0);
+            let creates = match (then.creates, now.creates) {
+                (Some(then), Some(now)) => now.checked_sub(then),
+                _ => Some(0),
+            };
             Some((now, reads, creates))
         })
         .collect();
@@ -163,6 +166,9 @@ fn hot_tables(window: &Window<'_>, out: &mut Vec<Finding>) {
             let note = format!("It takes {share}% of record reads.");
             out.push(US002.finding(object.clone(), Some(note)));
         }
+        let Some(creates) = creates else {
+            continue;
+        };
         let per_create = reads / creates.max(1);
         if reads >= HOT_READS_TOTAL_MIN && per_create >= READS_PER_CREATE {
             let note = format!("About {per_create} reads for each create.");
@@ -184,7 +190,9 @@ fn scans(lookup: &Lookup<'_>, window: &Window<'_>, out: &mut Vec<Finding>) {
         let Some(reads) = delta(then.reads, now.reads).filter(|r| *r >= READS_MIN) else {
             continue;
         };
-        let (primary, all) = index_reads(table, window, &indexes_before);
+        let Some((primary, all)) = index_reads(table, window, &indexes_before) else {
+            continue;
+        };
         let records = window
             .last
             .sizes
@@ -210,7 +218,7 @@ fn index_reads(
     table: &Table,
     window: &Window<'_>,
     before: &HashMap<(String, String), &IndexActivity>,
-) -> (u64, u64) {
+) -> Option<(u64, u64)> {
     let (mut primary, mut all) = (0_u64, 0_u64);
     for now in &window.last.indexes {
         if !now.table.eq_ignore_ascii_case(&table.display_name) {
@@ -219,7 +227,10 @@ fn index_reads(
         let Some(then) = before.get(&index_key(&now.table, &now.index)) else {
             continue;
         };
-        let reads = delta(then.reads, now.reads).unwrap_or(0);
+        let reads = match (then.reads, now.reads) {
+            (Some(then), Some(now)) => now.checked_sub(then)?,
+            _ => 0,
+        };
         all = all.saturating_add(reads);
         let is_primary = table
             .get_index(&oxabl_schema::fold_atom(&now.index))
@@ -228,7 +239,7 @@ fn index_reads(
             primary = primary.saturating_add(reads);
         }
     }
-    (primary, all)
+    Some((primary, all))
 }
 
 fn splits(window: &Window<'_>, out: &mut Vec<Finding>) {
@@ -252,16 +263,13 @@ fn splits(window: &Window<'_>, out: &mut Vec<Finding>) {
 }
 
 fn hit_ratio(window: &Window<'_>, out: &mut Vec<Finding>) {
-    let logical = window
-        .last
-        .activity
-        .logical_reads
-        .saturating_sub(window.first.activity.logical_reads);
-    let disk = window
-        .last
-        .activity
-        .disk_reads
-        .saturating_sub(window.first.activity.disk_reads);
+    let (then, now) = (&window.first.activity, &window.last.activity);
+    let (Some(logical), Some(disk)) = (
+        now.logical_reads.checked_sub(then.logical_reads),
+        now.disk_reads.checked_sub(then.disk_reads),
+    ) else {
+        return;
+    };
     if logical < READS_MIN {
         return;
     }
@@ -274,16 +282,13 @@ fn hit_ratio(window: &Window<'_>, out: &mut Vec<Finding>) {
 }
 
 fn lock_waits(window: &Window<'_>, out: &mut Vec<Finding>) {
-    let waits = window
-        .last
-        .activity
-        .record_waits
-        .saturating_sub(window.first.activity.record_waits);
-    let locks = window
-        .last
-        .activity
-        .record_locks
-        .saturating_sub(window.first.activity.record_locks);
+    let (then, now) = (&window.first.activity, &window.last.activity);
+    let (Some(waits), Some(locks)) = (
+        now.record_waits.checked_sub(then.record_waits),
+        now.record_locks.checked_sub(then.record_locks),
+    ) else {
+        return;
+    };
     if waits >= WAITS_MIN && locks > 0 && percent(waits, locks) >= WAIT_PERCENT_MIN {
         let note = format!("{waits} waits for {locks} locks.");
         out.push(US013.finding(None, Some(note)));

@@ -483,3 +483,112 @@ fn a_large_text_loads() {
     assert!(text.len() > 1_100_000, "{}", text.len());
     assert_eq!(load(&text).len(), 400);
 }
+
+#[test]
+fn a_whole_schema_with_a_directive_that_no_load_reads_is_no_delta() {
+    let is_delta = |text: &str| Image::from_df(text).map(|loaded| loaded.is_delta);
+    let skipped = "\nADD CONSTRAINT \"pk\" PRIMARY INDEX \"i\" ON \"T\"\n";
+    for (text, delta) in [
+        ("ADD TABLE \"T\"\n", false),
+        (
+            "ADD TABLE \"T\"\n\nADD FIELD \"a\" OF \"t\" AS integer\n",
+            false,
+        ),
+        ("ADD FIELD \"a\" OF \"T\" AS integer\n", true),
+        ("DROP TABLE \"T\"\n", true),
+        ("RENAME TABLE \"T\" TO \"U\"\n", true),
+        ("UPDATE TABLE \"T\"\n  LABEL \"x\"\n", true),
+    ] {
+        assert_eq!(is_delta(text), Ok(delta), "{text}");
+        assert_eq!(is_delta(&format!("{text}{skipped}")), Ok(delta), "{text}");
+    }
+}
+
+/// Loads `text` over the image, and again behind so many empty lines that no short way applies.
+fn over_both_ways(image: &Image, text: &str) -> Image {
+    let apply = |text: &str| match image.apply_df(text) {
+        Ok(loaded) => loaded,
+        Err(error) => panic!("{error}: {text}"),
+    };
+    let short = apply(text);
+    let long = apply(&format!("{}{text}", "\n".repeat(70_000)));
+    assert_eq!(short.problems, long.problems, "{text}");
+    assert_eq!(short.is_delta, long.is_delta, "{text}");
+    assert!(
+        short.image == long.image,
+        "{:?} differ after {text}",
+        long.image.changed_keys(&short.image)
+    );
+    short.image
+}
+
+#[test]
+fn a_short_text_changes_an_image_as_a_long_one_does() {
+    let mut image = load(SPORTS);
+    let odd = "ADD TABLE \"it~\"em\"\n\nADD TABLE \"my table\"\n\nADD TABLE \"q'x\"\n";
+    let field = |name: &str, table: &str| {
+        format!(
+            "ADD FIELD \"{name}\" OF \"{table}\" AS character\n  FORMAT \"x(8)\"\n  ORDER 900\n"
+        )
+    };
+    let texts = [
+        field("Nick", "Customer"),
+        field("Nick", "CUSTOMER"),
+        field("Nick", " Item "),
+        field("Nick", "Nowhere"),
+        "ADD FIELD Bare OF Customer AS integer\n".into(),
+        "add field \"low\" of \"customer\" as integer\n".into(),
+        "ADD FIELD \"Lost\" AS integer\n".into(),
+        "ADD TABLE \"Item\"\n".into(),
+        "ADD TABLE \"New\"\n".into(),
+        format!("ADD TABLE \"Two\"\n\n{}", field("Nick", "Order")),
+        "RENAME TABLE \"New\" TO \"Newer\"\n".into(),
+        "RENAME TABLE \"Newer\" TO \"Item\"\n".into(),
+        "RENAME FIELD \"Name\" OF \"Customer\" TO \"Full-Name\"\n".into(),
+        "RENAME FIELD \"Full-Name\" OF \"Customer\" TO \"City\"\n".into(),
+        "DROP INDEX \"Name\" ON \"Customer\"\n".into(),
+        "DROP TABLE \"Salesrep\"\n".into(),
+        "DROP TABLE \"Nowhere\"\n".into(),
+        "DROP FIELD \"Fax\" OF \"Customer\"\n".into(),
+        "UPDATE TABLE \"State\"\n  LABEL \"A ~\"state~\"\"\n".into(),
+        "UPDATE FIELD \"City\" OF \"Customer\"\n  LABEL \"Item\"\n".into(),
+        "UPDATE TABLE \"State\"\n  AREA \"Schema Area\"\n".into(),
+        "ADD INDEX \"nick\" ON \"Customer\"\n  INDEX-FIELD \"Nick\" ASCENDING\n".into(),
+        "UPDATE PRIMARY INDEX \"nick\" ON \"Customer\"\n".into(),
+        "RENAME INDEX \"nick\" TO \"nick2\" ON \"Customer\"\n".into(),
+        "ADD SEQUENCE \"Customer\"\n  INITIAL 1\n  INCREMENT 1\n  CYCLE-ON-LIMIT no\n".into(),
+        "UPDATE SEQUENCE \"customer\"\n  INCREMENT 2\n".into(),
+        "RENAME SEQUENCE \"Customer\" TO \"Buyers\"\n".into(),
+        "DROP SEQUENCE \"Buyers\"\n".into(),
+        odd.into(),
+        field("a", "my table"),
+        field("a", "q'x"),
+        field("a", "it~\"em"),
+        "DROP TABLE \"q'x\"\n".into(),
+        field("b", "it\"\"em"),
+        "UPDATE TABLE \"it~\"em\"\n  LABEL \"x\"\n".into(),
+        "RENAME TABLE \"State\" TO \"it~\"em\"\n".into(),
+        "DROP TABLE \"it\"\"em\"\n".into(),
+        "UPDATE FIELD \"Na~me\" OF \"Cust~omer\"\n  LABEL \"x\"\n".into(),
+        "DROP INDEX \"Name\" ON \"Cust~omer\"\n".into(),
+        "DROP FIELD \"Name\" OF \"Cust~omer\"\n".into(),
+        "UPDATE DATABASE \"?\"\n  FOREIGN-NAME \"x\"\n".into(),
+        "ADD TABLE \"Caf\u{e9}\"\n".into(),
+        format!(
+            "{}.\nPSC\ncpstream=ISO8859-15\n.\n0000000100\n",
+            field("Zip", "State")
+        ),
+        "# only a comment about \"Customer\"\n".into(),
+        String::new(),
+    ];
+    let start = image.clone();
+    for (place, text) in texts.iter().enumerate() {
+        over_both_ways(&start, text);
+        image = over_both_ways(&image, text);
+        for later in texts.iter().skip(place % 11).step_by(11) {
+            over_both_ways(&start, &format!("{text}\n{later}"));
+        }
+    }
+    assert!(image.table("newer").is_some() || image.table("new").is_some());
+    assert_eq!(image.codepage(), Some("ISO8859-15"));
+}

@@ -94,13 +94,19 @@ fn a_message_with_no_id_or_no_method_is_only_accepted() {
 #[test]
 fn initialize_agrees_on_a_version_the_server_speaks() {
     let rig = shop(NONE);
-    assert_eq!(LEGACY_VERSIONS, ["2025-11-25", "2025-06-18", "2025-03-26"]);
+    assert_eq!(LEGACY_VERSIONS.as_slice(), ["2025-11-25", "2025-06-18"]);
     assert_eq!(MODERN_VERSIONS, [MODERN]);
     for asked in LEGACY_VERSIONS {
         let result = rig.message("initialize", &json!({ "protocolVersion": asked }));
         assert_eq!(result["result"]["protocolVersion"], asked);
     }
-    for asked in [json!("1999-01-01"), json!(MODERN), json!(5), Value::Null] {
+    for asked in [
+        json!("2025-03-26"),
+        json!("1999-01-01"),
+        json!(MODERN),
+        json!(5),
+        Value::Null,
+    ] {
         let answer = rig.message("initialize", &json!({ "protocolVersion": asked }));
         assert_eq!(answer["result"]["protocolVersion"], "2025-11-25", "{asked}");
     }
@@ -127,7 +133,7 @@ fn discover_ping_and_the_lists_say_how_long_a_client_may_keep_them() {
     let discovered = rig.message("server/discover", &json!({}))["result"].clone();
     assert_eq!(
         discovered["supportedVersions"],
-        json!([MODERN, "2025-11-25", "2025-06-18", "2025-03-26"])
+        json!([MODERN, "2025-11-25", "2025-06-18"])
     );
     assert_eq!(discovered["capabilities"]["tools"], json!({}));
     assert!(discovered["instructions"].is_string());
@@ -246,7 +252,7 @@ fn the_current_protocol_needs_its_headers_and_its_meta() {
 #[test]
 fn a_version_that_is_not_known_lists_the_known_ones() {
     let rig = shop(NONE);
-    for version in ["1999-01-01", "2026-07-29", ""] {
+    for version in ["2025-03-26", "1999-01-01", "2026-07-29", ""] {
         let params = json!({ "_meta": { META_VERSION: version } });
         let answer = modern(
             &rig,
@@ -264,7 +270,7 @@ fn a_version_that_is_not_known_lists_the_known_ones() {
         assert_eq!(body["error"]["data"]["requested"], version);
         assert_eq!(
             body["error"]["data"]["supported"],
-            json!([MODERN, "2025-11-25", "2025-06-18", "2025-03-26"])
+            json!([MODERN, "2025-11-25", "2025-06-18"])
         );
     }
     let answer = modern(

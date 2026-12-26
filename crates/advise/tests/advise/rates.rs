@@ -562,3 +562,57 @@ fn rates_are_read_over_the_whole_run_since_the_last_restart() {
     history.insert(1, middle);
     assert_eq!(raised(&history, "US006").len(), 1);
 }
+
+/// A restart between two measurements that came back with a longer uptime than
+/// the first one had: the counters of the two runs say nothing together.
+fn restarted_unseen(edit: impl Fn(&mut Telemetry, &mut Telemetry)) -> Vec<Telemetry> {
+    let day_s = 86_400;
+    let mut history = between(8 * day_s, edit);
+    history[0].uptime_s = day_s;
+    history[1].uptime_s = 2 * day_s;
+    history
+}
+
+#[test]
+fn a_restart_between_two_measurements_leaves_nothing_to_judge() {
+    let quiet = restarted_unseen(|start, end| {
+        start.indexes = vec![index("Hot", "ByOther", 0)];
+        end.indexes = vec![index("Hot", "ByOther", 0)];
+    });
+    assert!(raised(&quiet, "US001").is_empty());
+    let busy = restarted_unseen(|start, end| {
+        start.tables = vec![table("Hot", 0), table("Solo", 0)];
+        end.tables = vec![table("Hot", 5_000_000), table("Solo", 1)];
+        start.indexes = vec![index("Hot", "Pk", 0), index("Hot", "ByOther", 0)];
+        end.indexes = vec![
+            splitting("Hot", "Pk", 5_000, 20_000),
+            index("Hot", "ByOther", 0),
+        ];
+        end.indexes[0].reads = Some(5_000_000);
+        end.activity.logical_reads = 1_000_000;
+        end.activity.disk_reads = 900_000;
+        end.activity.record_locks = 1_000;
+        end.activity.record_waits = 500;
+    });
+    for code in ["US002", "US003", "US004", "US005", "US006", "US013"] {
+        assert!(raised(&busy, code).is_empty(), "{code}");
+        let mut one_run = busy.clone();
+        one_run[1].uptime_s = 9 * 86_400;
+        assert!(!raised(&one_run, code).is_empty(), "{code} in one run");
+    }
+}
+
+#[test]
+fn a_counter_that_went_down_is_not_a_quiet_counter() {
+    let history = between(UNUSED_INDEX_SPAN_MIN_S, |start, end| {
+        start.indexes = vec![index("Hot", "ByOther", 90_000)];
+        end.indexes = vec![index("Hot", "ByOther", 60_000)];
+    });
+    assert!(raised(&history, "US001").is_empty());
+    let history = between(RATE_SPAN_MIN_S, |start, end| {
+        start.tables = vec![table("Hot", 0)];
+        start.tables[0].creates = Some(9_000_000);
+        end.tables = vec![table("Hot", 5_000_000)];
+    });
+    assert!(raised(&history, "US003").is_empty());
+}

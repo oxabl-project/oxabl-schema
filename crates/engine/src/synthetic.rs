@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use oxabl_schema_api::Connection;
 use oxabl_schema_link::{Cancel, Dialer, Link, LinkError};
 
-use crate::{MemoryShelf, Parts, Saved, World, lock};
+use crate::{MemoryShelf, Parts, PathKind, Saved, World, lock};
 
 /// The most tables of a synthetic schema.
 pub const TABLES_MAX: usize = 20_000;
@@ -136,6 +136,24 @@ impl World for MemoryWorld {
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         lock(&self.files).insert(path.to_path_buf(), bytes.to_vec());
         Ok(())
+    }
+
+    fn kind(&self, path: &Path) -> Result<PathKind, String> {
+        let files = lock(&self.files);
+        Ok(if files.contains_key(path) {
+            PathKind::File
+        } else if files.keys().any(|file| file.starts_with(path)) {
+            PathKind::Other
+        } else {
+            PathKind::Missing
+        })
+    }
+
+    fn remove(&self, path: &Path) -> Result<(), String> {
+        let removed = lock(&self.files).remove(path);
+        removed
+            .map(|_| ())
+            .ok_or_else(|| format!("{} is not there.", path.display()))
     }
 
     fn connections(&self) -> Result<Vec<Connection>, String> {

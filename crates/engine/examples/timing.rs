@@ -140,6 +140,39 @@ fn scratch() -> PathBuf {
     directory
 }
 
+/// Times the steps that read `.df` text. The text of `world` is `big.df`.
+fn texts(engine: &mut Engine) {
+    let add = |round: u32, fields: u32| Command::Edit {
+        edits: (0..fields)
+            .map(|field| Edit::Add {
+                df: format!(
+                    "ADD FIELD \"new{round}-{field}\" OF \"tab00007\" AS character\n  ORDER {}\n",
+                    9000 + round * 100 + field
+                ),
+            })
+            .collect(),
+    };
+    let table = |round: u32| Command::Edit {
+        edits: vec![Edit::Add {
+            df: format!("ADD TABLE \"fresh{round}\"\n"),
+        }],
+    };
+    let import = Command::ImportDf {
+        path: "big.df".into(),
+    };
+    for (name, (median, slowest)) in [
+        ("add a field", slowest(engine, |round| vec![add(round, 1)])),
+        (
+            "add 20 fields",
+            slowest(engine, |round| vec![add(round + 50, 20)]),
+        ),
+        ("add a table", slowest(engine, |round| vec![table(round)])),
+        ("import", slowest(engine, |_| vec![import.clone()])),
+    ] {
+        println!("{name:>18}: median {median:?}, slowest {slowest:?}");
+    }
+}
+
 fn main() -> ExitCode {
     let world = MemoryWorld::new();
     world.put("big.df", schema_df(TABLES, FIELDS, 7).as_bytes());
@@ -179,6 +212,7 @@ fn main() -> ExitCode {
     println!("create {created:?}, open {opened:?}, first summary {summary:?}");
     println!("{ROUNDS} runs of each step:");
     let fine = steps(&mut engine) && opened < Duration::from_millis(100);
+    texts(&mut engine);
     drop(engine);
     if let Err(error) = std::fs::remove_file(&project) {
         println!("{}: {error}", project.display());

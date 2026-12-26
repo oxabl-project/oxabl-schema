@@ -2,6 +2,7 @@
 //! `oxabl-schema` has no console, so its commands run here.
 
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::process::ExitCode;
 
 use oxabl_schema_cli::{EXIT_ERROR, Outcome, USAGE, run};
@@ -11,7 +12,7 @@ fn main() -> ExitCode {
     match run(&arguments) {
         Outcome::Exit(code) => ExitCode::from(code),
         Outcome::Window(None) => {
-            println!("{USAGE}");
+            writeln!(std::io::stdout(), "{USAGE}").ok();
             ExitCode::from(EXIT_ERROR)
         }
         Outcome::Window(Some(file)) => {

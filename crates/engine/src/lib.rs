@@ -5,6 +5,7 @@
 
 mod advice;
 mod apply;
+mod bundle_files;
 mod catalog;
 mod client;
 pub mod codepage;
@@ -25,6 +26,7 @@ mod report;
 mod schema;
 #[cfg(feature = "test-support")]
 pub mod synthetic;
+mod triggers;
 mod views;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -68,6 +70,9 @@ pub trait World: Send {
     fn read(&self, path: &std::path::Path) -> Result<Vec<u8>, String>;
     /// Replaces the file as a whole.
     fn write(&self, path: &std::path::Path, bytes: &[u8]) -> Result<(), String>;
+    /// What is at the path itself: a link is not followed.
+    fn kind(&self, path: &std::path::Path) -> Result<PathKind, String>;
+    fn remove(&self, path: &std::path::Path) -> Result<(), String>;
     /// The connections that the person saved.
     fn connections(&self) -> Result<Vec<Connection>, String>;
     fn save_connections(&self, connections: &[Connection]) -> Result<(), String>;
@@ -88,6 +93,14 @@ pub trait World: Send {
         let list: Vec<Connection> = saved.iter().map(|s| s.connection.clone()).collect();
         self.save_connections(&list)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathKind {
+    Missing,
+    File,
+    Link,
+    Other,
 }
 
 /// A saved connection and the names that it had before. A project that

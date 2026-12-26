@@ -1,4 +1,5 @@
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::collections::VecDeque;
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -8,7 +9,8 @@ use std::time::Duration;
 use oxabl_schema_engine::Client;
 
 use crate::http::{
-    Connection, HEAD_BYTES_MAX, Head, ReadError, Response, find_head_end, parse_head, refuse,
+    Connection, GUEST_TIME, HEAD_BYTES_MAX, Head, IDLE_TIME, ReadError, Response, find_head_end,
+    parse_head, refuse,
 };
 use crate::protocol::{self, Call, Running};
 use crate::scope::{Disk, RealDisk};
@@ -26,9 +28,41 @@ pub struct Shared {
     folders: Mutex<Vec<PathBuf>>,
     develop: Mutex<Develop>,
     active: AtomicUsize,
+    guests: Guests,
     port: u16,
     disk: Box<dyn Disk>,
     pub running: Arc<Running>,
+}
+
+/// The connections that have not sent the token yet, the oldest first. When every place is
+/// taken, the oldest one goes, so a program without the token keeps nobody out.
+#[derive(Default)]
+struct Guests(Mutex<VecDeque<(u64, TcpStream)>>);
+
+impl Guests {
+    /// One more than the connections that are served and that wait for a thread.
+    const MAX: usize = 2 * CONNECTIONS_MAX + 1;
+
+    fn enter(&self, id: u64, stream: &TcpStream) {
+        let mut list = lock(&self.0);
+        if let Ok(stream) = stream.try_clone() {
+            list.push_back((id, stream));
+        }
+        assert!(list.len() <= Guests::MAX);
+    }
+
+    fn leave(&self, id: u64) {
+        lock(&self.0).retain(|(other, _)| *other != id);
+    }
+
+    /// Closes the oldest one. False when there is none.
+    fn send_away(&self) -> bool {
+        let oldest = lock(&self.0).pop_front();
+        oldest.is_some_and(|(_, stream)| {
+            stream.shutdown(Shutdown::Both).ok();
+            true
+        })
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -84,6 +118,7 @@ pub fn shared(client: Client, options: ServerOptions, port: u16) -> std::io::Res
         folders: Mutex::new(Vec::new()),
         develop: Mutex::new(Develop::default()),
         active: AtomicUsize::new(0),
+        guests: Guests::default(),
         port,
         disk: Box::new(RealDisk),
         running: Arc::new(Running::default()),
@@ -107,7 +142,7 @@ pub fn start(
     let mut shared = shared(client, options, address.port())?;
     shared.disk = disk;
     let shared = Arc::new(shared);
-    let (sender, receiver) = sync_channel::<TcpStream>(CONNECTIONS_MAX);
+    let (sender, receiver) = sync_channel::<(u64, TcpStream)>(CONNECTIONS_MAX);
     let receiver = Arc::new(Mutex::new(receiver));
     let mut threads = Vec::with_capacity(CONNECTIONS_MAX + 1);
     for index in 0..CONNECTIONS_MAX {
@@ -137,9 +172,9 @@ pub fn stop(shared: &Shared, address: SocketAddr) {
     TcpStream::connect_timeout(&address, WAKE_TIME).ok();
 }
 
-fn accept(shared: &Shared, listener: &TcpListener, sender: &SyncSender<TcpStream>) {
+fn accept(shared: &Shared, listener: &TcpListener, sender: &SyncSender<(u64, TcpStream)>) {
     // The loop ends when the server stops.
-    for stream in listener.incoming() {
+    for (id, stream) in (0_u64..).zip(listener.incoming()) {
         if shared.stop.load(Ordering::Acquire) {
             break;
         }
@@ -151,40 +186,48 @@ fn accept(shared: &Shared, listener: &TcpListener, sender: &SyncSender<TcpStream
             continue;
         }
         let before = shared.active.fetch_add(1, Ordering::AcqRel);
-        if before >= CONNECTIONS_MAX {
+        if before >= CONNECTIONS_MAX && !shared.guests.send_away() {
             shared.active.fetch_sub(1, Ordering::AcqRel);
             refuse(stream, 503);
             continue;
         }
-        if sender.try_send(stream).is_err() {
+        shared.guests.enter(id, &stream);
+        if sender.try_send((id, stream)).is_err() {
+            shared.guests.leave(id);
             shared.active.fetch_sub(1, Ordering::AcqRel);
         }
     }
 }
 
-fn work(shared: &Shared, receiver: &Mutex<Receiver<TcpStream>>) {
+fn work(shared: &Shared, receiver: &Mutex<Receiver<(u64, TcpStream)>>) {
     // The loop ends when the accepting thread drops its sender.
     loop {
         let next = lock(receiver).recv();
-        let Ok(stream) = next else {
+        let Ok((id, stream)) = next else {
             break;
         };
         if let Ok(connection) = Connection::new(stream) {
-            serve(shared, connection);
+            serve(shared, connection, id);
         }
+        shared.guests.leave(id);
         let before = shared.active.fetch_sub(1, Ordering::AcqRel);
         assert!(before > 0);
     }
 }
 
-fn serve(shared: &Shared, mut connection: Connection) {
+fn serve(shared: &Shared, mut connection: Connection, id: u64) {
+    let mut wait = GUEST_TIME;
     for _ in 0..REQUESTS_PER_CONNECTION_MAX {
-        let head = match connection.read_head(&shared.stop) {
+        let head = match connection.read_head(wait, &shared.stop) {
             Ok(head) => head,
             Err(error) => return answer_error(connection, error),
         };
         if let Err(response) = admit(shared, &head) {
             return connection.close_with(&response);
+        }
+        if head.path != PROVE_PATH {
+            shared.guests.leave(id);
+            wait = IDLE_TIME;
         }
         if expects_continue(&head) && connection.write_continue().is_err() {
             return;

@@ -1,4 +1,3 @@
-use std::path::{Component, Path};
 use std::sync::Arc;
 
 use oxabl_schema::{SchemaType, Table};
@@ -7,7 +6,7 @@ use oxabl_schema_api::{
     MigrationScript, RenameHint, Reply, ScriptPhase, SimulationStep, VersionId, VersionRef,
 };
 use oxabl_schema_image::Image;
-use oxabl_schema_migrate::{Side, bundle, plan};
+use oxabl_schema_migrate::{Side, plan};
 use oxabl_schema_store::StoredMigration;
 
 use crate::catalog::Parsed;
@@ -217,29 +216,6 @@ impl SchemaSide {
         Ok(Reply::Files(self.write_bundle(&migration, directory)?))
     }
 
-    fn write_bundle(&self, migration: &Migration, directory: &str) -> Result<Vec<String>, Failure> {
-        let mut written = Vec::new();
-        for file in bundle(migration) {
-            let relative = Path::new(&file.path);
-            let plain = relative
-                .components()
-                .all(|part| matches!(part, Component::Normal(_)));
-            if !plain {
-                return Err(Failure::new(
-                    FailureKind::Invalid,
-                    "A file name is not plain.",
-                ));
-            }
-            let path = Path::new(directory).join(relative);
-            self.shared
-                .world()
-                .write(&path, &crate::codepage::encode_df(&file.text)?)
-                .map_err(|message| Failure::new(FailureKind::Storage, message))?;
-            written.push(path.to_string_lossy().into_owned());
-        }
-        Ok(written)
-    }
-
     /// The connection, the project file and the record of the connected database.
     fn recorded(&self) -> Result<Option<Recorded>, Failure> {
         let Some(connected) = self.shared.connected() else {
@@ -319,7 +295,7 @@ impl SchemaSide {
     }
 
     /// Applies `version`. `foreign` is false when a script that the app
-    /// did not write must not run.
+    /// did not write must not run, now or as a trigger.
     pub fn apply(
         &mut self,
         version: VersionId,
@@ -362,15 +338,7 @@ impl SchemaSide {
             )));
         }
         if !foreign {
-            let scripts = self.foreign_scripts(&legs)?;
-            if !scripts.is_empty() {
-                let names: Vec<String> = scripts.into_iter().map(|s| s.name).collect();
-                return Err(refused(format!(
-                    "Applying {} runs scripts that the app did not write: {}. Nothing ran.",
-                    versions_text(&legs),
-                    names_text(&names)
-                )));
-            }
+            self.only_generated(&legs)?;
         }
         if confirm != connection {
             return Err(refused(format!(
@@ -392,6 +360,29 @@ impl SchemaSide {
             }),
         });
         Err(Miss::Step(Box::new(DatabaseJob::Apply(run))))
+    }
+
+    /// Refuses a run that brings a program that the app did not write, as a
+    /// script or as a trigger.
+    fn only_generated(&mut self, legs: &[Leg]) -> Result<(), Miss> {
+        let scripts = self.foreign_scripts(legs)?;
+        if !scripts.is_empty() {
+            let names: Vec<String> = scripts.into_iter().map(|s| s.name).collect();
+            return Err(refused(format!(
+                "Applying {} runs scripts that the app did not write: {}. Nothing ran.",
+                versions_text(legs),
+                names_text(&names)
+            )));
+        }
+        let triggers = self.new_triggers(legs);
+        if !triggers.is_empty() {
+            return Err(refused(format!(
+                "Applying {} makes the database run other trigger programs: {}. Nothing ran.",
+                versions_text(legs),
+                names_text(&triggers)
+            )));
+        }
+        Ok(())
     }
 
     /// Ends the migration that stopped in the connected database at

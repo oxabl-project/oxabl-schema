@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use oxabl_schema_api::{Access, Command, Connection};
-use oxabl_schema_engine::{Client, MemoryShelf, Parts, World};
+use oxabl_schema_engine::{Client, MemoryShelf, Parts, PathKind, RealWorld, World};
 use oxabl_schema_link::AblDialer;
 use oxabl_schema_mcp::{
     ANSWER_BYTES_MAX, Develop, Disk, Permissions, RealDisk, Server, ServerOptions,
@@ -109,6 +109,14 @@ impl World for TestWorld {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
         std::fs::write(path, bytes).map_err(|error| error.to_string())
+    }
+
+    fn kind(&self, path: &Path) -> Result<PathKind, String> {
+        RealWorld::new().kind(path)
+    }
+
+    fn remove(&self, path: &Path) -> Result<(), String> {
+        RealWorld::new().remove(path)
     }
 
     fn connections(&self) -> Result<Vec<Connection>, String> {

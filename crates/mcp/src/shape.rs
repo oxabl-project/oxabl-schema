@@ -3,7 +3,7 @@
 use oxabl_schema_api::{Command, VersionRef};
 use serde_json::{Value, json};
 
-use crate::answer;
+use crate::answer::{self, Window};
 use crate::protocol::{self, Call};
 use crate::scope;
 use crate::tools::Args;
@@ -64,7 +64,7 @@ pub fn adjust(tool: &str, args: &Args<'_>, data: &mut Value) -> Result<(), Strin
 }
 
 /// Several tables in one answer. `None` when the client went away.
-pub fn tables(call: &Call<'_>, args: &Args<'_>, offset: usize) -> Option<Value> {
+pub fn tables(call: &Call<'_>, args: &Args<'_>, window: Window) -> Option<Value> {
     let names: Vec<String> = match args.parsed("names") {
         Ok(names) => names,
         Err(message) => return Some(answer::error("invalid", &message)),
@@ -78,7 +78,7 @@ pub fn tables(call: &Call<'_>, args: &Args<'_>, offset: usize) -> Option<Value> 
         (Err(message), _) | (_, Err(message)) => return Some(answer::error("invalid", &message)),
     };
     let mut tables = Vec::with_capacity(names.len());
-    for name in names {
+    for name in &names {
         let mut command = Command::Table {
             version: version.clone(),
             name: name.clone(),
@@ -95,7 +95,13 @@ pub fn tables(call: &Call<'_>, args: &Args<'_>, offset: usize) -> Option<Value> 
         }
         tables.push(data);
     }
-    Some(answer::shaped(Value::Array(tables), Some(""), offset, true))
+    let shaped = answer::shaped(Value::Array(tables), &[""], window, true);
+    if shaped["structuredContent"]["error"] != answer::TOO_LARGE {
+        return Some(shaped);
+    }
+    let name = names.get(window.offset).map_or("A table", String::as_str);
+    let message = format!("{name} is too large for names. Read it with name, in pages.");
+    Some(answer::error(answer::TOO_LARGE, &message))
 }
 
 fn include_df(args: &Args<'_>) -> Result<bool, String> {
@@ -129,8 +135,7 @@ fn findings(args: &Args<'_>, data: &mut Value) -> Result<(), String> {
         let code = finding["code"].as_str().unwrap_or("");
         let level = finding["level"].as_str().unwrap_or("");
         let rank = LEVELS.iter().position(|known| *known == level).unwrap_or(0);
-        let coded =
-            codes.is_empty() || codes.iter().any(|prefix| code.starts_with(prefix.as_str()));
+        let coded = codes.is_empty() || codes.iter().any(|prefix| starts_with(code, prefix));
         coded
             && rank >= lowest
             && table
@@ -147,6 +152,11 @@ fn findings(args: &Args<'_>, data: &mut Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn starts_with(code: &str, prefix: &str) -> bool {
+    let start = code.get(..prefix.len());
+    start.is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
 
 fn owned_by(finding: &Value, table: &str) -> bool {

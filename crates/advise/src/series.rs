@@ -19,7 +19,7 @@ pub(crate) fn window(history: &[Telemetry]) -> Option<Window<'_>> {
     let history = recent(history);
     let restart = history
         .windows(2)
-        .rposition(|pair| pair[1].uptime_s < pair[0].uptime_s)
+        .rposition(|pair| pair[1].restarted_since(&pair[0]))
         .map_or(0, |at| at + 1);
     let run = &history[restart..];
     if run.len() < 2 {
@@ -34,6 +34,7 @@ pub(crate) fn window(history: &[Telemetry]) -> Option<Window<'_>> {
     })
 }
 
+/// What a counter grew by. One that went down was set back, so it tells nothing.
 pub(crate) fn delta(first: Option<u64>, last: Option<u64>) -> Option<u64> {
-    Some(last?.saturating_sub(first?))
+    last?.checked_sub(first?)
 }
