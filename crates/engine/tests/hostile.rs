@@ -14,8 +14,9 @@ use std::sync::{Arc, Mutex};
 use common::Must;
 use oxabl_schema_api::{
     Access, AttributeEdit, Command, Connection, ConnectionState, DatabaseFacts, Edit, Failure,
-    FailureKind, MigrationScript, ObjectKind, ObjectName, PageDirection, Reply, RowPage, RowQuery,
-    ScriptPhase, ScriptRun, SearchQuery, SearchResult, Simulation, Telemetry, VersionId,
+    FailureKind, MigrationScript, ObjectKind, ObjectName, PageDirection, RenameHint, Reply,
+    RowPage, RowQuery, ScriptPhase, ScriptRun, SearchQuery, SearchResult, Simulation, Telemetry,
+    VersionId,
 };
 use oxabl_schema_engine::synthetic::MemoryWorld;
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, World};
@@ -1396,21 +1397,55 @@ fn test_rows_hold_values_that_the_new_type_of_a_field_reads() {
     );
 }
 
-/// A name that OpenEdge refuses on either side of a change is no part of a script.
+/// A name that OpenEdge refuses, on the old side of a renamed table, stops the
+/// simulation before any program runs.
 #[test]
-fn test_rows_name_no_table_or_field_that_openedge_refuses() {
+fn a_bad_name_on_the_old_side_of_a_renamed_table_runs_no_program() {
     let shop = std::fs::read_to_string(fixture("shop.df")).must();
     let spy = Arc::new(Spy::default());
     let client = areas_spied(&shop, false, Arc::clone(&spy), Box::new(MemoryWorld::new()));
-    let df = "ADD TABLE \"Item. RETURN ERROR . /*\"\n  DUMP-NAME \"t\"\n\nADD FIELD \"Num\" OF \"Item. RETURN ERROR . /*\" AS integer\n  FORMAT \"->>9\"\n  INITIAL \"0\"\n  POSITION 2\n  ORDER 10\n\n";
-    call(
-        &client,
-        Command::Edit {
-            edits: vec![Edit::Add { df: df.into() }],
-        },
+    let bad = "Num. MESSAGE 'injected'. MESSAGE 1";
+    let old = format!(
+        "ADD TABLE \"Old\"\n  DUMP-NAME \"old\"\n\nADD FIELD \"Key\" OF \"Old\" AS integer\n  FORMAT \"->>9\"\n  INITIAL \"0\"\n  ORDER 10\n\nADD FIELD \"{bad}\" OF \"Old\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  ORDER 20\n\n"
     );
-    let version = commit(&client, "A bad name");
-    let _ = client.call(simulate(version, true));
+    add(&client, &old, "A table with a bad field");
+    let table = |name: &str| ObjectName {
+        kind: ObjectKind::Table,
+        table: None,
+        name: name.into(),
+    };
+    let field = ObjectName {
+        kind: ObjectKind::Field,
+        table: Some("Old".into()),
+        name: bad.into(),
+    };
+    let edits = vec![
+        Edit::Remove { object: field },
+        Edit::Rename {
+            object: table("Old"),
+            new_name: "Fresh".into(),
+        },
+    ];
+    call(&client, Command::Edit { edits });
+    let version = commit(&client, "Renamed, and the field is gone");
+    let hint = RenameHint {
+        object: table("Old"),
+        new_name: "Fresh".into(),
+    };
+    let save = Command::SaveMigration {
+        version,
+        scripts: Vec::new(),
+        renames: vec![hint],
+    };
+    call(&client, save);
+    let Reply::Simulation(simulated) = call(&client, simulate(version, true)) else {
+        panic!("a simulation")
+    };
+    assert!(!simulated.passed, "{simulated:?}");
+    assert!(
+        last_message(&simulated).contains("does not allow"),
+        "{simulated:?}"
+    );
     let ran = spy.ran.lock().must().join("\n");
-    assert!(!ran.contains("RETURN ERROR . /*"), "{ran}");
+    assert!(!ran.contains("injected"), "{ran}");
 }

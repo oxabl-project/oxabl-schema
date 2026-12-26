@@ -943,19 +943,29 @@ fn scripts_ignore_the_formats_of_the_session() {
 }
 
 /// Triggers on `Item` whose procedures are not there.
-const MISSING_TRIGGERS: &str = "UPDATE TABLE \"Item\"\n  TABLE-TRIGGER \"CREATE\" NO-OVERRIDE PROCEDURE \"missing/crItem.p\" CRC \"?\"\n  TABLE-TRIGGER \"WRITE\" NO-OVERRIDE PROCEDURE \"missing/wrItem.p\" CRC \"?\"\n\nUPDATE FIELD \"Name\" OF \"Item\"\n  FIELD-TRIGGER \"ASSIGN\" NO-OVERRIDE PROCEDURE \"missing/asName.p\" CRC \"?\"\n\n";
+const MISSING_TRIGGERS: &str = "UPDATE TABLE \"Item\"\n  TABLE-TRIGGER \"CREATE\" NO-OVERRIDE PROCEDURE \"missing/crItem.p\" CRC \"?\"\n  TABLE-TRIGGER \"WRITE\" NO-OVERRIDE PROCEDURE \"missing/wrItem.p\" CRC \"?\"\n  TABLE-TRIGGER \"FIND\" NO-OVERRIDE PROCEDURE \"missing/fnItem.p\" CRC \"?\"\n\nUPDATE FIELD \"Name\" OF \"Item\"\n  FIELD-TRIGGER \"ASSIGN\" NO-OVERRIDE PROCEDURE \"missing/asName.p\" CRC \"?\"\n\n";
 
-/// Runs the plan of a case on a database whose triggers are not there. With
-/// `triggers_on`, the scripts lose the statement that turns them off.
+/// Runs the plan of a case on a database whose triggers are not there, the
+/// trigger that fires on a read among them. With `triggers_on`, the scripts
+/// lose the statements that turn them off.
 fn run_with_missing_triggers(place: &Place, name: &str, triggers_on: bool) -> Result<(), String> {
     let base = read("base.df").ok_or("no base")?;
     let to_text = read(&format!("{name}.df")).ok_or("no case")?;
     let mut migration = plan_of(&load(&base), &load(&to_text), &[]);
-    let off = "DISABLE TRIGGERS FOR LOAD OF Item.\n";
+    let off = [
+        "DISABLE TRIGGERS FOR LOAD OF Item.\n",
+        "DISABLE TRIGGERS FOR DUMP OF Item.\n",
+    ];
     for script in &mut migration.scripts {
-        assert!(script.abl.contains(off), "{}", script.name);
+        assert!(
+            off.iter().all(|line| script.abl.contains(line)),
+            "{}",
+            script.name
+        );
         if triggers_on {
-            script.abl = script.abl.replace(off, "");
+            script.abl = off
+                .iter()
+                .fold(script.abl.clone(), |abl, line| abl.replace(line, ""));
         }
     }
     let database = place.create(&format!("{name}-triggers"))?;
@@ -991,4 +1001,369 @@ fn scripts_do_not_run_the_schema_triggers_of_the_table() {
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// A table `Item` with a key and the field `Amt` of the type `kind`, and one
+/// index on `Amt` whose attributes `index` gives.
+fn typed(kind: &str, extent: &str, index: &str) -> String {
+    let format = match kind {
+        "integer" | "int64" => "->,>>>,>>>,>>9",
+        "decimal" => "->>,>>9.99",
+        "date" => "99/99/99",
+        _ => "x(12)",
+    };
+    let initial = match kind {
+        "character" => "\"\"",
+        "date" => "?",
+        _ => "\"0\"",
+    };
+    let extent = if kind == "decimal" {
+        format!("DECIMALS 2\n  {extent}")
+    } else {
+        extent.to_string()
+    };
+    format!(
+        "ADD TABLE \"Item\"\n  AREA \"Data\"\n  DUMP-NAME \"item\"\n\nADD FIELD \"Num\" OF \"Item\" AS integer\n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  ORDER 10\n\nADD FIELD \"Amt\" OF \"Item\" AS {kind}\n  FORMAT \"{format}\"\n  INITIAL {initial}\n  {extent}\n  ORDER 20\n\nADD INDEX \"Num\" ON \"Item\"\n  AREA \"Index\"\n  UNIQUE\n  PRIMARY\n  INDEX-FIELD \"Num\" ASCENDING\n\nADD INDEX \"Amt\" ON \"Item\"\n  AREA \"Index\"\n  {index}\n  INDEX-FIELD \"Amt\" ASCENDING\n\n"
+    )
+}
+
+/// A database of `from` with the rows that `rows` makes, and the plan to `to`.
+fn with_rows(
+    place: &Place,
+    name: &str,
+    (from, to): (&str, &str),
+    rows: &str,
+) -> Result<(Box<dyn Link>, Migration), String> {
+    let migration = plan_of(&load(from), &load(to), &[]);
+    let database = place.create(name)?;
+    let mut link = place.open(&database, Access::Develop)?;
+    link.load(from, &Cancel::default())
+        .map_err(|e| format!("from: {e}"))?;
+    ran(link.as_mut(), rows)?;
+    Ok((link, migration))
+}
+
+/// Runs a program that must pass, and gives what it printed.
+fn ran(link: &mut dyn Link, abl: &str) -> Result<String, String> {
+    let run = (link.run(abl, &Cancel::default())).map_err(|e| e.to_string())?;
+    if run.passed {
+        Ok(run.output)
+    } else {
+        Err(format!("{abl}\n{}", run.output))
+    }
+}
+
+/// What a script printed, and whether it passed.
+fn tried(link: &mut dyn Link, migration: &Migration, name: &str) -> Result<(bool, String), String> {
+    let script = (migration.scripts.iter())
+        .find(|s| s.name == name)
+        .ok_or_else(|| format!("{name}: no such script"))?;
+    let run = (link.run(&script.abl, &Cancel::default())).map_err(|e| e.to_string())?;
+    Ok((run.passed, run.output))
+}
+
+/// Fails the test with the reason of an error.
+fn settled(result: Result<(), String>) {
+    if let Err(why) = result {
+        panic!("{why}");
+    }
+}
+
+/// A database of `from`, its rows, and the plan to `to`, with the pre-deploy section loaded.
+fn started(
+    place: &Place,
+    name: &str,
+    kinds: (&str, &str),
+    rows: &str,
+) -> Result<(Box<dyn Link>, Migration), String> {
+    let (from, to) = (typed(kinds.0, "", ""), typed(kinds.1, "", ""));
+    let (mut link, migration) = with_rows(place, name, (&from, &to), rows)?;
+    load_section(link.as_mut(), &migration, SectionKind::PreDeploy)?;
+    Ok((link, migration))
+}
+
+fn copy_of(link: &mut dyn Link, migration: &Migration) -> Result<(bool, String), String> {
+    tried(link, migration, "copy-item-amt")
+}
+
+fn set_amt(link: &mut dyn Link, num: u32, value: &str) -> Result<(), String> {
+    let abl = format!(
+        "FIND Item WHERE Item.Num = {num} EXCLUSIVE-LOCK. Item.Amt = {}.",
+        abl_text(value)
+    );
+    ran(link, &abl).map(|_| ())
+}
+
+/// Fails unless `check` passes as a program.
+fn holds(link: &mut dyn Link, check: &str) -> Result<(), String> {
+    ran(link, check).map(|_| ())
+}
+
+fn needs(passed: bool, wanted: bool, what: &str, output: &str) -> Result<(), String> {
+    if passed == wanted {
+        Ok(())
+    } else {
+        Err(format!("{what}: passed is {passed}: {output}"))
+    }
+}
+
+fn stop_and_run_again(place: &Place) -> Result<(), String> {
+    let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = \"12\".\nCREATE Item. ASSIGN Item.Num = 2 Item.Amt = \"N/A\".\n";
+    let (mut link, migration) = started(place, "stop", ("character", "integer"), rows)?;
+    let (passed, output) = copy_of(link.as_mut(), &migration)?;
+    needs(passed, false, "a value that does not convert", &output)?;
+    if !(output.contains("N/A") && output.contains("Item.Amt")) {
+        return Err(format!("the value and the field are not named: {output}"));
+    }
+    let image = dumped(link.as_mut())?;
+    let kept = (image.schema().table("Item")).and_then(|table| table.field("Amt").cloned());
+    if kept.map(|field| field.data_type) != Some(SchemaType::Character) {
+        return Err("the old field is not there".into());
+    }
+    set_amt(link.as_mut(), 2, "7")?;
+    for (written, again) in [("2 rows written.", false), ("0 rows written.", true)] {
+        let (passed, output) = copy_of(link.as_mut(), &migration)?;
+        needs(passed, true, "a copy of values that convert", &output)?;
+        if !output.contains(written) {
+            return Err(format!("copy again {again}: {output}"));
+        }
+    }
+    set_amt(link.as_mut(), 1, "13")?;
+    let (passed, output) = copy_of(link.as_mut(), &migration)?;
+    needs(passed, true, "the copy after a late write", &output)?;
+    if !output.contains("1 rows written.") {
+        return Err(format!(
+            "the copy writes more than the changed row: {output}"
+        ));
+    }
+    load_section(link.as_mut(), &migration, SectionKind::Offline)?;
+    let check = "FIND Item WHERE Item.Num = 1. IF Item.Amt <> 13 THEN RETURN ERROR.\nFIND Item WHERE Item.Num = 2. IF Item.Amt <> 7 THEN RETURN ERROR.\n";
+    holds(link.as_mut(), check)
+}
+
+/// A copy that cannot convert a value fails and says which, the old field stays,
+/// and a copy that runs again writes only the rows that changed since.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_copy_stops_at_a_value_that_does_not_convert_and_runs_again_for_the_changed_rows() {
+    let place = place();
+    let result = stop_and_run_again(&place);
+    place.remove("stop");
+    settled(result);
+}
+
+fn too_big_for_an_integer(place: &Place) -> Result<(), String> {
+    let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = 3000000000.\n";
+    let (mut link, migration) = started(place, "big", ("int64", "integer"), rows)?;
+    let (passed, output) = copy_of(link.as_mut(), &migration)?;
+    needs(
+        passed,
+        false,
+        "a number that an integer cannot hold",
+        &output,
+    )?;
+    if output.contains("3000000000") {
+        Ok(())
+    } else {
+        Err(format!("the number is not named: {output}"))
+    }
+}
+
+/// A number that the new type cannot hold makes the copy fail: OpenEdge gives
+/// the unknown value and no error.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_number_that_the_new_type_cannot_hold_stops_the_copy() {
+    let place = place();
+    let result = too_big_for_an_integer(&place);
+    place.remove("big");
+    settled(result);
+}
+
+fn text_to_a_date(place: &Place) -> Result<(), String> {
+    let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = \"25/12/2024\".\nCREATE Item. ASSIGN Item.Num = 2 Item.Amt = \"\".\n";
+    let (mut link, mut migration) = started(place, "dates", ("character", "date"), rows)?;
+    let (passed, output) = copy_of(link.as_mut(), &migration)?;
+    needs(
+        passed,
+        false,
+        "a day-first date in the month-first format",
+        &output,
+    )?;
+    for script in &mut migration.scripts {
+        script.abl = script.abl.replace("INITIAL \"mdy\"", "INITIAL \"dmy\"");
+    }
+    let (passed, output) = copy_of(link.as_mut(), &migration)?;
+    needs(
+        passed,
+        true,
+        "the same date in the day-first format",
+        &output,
+    )?;
+    let check = "FIND Item WHERE Item.Num = 1. IF Item.Amt-mig <> DATE(12, 25, 2024) THEN RETURN ERROR.\nFIND Item WHERE Item.Num = 2. IF Item.Amt-mig <> ? THEN RETURN ERROR.\n";
+    holds(link.as_mut(), check)
+}
+
+/// A copy of text reads the format at the top of its script.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_copy_of_text_to_a_date_reads_the_format_at_its_top() {
+    let place = place();
+    let result = text_to_a_date(&place);
+    place.remove("dates");
+    settled(result);
+}
+
+fn duplicates(place: &Place) -> Result<(), String> {
+    let (from, to) = (typed("character", "", ""), typed("character", "", "UNIQUE"));
+    let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = \"a\".\nCREATE Item. ASSIGN Item.Num = 2 Item.Amt = \"a\".\n";
+    let (mut link, migration) = with_rows(place, "dup", (&from, &to), rows)?;
+    let check = (migration.scripts.iter())
+        .map(|s| s.name.as_str())
+        .find(|name| name.starts_with("check-"))
+        .ok_or("no check")?;
+    let (passed, output) = tried(link.as_mut(), &migration, check)?;
+    needs(passed, false, "a unique check over duplicates", &output)?;
+    if output.contains("Duplicate:") {
+        Ok(())
+    } else {
+        Err(format!("the duplicate is not listed: {output}"))
+    }
+}
+
+/// A check that finds a row fails, and lists it.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_check_that_finds_a_duplicate_fails_its_step() {
+    let place = place();
+    let result = duplicates(&place);
+    place.remove("dup");
+    settled(result);
+}
+
+fn lossy_copy(place: &Place) -> Result<(), String> {
+    let (from, to) = (typed("decimal", "", ""), typed("integer", "", ""));
+    let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = 2.5.\n";
+    let (mut link, migration) = with_rows(place, "lossy", (&from, &to), rows)?;
+    if !migration.risks.iter().any(|r| r.code == "MG032") {
+        return Err(format!("no data loss risk: {:?}", migration.risks));
+    }
+    let (passed, output) = tried(link.as_mut(), &migration, "export-item-amt")?;
+    needs(passed, true, "the export", &output)?;
+    let written = place.shell(&format!("cat {}/Item-Amt.d", place.folder("lossy")))?;
+    if written.contains("2.5") {
+        Ok(())
+    } else {
+        Err(format!("the export holds {written:?}"))
+    }
+}
+
+/// A copy that keeps less than the old field holds is data loss, and the
+/// export of the old values runs.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_copy_that_keeps_less_exports_the_old_values_first() {
+    let place = place();
+    let result = lossy_copy(&place);
+    place.remove("lossy");
+    settled(result);
+}
+
+/// The new type of a field of text, the values that stop the copy, and the
+/// values that copy with what they become.
+struct Fit {
+    to: &'static str,
+    stops: &'static [&'static str],
+    copies: &'static [(&'static str, &'static str)],
+}
+
+const FITS: [Fit; 4] = [
+    Fit {
+        to: "integer",
+        stops: &[
+            "1.5",
+            "2.4999",
+            "1,5",
+            "1e3",
+            "0x1F",
+            "$5",
+            "99999999999",
+            "1.234,5",
+        ],
+        copies: &[
+            ("12-", "-12"),
+            ("1,234", "1234"),
+            ("1.0", "1"),
+            (" 7 ", "7"),
+            ("1,234,567", "1234567"),
+        ],
+    },
+    Fit {
+        to: "int64",
+        stops: &["1.5", "1,5"],
+        copies: &[("1,234", "1234")],
+    },
+    Fit {
+        to: "decimal",
+        stops: &["1.234", "1.123456789012345", "1,5"],
+        copies: &[("1,234.5", "1234.5"), ("1.50", "1.5"), ("-0.25", "-0.25")],
+    },
+    Fit {
+        to: "date",
+        stops: &["12/31/2026 10:00", "13/31/2026"],
+        copies: &[("12/31/2026", "DATE(12, 31, 2026)")],
+    },
+];
+
+/// What goes wrong when the copy of text to `fit.to` treats its values.
+fn fit_problems(place: &Place, fit: &Fit) -> Result<Vec<String>, String> {
+    let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = \"0\".\n";
+    let name = format!("fit-{}", fit.to);
+    let (mut link, migration) = started(place, &name, ("character", fit.to), rows)?;
+    let mut wrong = Vec::new();
+    for value in fit.stops {
+        set_amt(link.as_mut(), 1, value)?;
+        let (passed, output) = copy_of(link.as_mut(), &migration)?;
+        if passed || !output.contains(value) {
+            wrong.push(format!("{}: {value:?} copies ({passed}): {output}", fit.to));
+        }
+    }
+    for (value, becomes) in fit.copies {
+        set_amt(link.as_mut(), 1, value)?;
+        let (passed, output) = copy_of(link.as_mut(), &migration)?;
+        let check = format!(
+            "FIND Item WHERE Item.Num = 1. IF Item.Amt-mig <> {becomes} THEN RETURN ERROR."
+        );
+        let held = holds(link.as_mut(), &check);
+        if !passed || held.is_err() {
+            wrong.push(format!(
+                "{}: {value:?} does not become {becomes}: {output} {held:?}",
+                fit.to
+            ));
+        }
+    }
+    Ok(wrong)
+}
+
+/// Text that ABL converts with no error and no unknown value, though it keeps
+/// less than the text says: the copy stops at it.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_copy_of_text_stops_at_a_value_that_it_would_change() {
+    let place = place();
+    let mut wrong = Vec::new();
+    for fit in &FITS {
+        let found = fit_problems(&place, fit);
+        place.remove(&format!("fit-{}", fit.to));
+        match found {
+            Ok(more) => wrong.extend(more),
+            Err(why) => wrong.push(format!("{}: {why}", fit.to)),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// An ABL string literal.
+fn abl_text(text: &str) -> String {
+    format!("\"{}\"", text.replace('~', "~~").replace('"', "~\""))
 }

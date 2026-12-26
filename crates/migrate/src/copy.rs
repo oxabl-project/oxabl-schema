@@ -6,8 +6,10 @@ use crate::abl::{self, Batch, TextForm, extent_of, fill_body, fill_value, indent
 use crate::convert::conversion;
 use crate::names::{Name, type_name};
 
-/// The places that a decimal field has when its `.df` gives none.
-const DECIMALS_DEFAULT: u32 = 10;
+/// The decimal places that `field` keeps: a field whose `.df` gives none has none.
+pub(crate) fn places(field: &Field) -> u32 {
+    field.decimals.unwrap_or(0)
+}
 
 /// What a copy from `from` to `to` leaves behind that the new field cannot
 /// hold, or `None` when it keeps everything.
@@ -22,14 +24,17 @@ pub(crate) fn lost(from: &Field, to: &Field) -> Option<String> {
     }
     let kind = match (&from.data_type, &to.data_type) {
         (SchemaType::Decimal, SchemaType::Integer | SchemaType::Int64) => {
-            Some("the decimal places")
+            Some("the decimal places".to_string())
         }
-        (SchemaType::Datetime, SchemaType::Date) => Some("the time"),
-        (SchemaType::DatetimeTz, SchemaType::Date) => Some("the time and the zone"),
-        (SchemaType::DatetimeTz, SchemaType::Datetime) => Some("the time zone"),
+        (SchemaType::Decimal, SchemaType::Decimal) if places(to) < places(from) => {
+            Some(format!("the decimal places beyond {}", places(to)))
+        }
+        (SchemaType::Datetime, SchemaType::Date) => Some("the time".to_string()),
+        (SchemaType::DatetimeTz, SchemaType::Date) => Some("the time and the zone".to_string()),
+        (SchemaType::DatetimeTz, SchemaType::Datetime) => Some("the time zone".to_string()),
         _ => None,
     };
-    parts.extend(kind.map(str::to_string));
+    parts.extend(kind);
     (!parts.is_empty()).then(|| parts.join(" and "))
 }
 
@@ -44,6 +49,26 @@ pub(crate) fn text_form(from: &Field, to: &Field) -> Option<TextForm> {
         _ => None,
     }
 }
+
+/// The decimal places of a number in text, with no trailing zero, and whether
+/// its groups of digits are groups of thousands, in the format of the session.
+const NUMBER_FUNCTIONS: &str = concat!(
+    "FUNCTION placesOf RETURNS INTEGER (INPUT pcText AS CHARACTER, INPUT pcPoint AS CHARACTER):\n",
+    "  IF NUM-ENTRIES(pcText, pcPoint) < 2 THEN\n",
+    "    RETURN 0.\n",
+    "  RETURN LENGTH(RIGHT-TRIM(TRIM(ENTRY(2, pcText, pcPoint), \" -+\"), \"0\")).\n",
+    "END FUNCTION.\n",
+    "FUNCTION groupsOk RETURNS LOGICAL (INPUT pcText AS CHARACTER, INPUT pcSeparator AS CHARACTER, INPUT pcPoint AS CHARACTER):\n",
+    "  DEFINE VARIABLE cWhole AS CHARACTER NO-UNDO.\n",
+    "  DEFINE VARIABLE i AS INTEGER NO-UNDO.\n",
+    "  cWhole = ENTRY(1, TRIM(pcText), pcPoint).\n",
+    "  DO i = 2 TO NUM-ENTRIES(cWhole, pcSeparator):\n",
+    "    IF LENGTH(TRIM(ENTRY(i, cWhole, pcSeparator), \" -+\")) <> 3 THEN\n",
+    "      RETURN FALSE.\n",
+    "  END.\n",
+    "  RETURN TRUE.\n",
+    "END FUNCTION.\n"
+);
 
 fn variable_type(data_type: &SchemaType) -> Option<&'static str> {
     Some(match data_type {
@@ -128,6 +153,11 @@ impl Copy<'_> {
         let mut out = format!(
             "vNew = ?.\nASSIGN vNew = {call} NO-ERROR.\nIF (ERROR-STATUS:ERROR OR vNew = ?) AND {present} THEN DO:\n  MESSAGE \"Does not convert:\" {label} STRING({read}) \"in the row\" STRING(rRow).\n  RETURN ERROR \"A value does not convert.\".\nEND.\n"
         );
+        if let Some(fits) = self.fits(&read) {
+            out.push_str(&format!(
+                "IF vNew <> ? AND NOT ({fits}) THEN DO:\n  MESSAGE \"Does not fit:\" {label} STRING({read}) \"in the row\" STRING(rRow).\n  RETURN ERROR \"A value does not fit.\".\nEND.\n"
+            ));
+        }
         if self.to.mandatory {
             if let Some(value) = fill_value(self.to) {
                 out.push_str(&format!("IF vNew = ? THEN\n  vNew = {value}.\n"));
@@ -136,15 +166,49 @@ impl Copy<'_> {
         out
     }
 
+    /// A logical expression that says whether the text `read` has no more than
+    /// the new type keeps, for the conversions that ABL does with no error: a
+    /// fraction that an integer rounds, places beyond the field, a group of
+    /// digits that is not a group of thousands, a time that a date drops.
+    fn fits(&self, read: &str) -> Option<String> {
+        match (text_form(self.from, self.to), &self.to.data_type) {
+            (Some(TextForm::Numbers), SchemaType::Decimal) => Some(format!(
+                "placesOf({read}, SESSION:NUMERIC-DECIMAL-POINT) <= iPlaces AND groupsOk({read}, SESSION:NUMERIC-SEPARATOR, SESSION:NUMERIC-DECIMAL-POINT)"
+            )),
+            (Some(TextForm::Numbers), _) => Some(format!(
+                "placesOf({read}, SESSION:NUMERIC-DECIMAL-POINT) = 0 AND groupsOk({read}, SESSION:NUMERIC-SEPARATOR, SESSION:NUMERIC-DECIMAL-POINT)"
+            )),
+            (Some(TextForm::Dates), SchemaType::Date) => {
+                Some(format!("NUM-ENTRIES(TRIM({read}), \" \") = 1"))
+            }
+            _ => None,
+        }
+    }
+
+    /// The definitions that the statements of the copy use.
+    fn declare(&self, variable: &str) -> String {
+        let mut out = format!("DEFINE VARIABLE vNew AS {variable} NO-UNDO.\n");
+        if self.to.data_type == SchemaType::Decimal {
+            let temp = self.temp;
+            out.push_str("DEFINE VARIABLE iPlaces AS INTEGER NO-UNDO.\n");
+            out.push_str(&format!(
+                "iPlaces = BUFFER bRead:BUFFER-FIELD({}):DECIMALS.\n",
+                string(temp.text())
+            ));
+        }
+        if text_form(self.from, self.to) == Some(TextForm::Numbers) {
+            out.push_str(NUMBER_FUNCTIONS);
+        }
+        out.push('\n');
+        out
+    }
+
     /// A logical expression that says whether `vNew` is what the new field holds.
     fn same(&self, buffer: &str, at: &str) -> String {
         let held = format!("{buffer}.{}{at}", self.temp);
         match self.to.data_type {
             SchemaType::Character => format!("COMPARE(vNew, \"EQ\", {held}, \"RAW\")"),
-            SchemaType::Decimal => {
-                let places = self.to.decimals.unwrap_or(DECIMALS_DEFAULT);
-                format!("ROUND(vNew, {places}) = {held}")
-            }
+            SchemaType::Decimal => format!("ROUND(vNew, iPlaces) = {held}"),
             _ => format!("vNew = {held}"),
         }
     }
@@ -211,7 +275,7 @@ pub(crate) fn script(copy: &Copy<'_>) -> Option<String> {
         table: copy.table,
         text: text_form(copy.from, copy.to),
         filter: None,
-        declare: format!("DEFINE VARIABLE vNew AS {variable} NO-UNDO.\n\n"),
+        declare: copy.declare(variable),
         skip: copy.skip(function, &elements),
         body: copy.body(function, &elements),
     }))

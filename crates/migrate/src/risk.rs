@@ -442,7 +442,7 @@ fn guarded_risks<'c>(
         let (old, new) = (number(&change.old), number(&change.new));
         let found = match change.keyword.as_str() {
             "DECIMALS" => {
-                let lower = new.unwrap_or(DECIMALS_DEFAULT) < old.unwrap_or(DECIMALS_DEFAULT);
+                let lower = new.unwrap_or(0) < old.unwrap_or(0);
                 lower.then_some((
                     Code::Decimals,
                     "Fewer decimal places. Values are rounded the next time they are written.",
@@ -482,9 +482,6 @@ fn guarded_risks<'c>(
     }
     covered
 }
-
-/// The places that a decimal field has when its `.df` gives none.
-const DECIMALS_DEFAULT: i64 = 10;
 
 fn number(value: &Option<String>) -> Option<i64> {
     value
@@ -613,10 +610,10 @@ fn copy_risk(
     };
     let form = match copy::text_form(from, to) {
         Some(TextForm::Numbers) => {
-            " The script reads numbers as 1,234.5; it has a line to change that."
+            " The script reads numbers as 1,234.5, with a line at its top to change that, and stops at a number that it would change, such as 1.5 for an integer."
         }
         Some(TextForm::Dates) => {
-            " The script reads dates as month, day, year; it has a line to change that."
+            " The script reads dates as month, day, year, with a line at its top to change that, and stops at a date with a time."
         }
         None => "",
     };

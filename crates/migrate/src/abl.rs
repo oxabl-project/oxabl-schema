@@ -142,7 +142,7 @@ pub(crate) fn batch(batch: &Batch<'_>) -> String {
 /// writes numbers and dates in, whatever the session uses.
 fn head(purpose: &str, note: &str, text: Option<TextForm>) -> String {
     let purpose = purpose.replace("*/", "* /");
-    let mut out = format!("/* {purpose} {note} */\n");
+    let mut out = format!("/* {purpose} {note} */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\n");
     let (mut numbers, mut dates) = ("\"AMERICAN\"", "\"mdy\"");
     match text {
         Some(TextForm::Numbers) => {
@@ -160,7 +160,6 @@ fn head(purpose: &str, note: &str, text: Option<TextForm>) -> String {
         None => {}
     }
     out.push_str(concat!(
-        "BLOCK-LEVEL ON ERROR UNDO, THROW.\n\n",
         "DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\n",
         "DEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\n",
         "DEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\n",

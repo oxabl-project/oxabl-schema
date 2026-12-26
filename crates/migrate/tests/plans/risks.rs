@@ -47,6 +47,11 @@ fn a_decimal_field_warns_of_fewer_places_also_when_it_gets_narrower() {
         count(&migration, "MG030")
     };
     assert_eq!(decimals("", "  DECIMALS 10\n"), 0);
+    assert_eq!(
+        decimals("", "  DECIMALS 5\n"),
+        0,
+        "a field with no DECIMALS has none"
+    );
     let wide = "  MAX-WIDTH 30\n  DECIMALS 4\n";
     let narrow = "  MAX-WIDTH 20\n  DECIMALS 2\n";
     assert_eq!(decimals(wide, narrow), 1);
@@ -357,6 +362,21 @@ fn a_copy_that_keeps_less_than_the_old_field_holds_is_data_loss() {
     let (title, exported) = lossy(typed("decimal", ""), typed(INTEGER, ""));
     assert!(exported);
     assert!(title.is_some_and(|t| t.contains("the decimal places")));
+    let places = |count: u32, extent: u32| format!("  DECIMALS {count}\n  EXTENT {extent}\n");
+    let (title, exported) = lossy(
+        typed("decimal", &places(10, 3)),
+        typed("decimal", &places(2, 5)),
+    );
+    assert!(exported);
+    assert!(title.is_some_and(|t| t.contains("the decimal places beyond 2")));
+    let (title, exported) = lossy(
+        typed("decimal", "  DECIMALS 3\n"),
+        typed("decimal", "  DECIMALS 1\n"),
+    );
+    assert!(
+        !exported && title.is_none(),
+        "a change in place has no copy"
+    );
     let (title, exported) = lossy(typed("datetime", ""), typed("date", ""));
     assert!(exported);
     assert!(title.is_some_and(|t| t.contains("the time")));
@@ -398,7 +418,10 @@ fn a_copy_of_text_names_the_format_that_it_reads() {
     assert!(title.contains("month, day, year"), "{title}");
     let (abl, title) = risk("decimal");
     assert!(abl.contains("INITIAL \"AMERICAN\""), "{abl}");
-    assert!(title.contains("1,234.5"), "{title}");
+    assert!(
+        title.contains("1,234.5") && title.contains("1.5 for an integer"),
+        "{title}"
+    );
     let migration = planned(&typed("decimal", ""), &typed(CHARACTER, ""), &[]);
     let abl = script(&migration, "copy-t-f");
     assert!(!abl.contains("cNumberFormat") && !abl.contains("cDateFormat"));
