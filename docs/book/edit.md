@@ -29,7 +29,7 @@ The other attributes are in **Details** on the right: the description, the help,
 
 - **Add table** and **Add sequence** are above the list on the left.
 - **Add field** and **Add index** are above the table. A new field starts with its name in edit.
-- The pencil renames what is selected, and the bin removes it. `Delete` removes the selected row.
+- The pencil and the bin above the table name the table that they rename or remove. `Delete` removes the field, the index or the table that has the focus, and does nothing when none has.
 - `Ctrl+D`, or **More**, then **Duplicate table**, copies the open table as `name-copy`, with its fields and indexes.
 
 Every action is also in the command palette (`Ctrl+K`), with its shortcut. See [Keyboard shortcuts](shortcuts.md).

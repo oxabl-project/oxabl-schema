@@ -27,7 +27,7 @@ use oxabl_schema_api::{
 };
 use oxabl_schema_link::Cancel;
 
-use crate::actions::{CellDown, CellEdit, CellFirst, CellLast, CellToggle, CellUp, GRID};
+use crate::actions::{CellDown, CellEdit, CellFirst, CellLast, CellToggle, CellUp, LIST};
 use crate::session::{Running, Session, Show};
 use crate::theme::Look;
 use crate::widgets::format::now_ms;
@@ -1636,7 +1636,7 @@ impl MigrationScreen {
                 div()
                     .id("migration-steps")
                     .test_support()
-                    .key_context(GRID)
+                    .key_context(LIST)
                     .track_focus(&self.focus)
                     .role(Role::List)
                     .aria_label("Steps")

@@ -1,0 +1,317 @@
+//! Keys and buttons change only the object that the person sees, in headless windows.
+
+use std::time::{Duration, Instant};
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Entity, TestAppContext, Window, base::Root, px, size,
+};
+use oxabl_schema_api::{AttributeEdit, Command, Edit, ObjectKind, ObjectName};
+use oxabl_schema_app::screens::Screen;
+use oxabl_schema_app::session::Session;
+use oxabl_schema_app::{Options, Shell};
+use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
+use oxabl_schema_engine::{Client, MemoryShelf};
+
+const SP2K: &str = include_str!("../../image/tests/fixtures/sp2k.df");
+const WAIT: Duration = Duration::from_secs(10);
+
+struct Ui {
+    handle: AnyWindowHandle,
+    shell: Entity<Shell>,
+    session: Entity<Session>,
+}
+
+fn open(cx: &mut TestAppContext) -> Ui {
+    cx.update(|cx| {
+        oxabl_schema_app::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let world = MemoryWorld::new();
+    world.put("/work/sp2k.df", SP2K.as_bytes());
+    let client = Client::start(memory_parts(&world, &MemoryShelf::new()));
+    let mut options = Options::ephemeral();
+    options.file = Some("/work/sp2k.df".into());
+    let mut shell = None;
+    let handle = cx.open_window(size(px(1440.), px(900.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(client, options, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap_or_else(|| panic!("the window ran its builder"));
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    Ui {
+        handle: handle.into(),
+        shell,
+        session,
+    }
+}
+
+impl Ui {
+    fn wait(
+        &self,
+        cx: &mut TestAppContext,
+        what: &str,
+        mut ready: impl FnMut(&mut Window, &mut App) -> bool,
+    ) {
+        let started = Instant::now();
+        loop {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+            let done = cx
+                .update_window(self.handle, |_, window, cx| {
+                    window.render_frame(cx);
+                    ready(window, cx)
+                })
+                .unwrap_or_else(|error| panic!("the window is open: {error}"));
+            if done {
+                return;
+            }
+            assert!(started.elapsed() < WAIT, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn act(&self, cx: &mut TestAppContext, f: impl FnOnce(&mut Window, &mut App)) {
+        cx.update_window(self.handle, |_, window, cx| f(window, cx))
+            .unwrap_or_else(|error| panic!("the window is open: {error}"));
+    }
+
+    /// Lets the engine answer what was sent before.
+    fn settle(&self, cx: &mut TestAppContext) {
+        let session = self.session.clone();
+        self.wait(cx, "the engine to be idle", move |_, cx| {
+            !session.read(cx).is_busy()
+        });
+    }
+
+    fn fields(&self, cx: &mut TestAppContext) -> Vec<String> {
+        cx.update(|cx| {
+            let session = self.session.read(cx);
+            let table = session.table.as_ref();
+            table.map_or_else(Vec::new, |t| {
+                t.fields.iter().map(|f| f.name.clone()).collect()
+            })
+        })
+    }
+
+    fn tables(&self, cx: &mut TestAppContext) -> usize {
+        cx.update(|cx| {
+            let summary = self.session.read(cx).summary.clone();
+            summary.map_or(0, |s| s.tables.len())
+        })
+    }
+
+    fn has_table(&self, cx: &mut TestAppContext, name: &str) -> bool {
+        let client = cx.update(|cx| self.session.read(cx).client().clone());
+        let table = Command::Table {
+            version: oxabl_schema_api::VersionRef::Draft,
+            name: name.into(),
+        };
+        client.call(table).is_ok()
+    }
+
+    fn screen(&self, cx: &mut TestAppContext) -> Screen {
+        cx.update(|cx| self.shell.read(cx).screen())
+    }
+
+    fn call(&self, cx: &mut TestAppContext, command: Command) {
+        let client = cx.update(|cx| self.session.read(cx).client().clone());
+        client
+            .call(command.clone())
+            .unwrap_or_else(|failure| panic!("{command:?}: {failure}"));
+    }
+
+    fn open_customer(&self, cx: &mut TestAppContext) {
+        self.wait(cx, "the project", |window, _| {
+            window.try_find_by_label("Customer").is_some()
+        });
+        self.act(cx, |window, cx| {
+            let path = window.find_by_label("Customer").path().to_vec();
+            let id = path.last().cloned().unwrap_or_else(|| panic!("an id"));
+            window.click(id, cx);
+        });
+        let session = self.session.clone();
+        self.wait(cx, "the table", move |_, cx| {
+            session.read(cx).table.is_some()
+        });
+    }
+
+    fn go(&self, cx: &mut TestAppContext, screen: &str) {
+        self.act(cx, |window, cx| window.click(format!("go-{screen}"), cx));
+        self.settle(cx);
+    }
+}
+
+fn field(name: &str) -> ObjectName {
+    ObjectName {
+        kind: ObjectKind::Field,
+        table: Some("Customer".into()),
+        name: name.into(),
+    }
+}
+
+fn label(name: &str, text: &str) -> Command {
+    Command::Edit {
+        edits: vec![Edit::Set {
+            object: field(name),
+            attribute: AttributeEdit {
+                keyword: "LABEL".into(),
+                value: Some(text.into()),
+            },
+        }],
+    }
+}
+
+fn commit(ui: &Ui, cx: &mut TestAppContext, text: &str) {
+    ui.call(cx, label("Country", text));
+    ui.call(
+        cx,
+        Command::Commit {
+            message: text.into(),
+            tag: None,
+        },
+    );
+    ui.settle(cx);
+}
+
+fn focus_and_press(ui: &Ui, cx: &mut TestAppContext, id: &'static str, key: &'static str) {
+    ui.act(cx, |window, cx| {
+        window.click(id, cx);
+        window.press(key, cx);
+    });
+    ui.settle(cx);
+}
+
+#[gpui_kit::test]
+fn delete_in_the_lists_of_other_screens_removes_nothing(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    commit(&ui, cx, "One");
+    commit(&ui, cx, "Two");
+    ui.call(cx, label("Country", "Three"));
+    ui.settle(cx);
+    let fields = ui.fields(cx);
+    let tables = ui.tables(cx);
+    for (screen, list, place) in [
+        ("versions", "versions-timeline", Screen::Versions),
+        ("changes", "changes-tree", Screen::Changes),
+        ("migration", "migration-steps", Screen::Migration),
+    ] {
+        ui.go(cx, screen);
+        ui.wait(cx, list, |window, _| window.try_find(list).is_some());
+        for key in ["delete", "ctrl-v", "alt-up", "alt-down", "ctrl-a", "ctrl-d"] {
+            focus_and_press(&ui, cx, list, key);
+        }
+        assert_eq!(ui.screen(cx), place, "{screen} stays in view");
+        assert_eq!(ui.fields(cx), fields, "{screen} keeps the fields");
+        assert_eq!(ui.tables(cx), tables, "{screen} keeps the tables");
+        assert!(ui.has_table(cx, "Customer"), "{screen} keeps Customer");
+    }
+}
+
+#[gpui_kit::test]
+fn the_keys_that_change_the_schema_work_only_on_the_schema_screen(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    let tables = ui.tables(cx);
+    ui.act(cx, |window, cx| window.press("ctrl-k", cx));
+    ui.wait(cx, "the palette", |window, _| {
+        window.try_find("palette").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        window.press("ctrl-d", cx);
+        window.press("ctrl-shift-t", cx);
+    });
+    ui.settle(cx);
+    assert_eq!(ui.tables(cx), tables, "nothing behind the palette changed");
+    ui.act(cx, |window, cx| window.press("escape", cx));
+    ui.go(cx, "diagram");
+    ui.act(cx, |window, cx| {
+        window.press("ctrl-d", cx);
+        window.press("ctrl-shift-t", cx);
+    });
+    ui.settle(cx);
+    assert_eq!(ui.tables(cx), tables, "nothing changed from the diagram");
+    assert_eq!(ui.screen(cx), Screen::Diagram);
+    ui.go(cx, "schema");
+    ui.act(cx, |window, cx| window.press("ctrl-d", cx));
+    ui.wait(cx, "the copy", |_, _| true);
+    let session = ui.session.clone();
+    let before = tables;
+    ui.wait(cx, "one more table", move |_, cx| {
+        let summary = session.read(cx).summary.clone();
+        summary.is_some_and(|s| s.tables.len() == before + 1)
+    });
+}
+
+#[gpui_kit::test]
+fn the_buttons_of_a_table_name_it_and_remove_that_table(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    ui.settle(cx);
+    ui.act(cx, |window, cx| {
+        let label = window.find("table-remove").label().map(str::to_string);
+        assert_eq!(label.as_deref(), Some("Remove table Customer"));
+        let label = window.find("table-rename").label().map(str::to_string);
+        assert_eq!(label.as_deref(), Some("Rename table Customer"));
+        window.click("table-remove", cx);
+    });
+    ui.settle(cx);
+    assert!(!ui.has_table(cx, "Customer"), "Customer is gone");
+}
+
+#[gpui_kit::test]
+fn remove_selected_from_the_palette_acts_on_the_focus_not_on_a_hidden_row(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    ui.act(cx, |window, cx| {
+        let path = window.find_by_label("Triggers").path().to_vec();
+        window.click(path.last().cloned().unwrap_or_else(|| panic!("an id")), cx);
+        window.press("ctrl-k", cx);
+    });
+    ui.wait(cx, "the palette", |window, _| {
+        window.try_find("palette").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        window.input("Remove selected", cx);
+        window.press("enter", cx);
+    });
+    ui.settle(cx);
+    assert!(ui.has_table(cx, "Customer"));
+    assert!(!ui.fields(cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_cursor_stays_on_its_field_when_another_field_goes(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    ui.settle(cx);
+    let fields = ui.fields(cx);
+    assert!(fields.iter().any(|f| f == "Address2"));
+    ui.act(cx, |window, cx| {
+        let path = window.find_by_label("Name Address2").path().to_vec();
+        window.click(path.last().cloned().unwrap_or_else(|| panic!("an id")), cx);
+    });
+    ui.call(
+        cx,
+        Command::Edit {
+            edits: vec![Edit::Remove {
+                object: field("Address"),
+            }],
+        },
+    );
+    ui.wait(cx, "the field to go", |_, _| true);
+    let session = ui.session.clone();
+    ui.wait(cx, "Address to go", move |_, cx| {
+        let session = session.read(cx);
+        let table = session.table.as_ref();
+        table.is_some_and(|t| t.fields.iter().all(|f| f.name != "Address"))
+    });
+    ui.act(cx, |window, cx| window.press("delete", cx));
+    ui.settle(cx);
+    let left = ui.fields(cx);
+    assert!(!left.iter().any(|f| f == "Address2"), "{left:?}");
+    assert!(left.iter().any(|f| f == "City"), "{left:?}");
+    assert_eq!(left.len(), fields.len() - 2);
+}

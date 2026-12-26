@@ -319,6 +319,9 @@ impl Shell {
             .id("screen")
             .test_support()
             .track_focus(&self.screen_focus)
+            .when(self.screen == Screen::Schema, |this| {
+                this.key_context(actions::SCHEMA)
+            })
             .role(Role::Group)
             .aria_label(self.screen_name(cx))
             .flex_1()
@@ -1122,6 +1125,12 @@ impl Shell {
         }))
         .on_action(cx.listener(|this, _: &TogglePin, w, cx| {
             this.with_schema(w, cx, SchemaScreen::toggle_pin)
+        }))
+        .on_action(cx.listener(|this, _: &RemoveTable, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::remove_table)
+        }))
+        .on_action(cx.listener(|this, _: &RenameTable, w, cx| {
+            this.with_schema(w, cx, SchemaScreen::rename_table)
         }))
         .on_action(cx.listener(|this, _: &ExportReport, w, cx| {
             report::export(&this.session, false, w, cx);

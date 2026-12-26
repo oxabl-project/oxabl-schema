@@ -22,7 +22,7 @@ use oxabl_schema_api::{
 };
 use oxabl_schema_engine::RealWorld;
 
-use crate::actions::{CellDown, CellFirst, CellLast, CellUp, GRID};
+use crate::actions::{CellDown, CellFirst, CellLast, CellUp, LIST};
 use crate::session::{Session, Show, failure_parts};
 use crate::theme::Look;
 use crate::widgets::history::HistoryPanel;
@@ -979,7 +979,7 @@ impl ChangesScreen {
         div()
             .id("changes-tree")
             .test_support()
-            .key_context(GRID)
+            .key_context(LIST)
             .track_focus(&self.focus)
             .role(Role::Tree)
             .aria_label("Changed objects")

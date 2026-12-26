@@ -133,6 +133,10 @@ pub struct FieldGrid {
     marked_in: String,
     /// The field that the cursor follows when the table comes back in a new order.
     follow: Option<String>,
+    /// The field that the cursor is on, so that rows that move or go do not move the cursor.
+    named: Option<String>,
+    /// Whether the field of the cursor went from the table.
+    lost: bool,
     /// The index in the table of the field on each row, in the order of `ORDER`.
     shown: Rc<[usize]>,
     shown_for: Option<Rc<TableView>>,
@@ -188,6 +192,8 @@ impl FieldGrid {
             marked_in: String::new(),
             anchor: None,
             follow: None,
+            named: None,
+            lost: false,
             shown: Rc::from(Vec::new()),
             shown_for: None,
             sent: None,
@@ -217,9 +223,31 @@ impl FieldGrid {
         if let Some(table) = table {
             shown.sort_by_key(|&at| table.fields[at].order.unwrap_or(u32::MAX));
         }
+        let kept = match (table, &self.shown_for) {
+            (Some(new), Some(old)) => new.name == old.name,
+            _ => false,
+        };
         self.shown = Rc::from(shown);
         self.shown_for = table.cloned();
         self.sent = None;
+        match table {
+            Some(table) if kept => self.relocate(table),
+            _ => {
+                self.named = None;
+                self.lost = false;
+            }
+        }
+    }
+
+    /// Keeps the cursor on its field when rows move, and takes it away when the field goes.
+    fn relocate(&mut self, table: &TableView) {
+        let Some(name) = self.named.clone() else {
+            return;
+        };
+        match self.row_of(table, &name) {
+            Some(row) => self.row = row,
+            None => self.lost = true,
+        }
     }
 
     fn field<'a>(&self, table: &'a TableView, row: usize) -> Option<&'a FieldView> {
@@ -259,12 +287,21 @@ impl FieldGrid {
         if count == 0 {
             self.editing = None;
         }
+        if self.named.is_none() && !self.lost {
+            self.named = table
+                .as_ref()
+                .and_then(|t| self.field(t, self.row))
+                .map(|f| f.name.clone());
+        }
         self.tell_chosen(cx);
     }
 
     /// The field under the cursor.
     #[must_use]
     pub fn cursor_field(&self, cx: &App) -> Option<String> {
+        if self.lost {
+            return None;
+        }
         let table = self.table(cx)?;
         self.field(&table, self.row).map(|f| f.name.clone())
     }
@@ -294,7 +331,9 @@ impl FieldGrid {
     }
 
     fn moved(&mut self, cx: &mut Context<Self>) {
+        self.lost = false;
         let field = self.cursor_field(cx);
+        self.named.clone_from(&field);
         cx.emit(GridEvent::Cursor(field));
         self.tell_chosen(cx);
         cx.notify();
@@ -334,10 +373,7 @@ impl FieldGrid {
             return Vec::new();
         };
         if self.marked.is_empty() {
-            return self
-                .field(&table, self.row)
-                .map(|f| vec![f.name.clone()])
-                .unwrap_or_default();
+            return self.cursor_field(cx).into_iter().collect();
         }
         self.shown
             .iter()
@@ -355,7 +391,7 @@ impl FieldGrid {
 
     fn is_chosen(&self, row: usize, name: &str) -> bool {
         if self.marked.is_empty() {
-            row == self.row
+            row == self.row && !self.lost
         } else {
             self.marked.contains(name)
         }

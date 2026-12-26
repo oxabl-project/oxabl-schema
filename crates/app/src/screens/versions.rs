@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use oxabl_schema_api::{Command, Origin, Reply, StoreStats, VersionId, VersionInfo, VersionRef};
 
-use crate::actions::{CellDown, CellEdit, CellFirst, CellLast, CellUp, GRID};
+use crate::actions::{CellDown, CellEdit, CellFirst, CellLast, CellUp, LIST};
 use crate::session::{Session, Show};
 use crate::theme::Look;
 use crate::widgets::format::{ago, bytes, now_ms, stamp};
@@ -724,7 +724,7 @@ impl Render for VersionsScreen {
                 div()
                     .id("versions-timeline")
                     .test_support()
-                    .key_context(GRID)
+                    .key_context(LIST)
                     .track_focus(&self.focus)
                     .role(Role::List)
                     .aria_label("Versions")

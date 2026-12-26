@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Keys that change objects:** Delete, Ctrl+V, Ctrl+A, Alt+Up and Alt+Down no longer change the schema from the lists of Versions, Changes and Migration. Add table, Add field, Add index, Add sequence and Duplicate work on the Schema screen only, and not behind the palette.
+- **Remove and Rename buttons:** they name the table or sequence they act on, and act on it whatever has the focus. Remove with a key acts on the field, index or table that has the focus.
+- **The cursor in the field grid:** it stays on its field when another field is added or removed. When its own field goes, no field has the cursor.
 - **Data after a new connection:** the grid, the filters and the search hits go when you connect to another database or open another project. Before, they showed the rows of the earlier database.
 - **Renames in Apply:** Simulate and Apply run the renames that you accepted, and keep them with the version. Before, Apply could drop the field and its data.
 - **Data loss in Apply:** the question of Apply lists the data that the migration may lose. Apply and Simulate refuse a plan that is not the one you saw. This also holds for an assistant.
