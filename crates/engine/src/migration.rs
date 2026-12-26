@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use oxabl_schema_api::{
     ASK_RUN_SCRIPTS, Access, AppliedMigration, Event, Failure, FailureKind, Migration,
-    MigrationScript, ObjectName, RenameHint, Reply, ScriptPhase, SimulationStep, VersionId,
-    VersionRef,
+    MigrationScript, ObjectKind, ObjectName, RenameHint, Reply, ScriptPhase, SimulationStep,
+    VersionId, VersionRef,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_link::is_object_name;
@@ -64,11 +64,30 @@ pub const SIMULATED_TABLES_MAX: usize = 200;
 /// The rows that a simulation makes in each table that changes.
 pub const SIMULATED_ROWS: u32 = 3;
 
+/// The old name of each table that a hint renames, by its new name. A hint for a field can name
+/// its table either way. A name that is also the old name of a table stays that table.
+fn old_table_names<'h>(hints: impl Iterator<Item = &'h RenameHint>) -> HashMap<String, String> {
+    let mut old = HashSet::new();
+    let mut names = HashMap::new();
+    for hint in hints.filter(|hint| hint.object.kind == ObjectKind::Table) {
+        let from = hint.object.name.to_ascii_lowercase();
+        if old.insert(from.clone()) {
+            names
+                .entry(hint.new_name.to_ascii_lowercase())
+                .or_insert(from);
+        }
+    }
+    names.retain(|new, _| !old.contains(new));
+    names
+}
+
 /// The renames that a person answered, and those that the version holds for objects that they do
 /// not name. An object has one rename: the first one.
 fn with_stored(answered: &[RenameHint], stored: &[RenameHint]) -> Vec<RenameHint> {
+    let old_names = old_table_names(answered.iter().chain(stored));
     let place = |object: &ObjectName| {
         let table = object.table.as_deref().map(str::to_ascii_lowercase);
+        let table = table.map(|name| old_names.get(&name).cloned().unwrap_or(name));
         (object.kind, table)
     };
     let mut from = HashSet::new();

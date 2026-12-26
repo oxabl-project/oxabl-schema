@@ -136,3 +136,54 @@ fn a_save_keeps_what_it_does_not_name() {
     save(&client, None, Some(Vec::new()));
     assert_eq!(saved(&client), (Vec::new(), Vec::new()));
 }
+
+/// A field of a renamed table can be named under the old or the new name of the table.
+#[test]
+fn a_rename_under_the_new_name_of_its_table_is_the_same_rename() {
+    let client = renamed();
+    let table = RenameHint {
+        object: ObjectName {
+            kind: ObjectKind::Table,
+            table: None,
+            name: "Item".into(),
+        },
+        new_name: "Goods".into(),
+    };
+    let held = vec![table.clone(), hint("Price", "Cost")];
+    save(&client, None, Some(held.clone()));
+    let mut again = hint("Price", "Cost");
+    again.object.table = Some("GOODS".into());
+    let planned = renames_of(&client, vec![again.clone()]);
+    assert_eq!(planned, [again.clone(), table.clone()]);
+    save(
+        &client,
+        None,
+        Some(vec![table, hint("Price", "Cost"), again]),
+    );
+    assert_eq!(saved(&client).0, held);
+}
+
+/// `Goods` is the new name of one table and the old name of another, so its fields are those of
+/// the other.
+#[test]
+fn a_table_that_takes_the_name_of_another_keeps_its_fields_apart() {
+    let client = renamed();
+    let table = |old: &str, new: &str| RenameHint {
+        object: ObjectName {
+            kind: ObjectKind::Table,
+            table: None,
+            name: old.into(),
+        },
+        new_name: new.into(),
+    };
+    let mut other = hint("Price", "Cost");
+    other.object.table = Some("Goods".into());
+    let all = vec![
+        table("Item", "Goods"),
+        table("Goods", "Stock"),
+        hint("Price", "Cost"),
+        other,
+    ];
+    save(&client, None, Some(all.clone()));
+    assert_eq!(saved(&client).0, all);
+}

@@ -1424,8 +1424,9 @@ fn hint(tool: &str, failure: &Failure) -> Option<&'static str> {
         {
             Some(
                 "Read the migration tool again and tell the person what the plan loses. To keep \
-                 renames, send all of them to save_migration first, with no scripts, which stay. \
-                 Then give the digest of the plan.",
+                 new renames, plan with them, then send the whole renames list of that plan to \
+                 save_migration: it has the saved ones too. Leave the scripts out, so that they \
+                 stay. Then give the digest of the plan.",
             )
         }
         ("table", FailureKind::NotFound) => Some("Use schema_summary or find to see the names."),
