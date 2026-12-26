@@ -78,6 +78,8 @@ pub struct ChangesScreen {
     diff_dark: bool,
     versions: Rc<Vec<VersionInfo>>,
     revision: Option<u64>,
+    /// The path of the project that the sides and answers belong to.
+    project: Option<String>,
     request: u64,
     filter: Entity<InputState>,
     filter_text: String,
@@ -134,6 +136,7 @@ impl ChangesScreen {
             diff_dark: cx.theme().is_dark(),
             versions: Rc::new(Vec::new()),
             revision: None,
+            project: None,
             request: 0,
             filter,
             filter_text: String::new(),
@@ -191,8 +194,21 @@ impl ChangesScreen {
     }
 
     fn session_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self
+            .session
+            .read(cx)
+            .project
+            .as_ref()
+            .map(|p| p.path.clone());
+        let switched = project != self.project;
+        if switched {
+            if self.project.is_some() {
+                self.forget_project();
+            }
+            self.project = project;
+        }
         let revision = self.session.read(cx).project.as_ref().map(|p| p.revision);
-        if revision == self.revision {
+        if revision == self.revision && !switched {
             return;
         }
         self.revision = revision;
@@ -204,6 +220,17 @@ impl ChangesScreen {
             return;
         }
         self.reload(window, cx);
+    }
+
+    /// Lets go of the sides, renames and answers that belong to the project before.
+    fn forget_project(&mut self) {
+        self.from = VersionRef::Head;
+        self.to = VersionRef::Draft;
+        self.renames.clear();
+        self.dismissed.clear();
+        self.cursor = None;
+        self.pinned = None;
+        self.notice = None;
     }
 
     fn reload(&mut self, _: &mut Window, cx: &mut Context<Self>) {

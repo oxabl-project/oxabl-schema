@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Changes after another project opens:** the sides, the renames and the answers of the project before are gone.
 - **Data:** a filter that matches no row says "No row matches the filter." and not that the table has no rows.
 - **Health findings:** the list keeps its place when a new measurement changes nothing, and a screen reader hears the advice of each finding. The advice has a tooltip with the whole text.
 - **Keys that change objects:** Delete, Ctrl+V, Ctrl+A, Alt+Up and Alt+Down no longer change the schema from the lists of Versions, Changes and Migration. Add table, Add field, Add index, Add sequence and Duplicate work on the Schema screen only, and not behind the palette.
