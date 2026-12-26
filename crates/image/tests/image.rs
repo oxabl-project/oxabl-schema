@@ -500,7 +500,11 @@ fn a_large_text_loads() {
 #[test]
 fn a_whole_schema_with_a_directive_that_no_load_reads_is_no_delta() {
     let is_delta = |text: &str| Image::from_df(text).map(|loaded| loaded.is_delta);
-    let skipped = "\nADD CONSTRAINT \"pk\" PRIMARY INDEX \"i\" ON \"T\"\n";
+    let skipped = [
+        "\nADD CONSTRAINT \"pk\" PRIMARY INDEX \"i\" ON \"T\"\n",
+        "\nUPDATE DATABASE \"?\"\n  FOREIGN-NAME \"x\"\n",
+        "\nDROP CONSTRAINT \"pk\" ON \"T\"\n",
+    ];
     for (text, delta) in [
         ("ADD TABLE \"T\"\n", false),
         (
@@ -513,7 +517,10 @@ fn a_whole_schema_with_a_directive_that_no_load_reads_is_no_delta() {
         ("UPDATE TABLE \"T\"\n  LABEL \"x\"\n", true),
     ] {
         assert_eq!(is_delta(text), Ok(delta), "{text}");
-        assert_eq!(is_delta(&format!("{text}{skipped}")), Ok(delta), "{text}");
+        for skipped in skipped {
+            let text = format!("{text}{skipped}");
+            assert_eq!(is_delta(&text), Ok(delta), "{text}");
+        }
     }
 }
 

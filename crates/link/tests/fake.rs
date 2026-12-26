@@ -655,7 +655,7 @@ fn a_page_starts_at_a_row() {
 fn watched(test: &str, extra: &[&str]) -> (Connection, PathBuf) {
     let mut watched = connection(test, extra);
     let marker = directory_of(test).join("marker");
-    let script = "echo start >> \"$0.starts\"; trap 'echo TERM > \"$0.term\"; exit 0' TERM; \"$@\"";
+    let script = "echo start >> \"$0.starts\"; trap 'sleep 0.2; echo TERM > \"$0.term\"; exit 0' TERM; \"$@\"";
     let mut command = vec!["sh".to_string(), "-c".into(), script.into()];
     command.push(marker.display().to_string());
     command.extend(watched.command);
@@ -711,4 +711,24 @@ fn a_cancelled_page_that_finishes_soon_keeps_the_runtime() {
     drop(link);
     assert_eq!(marked(&marker, "starts").lines().count(), 1);
     assert_eq!(marked(&marker, "term"), "");
+}
+
+/// A search has no short end to wait for: its runtime ends, so that no late answer reaches the
+/// next request.
+#[cfg(unix)]
+#[test]
+fn a_cancelled_search_ends_its_runtime_at_once() {
+    let (watched, marker) = watched("search-end", &["--fault", "slow@SEARCH"]);
+    let mut link = dial(&watched);
+    let cancel = Cancel::default();
+    let canceller = cancel_after(&cancel, Duration::from_millis(200));
+    let search = SearchQuery {
+        text: "red".into(),
+        tables: Vec::new(),
+        limit: 5,
+    };
+    let asked = link.search(&search, &cancel).map(|found| found.partial);
+    canceller.join().must("the canceller");
+    assert_eq!(asked, Err(LinkError::Cancelled));
+    assert_eq!(marked(&marker, "term").trim(), "TERM");
 }
