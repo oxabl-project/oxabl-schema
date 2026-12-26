@@ -83,7 +83,7 @@ fn a_file_with_what_the_app_does_not_keep_says_so_until_it_is_hidden_and_finds_i
             .try_find("not-kept")
             .and_then(|banner| banner.label().map(str::to_string))
             .is_some_and(|text| {
-                text == "Not kept: BUFFER-POOL on 1 index (Warehouse.warehousenum). \
+                text == "Not kept: BUFFER-POOL on 1 index (Warehouse.warehousenum), 1 constraint (xxx). \
                          An export leaves them out."
             })
     });

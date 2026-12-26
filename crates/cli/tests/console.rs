@@ -27,7 +27,7 @@ fn commands_run_and_a_file_does_not_open_a_window() {
     assert!(String::from_utf8_lossy(&usage.stdout).contains("oxabl-schema-cli runs the commands"));
 }
 
-const NOT_KEPT: &str = "Not kept: BUFFER-POOL on 1 index (Warehouse.warehousenum). \
+const NOT_KEPT: &str = "Not kept: BUFFER-POOL on 1 index (Warehouse.warehousenum), 1 constraint (xxx). \
                         An export leaves them out.";
 
 #[test]

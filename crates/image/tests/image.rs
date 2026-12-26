@@ -1,7 +1,7 @@
 //! A schema goes in and out of an image without a loss.
 
 use oxabl_schema::{AttrText, DfEdit, ObjectRef, RenameHints};
-use oxabl_schema_image::{Image, NAME_BYTES_MAX, ObjectKey};
+use oxabl_schema_image::{Image, NAME_BYTES_MAX, ObjectKey, Trailer};
 
 const SPORTS: &str = include_str!("fixtures/sp2k.df");
 
@@ -230,18 +230,31 @@ fn an_image_rebuilds_from_its_parts() {
 }
 
 #[test]
-fn the_code_page_comes_from_a_whole_trailer() {
+fn the_code_page_comes_from_any_trailer_that_names_one() {
     let cases = [
         (".\nPSC\ncpstream=UTF-8\n.\n0000000000\n", Some("UTF-8")),
         (
             ".\nPSC\nbufpool=yes\ncpstream=ISO8859-15\nnumformat=44,46\n.\n0000000042\n",
             Some("ISO8859-15"),
         ),
-        (".\nPSC\ncpstream=UTF-8\n.\n", None),
-        (".\nPSC\ncpstream=UTF-8\n.\n00000000001\n", None),
-        (".\nPSC\ncpstream=UTF-8\n.\n00x\n", None),
-        ("PSC\ncpstream=UTF-8\n.\n0000000000\n", None),
-        (".\nPSC\nnote=\"x\"\ncpstream=UTF-8\n.\n0000000000\n", None),
+        (".\nPSC\ncpstream=UTF-8\n.\n", Some("UTF-8")),
+        (".\nPSC\ncpstream=UTF-8\n.\n00000000001\n", Some("UTF-8")),
+        (".\nPSC\ncpstream=UTF-8\n.\n00x\n", Some("UTF-8")),
+        ("PSC\ncpstream=UTF-8\n.\n0000000000\n", Some("UTF-8")),
+        (
+            ".\nPSC\nnote=\"x\"\ncpstream=UTF-8\n.\n0000000000\n",
+            Some("UTF-8"),
+        ),
+        (
+            ".\r\nPSC\r\ncpstream=UTF-8\r\n.\r\n0000000000\r\n\u{1a}",
+            Some("UTF-8"),
+        ),
+        (
+            ".\nPSC\ncpstream=UTF-8\n.\n0000000000\n\n# sent by someone\n",
+            Some("UTF-8"),
+        ),
+        ("", None),
+        (".\nPSC\n.\n0000000000\n", None),
         (".\nPSC\ncpstream=UTF 8\n.\n0000000000\n", None),
         (
             ".\nPSC\ncpstream=windows-1252\n.\n0000000000\n",
@@ -575,7 +588,7 @@ fn a_short_text_changes_an_image_as_a_long_one_does() {
         "UPDATE DATABASE \"?\"\n  FOREIGN-NAME \"x\"\n".into(),
         "ADD TABLE \"Caf\u{e9}\"\n".into(),
         format!(
-            "{}.\nPSC\ncpstream=ISO8859-15\n.\n0000000100\n",
+            "{}.\nPSC\ncpstream=UTF-8\n.\n0000000100\n",
             field("Zip", "State")
         ),
         "# only a comment about \"Customer\"\n".into(),
@@ -590,7 +603,7 @@ fn a_short_text_changes_an_image_as_a_long_one_does() {
         }
     }
     assert!(image.table("newer").is_some() || image.table("new").is_some());
-    assert_eq!(image.codepage(), Some("ISO8859-15"));
+    assert_eq!(image.codepage(), start.codepage());
 }
 
 #[test]
@@ -604,4 +617,29 @@ fn a_name_that_no_project_can_hold_is_left_out_and_told() {
         assert_eq!(loaded.image.len(), tables);
         assert_eq!(loaded.problems.len(), 1 - tables, "{:?}", loaded.problems);
     }
+}
+
+#[test]
+fn a_file_that_is_cut_short_has_no_trailer() {
+    let bytes = SPORTS.as_bytes();
+    let Some(trailer) = Trailer::find(bytes) else {
+        panic!("the sample has a trailer")
+    };
+    assert_eq!(bytes.get(trailer.at..trailer.at + 5), Some(&b".\nPSC"[..]));
+    for end in (0..trailer.at).step_by(97) {
+        assert_eq!(Trailer::find(&bytes[..end]), None, "{end} bytes");
+    }
+}
+
+#[test]
+fn a_schema_is_the_same_with_the_line_ends_of_any_system() {
+    let text = "ADD TABLE \"Notes\"\n  DESCRIPTION \"one\ntwo\"\n  AREA \"Data\"\n\n";
+    let unix = load(text);
+    let windows = load(&text.replace('\n', "\r\n"));
+    assert_eq!(windows.changed_keys(&unix), vec![]);
+    assert!(windows.to_df().contains("one\ntwo"));
+    assert_eq!(
+        load(&SPORTS.replace('\n', "\r\n")).digest(),
+        load(SPORTS).digest()
+    );
 }

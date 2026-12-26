@@ -1,19 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use oxabl_schema::{
-    Attribute, DfTree, Directive, ObjectKind, Verb, attribute_keywords, parse_df_tree,
-};
+use oxabl_schema::{Attribute, DfTree, Directive, ObjectKind, Verb, parse_df_tree};
 
 use crate::{DF_BYTES_MAX, FILE, attribute, scan};
 
 /// The most object names that one [`NotKept`] holds.
 pub const NAMES_SHOWN_MAX: usize = 3;
 
-/// An attribute that a load read in the text of a `.df` and did not keep.
+/// An attribute that a load read in the text of a `.df` and did not keep, or an object of a kind
+/// that it does not keep.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotKept {
     pub kind: ObjectKind,
-    /// The attribute keyword in upper case.
+    /// The attribute keyword in upper case, and empty for a whole object.
     pub keyword: String,
     /// How many objects of the kind have it.
     pub objects: usize,
@@ -45,15 +44,24 @@ pub(crate) fn listed(text: &str, kept: &str) -> Vec<NotKept> {
     let mut found: BTreeMap<(ObjectKind, String), Found> = BTreeMap::new();
     for directive in source.directives() {
         let Some((key, shown)) = object_of(&source, directive) else {
+            if let Some((key, shown)) = constraint_of(&source, directive) {
+                let whole = (key.0, String::new());
+                found.entry(whole).or_default().add(&key, &shown);
+            }
             continue;
         };
-        let Some(held) = after.get(&key) else {
-            continue;
+        let none = BTreeSet::new();
+        let held = match key.0 {
+            ObjectKind::Database => &none,
+            _ => match after.get(&key) {
+                Some(held) => held,
+                None => continue,
+            },
         };
         for attribute in &directive.attributes {
             let keyword = attribute.name(&source).to_ascii_uppercase();
-            let known = attribute_keywords(key.0).any(|word| word == keyword);
-            if !known || held.contains(&keyword) || is_default(&keyword, attribute, &source) {
+            let is_word = keyword.starts_with(|c: char| c.is_ascii_alphabetic());
+            if !is_word || held.contains(&keyword) || is_default(&keyword, attribute, &source) {
                 continue;
             }
             found.entry((key.0, keyword)).or_default().add(&key, &shown);
@@ -111,13 +119,11 @@ fn object_of(tree: &DfTree, directive: &Directive) -> Option<(Key, String)> {
     if !matches!(directive.verb, Verb::Add | Verb::Update) {
         return None;
     }
-    let name = |position: usize| {
-        let index = *directive.names.get(position)?;
-        Some(attribute::unquote(tree.token_text(index)))
-    };
+    let name = |position: usize| name_of(tree, directive, position);
     let (first, parent) = match directive.object {
         ObjectKind::Table | ObjectKind::Sequence => (name(0)?, None),
         ObjectKind::Field | ObjectKind::Index => (name(0)?, Some(name(1)?)),
+        ObjectKind::Database => (name(0).unwrap_or_default(), None),
         _ => return None,
     };
     let owner = parent.clone().unwrap_or_default().to_ascii_lowercase();
@@ -128,6 +134,22 @@ fn object_of(tree: &DfTree, directive: &Directive) -> Option<(Key, String)> {
     Some(((directive.object, owner, first.to_ascii_lowercase()), shown))
 }
 
+/// The key of the constraint that an `ADD` or `UPDATE` directive names, and its name for a person.
+fn constraint_of(tree: &DfTree, directive: &Directive) -> Option<(Key, String)> {
+    let written = matches!(directive.verb, Verb::Add | Verb::Update);
+    if !written || directive.object != ObjectKind::Constraint {
+        return None;
+    }
+    let shown = name_of(tree, directive, 0)?;
+    let folded = shown.to_ascii_lowercase();
+    Some(((directive.object, String::new(), folded), shown))
+}
+
+fn name_of(tree: &DfTree, directive: &Directive, position: usize) -> Option<String> {
+    let index = *directive.names.get(position)?;
+    Some(attribute::unquote(tree.token_text(index)))
+}
+
 fn plural(kind: ObjectKind, count: usize) -> &'static str {
     match (kind, count) {
         (ObjectKind::Table, 1) => "table",
@@ -136,6 +158,8 @@ fn plural(kind: ObjectKind, count: usize) -> &'static str {
         (ObjectKind::Field, _) => "fields",
         (ObjectKind::Index, 1) => "index",
         (ObjectKind::Index, _) => "indexes",
+        (ObjectKind::Constraint, 1) => "constraint",
+        (ObjectKind::Constraint, _) => "constraints",
         (ObjectKind::Sequence, 1) => "sequence",
         _ => "sequences",
     }
@@ -155,12 +179,12 @@ pub fn not_kept_sentence(list: &[NotKept]) -> Option<String> {
             if more > 0 {
                 names.push_str(&format!(" and {more} more"));
             }
-            format!(
-                "{} on {} {} ({names})",
-                entry.keyword,
-                entry.objects,
-                plural(entry.kind, entry.objects)
-            )
+            let objects = plural(entry.kind, entry.objects);
+            match entry.kind {
+                ObjectKind::Database => format!("{} of the database", entry.keyword),
+                ObjectKind::Constraint => format!("{} {objects} ({names})", entry.objects),
+                _ => format!("{} on {} {objects} ({names})", entry.keyword, entry.objects),
+            }
         })
         .collect();
     Some(format!(

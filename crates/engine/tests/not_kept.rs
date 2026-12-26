@@ -14,7 +14,7 @@ const GUARDED: &str = "ADD TABLE \"Beta\"\n  AREA \"Schema Area\"\n  CAN-WRITE \
                        ADD FIELD \"Id\" OF \"Beta\" AS integer\n  FORMAT \">>9\"\n  INITIAL \"0\"\n  \
                        POSITION 2\n  MAX-WIDTH 4\n  ORDER 10\n  VIEW-AS \"VIEW-AS FILL-IN\"\n\n";
 
-const SPORTS_NOTE: &str = "Not kept: BUFFER-POOL on 1 index (Warehouse.warehousenum). \
+const SPORTS_NOTE: &str = "Not kept: BUFFER-POOL on 1 index (Warehouse.warehousenum), 1 constraint (xxx). \
                            An export leaves them out.";
 const BETA_NOTE: &str = "Not kept: CAN-WRITE on 1 table (Beta). An export leaves them out.";
 

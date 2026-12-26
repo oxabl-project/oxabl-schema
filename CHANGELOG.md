@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A project stays open, with its undo steps, when another one cannot be opened or made. Before, the window showed a project that was closed already.
+- A version names the file or the database of an import only when that import is still in the working copy. Before, an import that was undone gave its name to the next version.
+- A `.df` file with Windows line ends gives the same schema as one without. Before, texts of several lines counted as changed.
+- The note about what a file holds and the app does not keep also names attributes that the app does not know, constraints and the settings of the database.
 - **A damaged project file opens** with every whole version before the damage. The app says how many there are and keeps a copy of the file as it was.
 - A project that is opened through a symbolic link stays one file, and keeps its permissions.
 - A table or a sequence with a name of more than 4,096 bytes is refused. Before, the project did not open again.
