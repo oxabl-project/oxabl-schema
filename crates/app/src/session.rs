@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Task};
 use oxabl_schema_api::{
     Command, Connection, ConnectionState, Edit, Event, Failure, FailureKind, ImportMode,
     ObjectKind, ObjectName, Project, RenameHint, Reply, SchemaSummary, SearchMatch, SimulationStep,
@@ -692,6 +692,20 @@ impl Session {
             return;
         }
         self.send(Command::Edit { edits }, cx, |this, _, cx| this.refresh(cx));
+    }
+
+    /// Applies the edits, and runs `done` once the engine took them, before the screens read the
+    /// new schema.
+    pub fn edit_then(
+        &mut self,
+        edits: Vec<Edit>,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut App) + 'static,
+    ) {
+        self.send(Command::Edit { edits }, cx, move |this, _, cx| {
+            done(cx);
+            this.refresh(cx);
+        });
     }
 
     /// Applies the edits, and says `done` once the engine took them.

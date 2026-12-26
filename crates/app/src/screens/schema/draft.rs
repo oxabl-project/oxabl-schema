@@ -28,6 +28,34 @@ pub struct Typed {
     pub project: Option<String>,
 }
 
+impl Typed {
+    /// Keeps the text typed for a table that leaves the editor. The words say that it is let go,
+    /// when too many tables have such text.
+    pub fn keep(&mut self, table: String, text: String) -> Option<String> {
+        if self.drafts.len() >= DRAFTS_MAX {
+            return Some(format!(
+                "The text that you typed for {table} was let go: {DRAFTS_MAX} other tables have text that is not applied."
+            ));
+        }
+        let base = self.base.clone();
+        self.drafts.insert(table, Draft { text, base });
+        None
+    }
+
+    /// Counts `text` as applied to `table`, once the engine took it.
+    pub fn applied(&mut self, table: &str, text: String) {
+        if self.of.as_deref() == Some(table) {
+            self.base = text;
+        } else if let Some(draft) = self.drafts.get_mut(table) {
+            if draft.text == text {
+                self.drafts.remove(table);
+            } else {
+                draft.base = text;
+            }
+        }
+    }
+}
+
 /// Text typed for a table that is not in the editor now.
 pub struct Draft {
     pub text: String,

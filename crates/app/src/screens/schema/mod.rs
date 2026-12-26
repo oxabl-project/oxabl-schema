@@ -29,7 +29,6 @@ use oxabl_schema_api::{
     TableView,
 };
 
-use self::draft::Draft;
 use self::grid::{FieldGrid, GridEvent};
 use self::indexes::{IndexEvent, IndexPanel};
 use self::inspector::{Inspector, Target};
@@ -881,14 +880,22 @@ impl SchemaScreen {
         if text == table.df {
             return;
         }
-        self.typed.base.clone_from(&text);
         let object = ObjectName {
             kind: ObjectKind::Table,
             table: None,
             name: table.name.clone(),
         };
+        let edit = Edit::Replace {
+            object,
+            df: text.clone(),
+        };
+        let screen = cx.entity().downgrade();
         self.session.update(cx, |s, cx| {
-            s.edit(vec![Edit::Replace { object, df: text }], cx)
+            s.edit_then(vec![edit], cx, move |cx| {
+                screen
+                    .update(cx, |screen, _| screen.typed.applied(&table.name, text))
+                    .ok();
+            });
         });
     }
 }
@@ -1266,9 +1273,11 @@ impl SchemaScreen {
             return;
         }
         if let Some(old) = self.typed.of.take() {
-            if typed != self.typed.base && self.typed.drafts.len() < draft::DRAFTS_MAX {
-                let base = self.typed.base.clone();
-                self.typed.drafts.insert(old, Draft { text: typed, base });
+            if typed != self.typed.base {
+                if let Some(words) = self.typed.keep(old, typed) {
+                    self.session
+                        .update(cx, |session, cx| session.fail(words, cx));
+                }
             }
         }
         let kept = self

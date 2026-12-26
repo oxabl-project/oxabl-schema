@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 use oxabl_schema_api::{AttributeEdit, Command, Edit, ObjectKind, ObjectName};
 use oxabl_schema_app::screens::Screen;
+use oxabl_schema_app::screens::schema::draft::{DRAFTS_MAX, Typed};
 use oxabl_schema_app::session::{Session, SessionEvent};
 use oxabl_schema_app::{Options, Shell};
 use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
@@ -439,6 +440,10 @@ fn text_that_was_typed_stays_for_its_table_and_a_close_asks(cx: &mut TestAppCont
 }
 
 fn type_in_the_text(ui: &Ui, cx: &mut TestAppContext) {
+    type_text(ui, cx, "-- typed ");
+}
+
+fn type_text(ui: &Ui, cx: &mut TestAppContext, text: &str) {
     click_label(ui, cx, "Text");
     ui.wait(cx, "the editor", |window, _| {
         window.try_find_by_label("Text of the table").is_some()
@@ -448,11 +453,48 @@ fn type_in_the_text(ui: &Ui, cx: &mut TestAppContext) {
             .within("gpui_component::input::editor::Editor")
             .within("gpui_component::input::input::Input")
             .click("input-state", cx);
-        window.input("-- typed ", cx);
+        window.input(text, cx);
     });
     ui.wait(cx, "Apply", |window, _| {
         window.try_find("text-apply").is_some()
     });
+}
+
+#[gpui_kit::test]
+fn text_that_the_engine_refused_still_counts_as_typed(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    type_text(&ui, cx, " FORMAT . ");
+    let refused = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = refused.clone();
+    let _events = cx.update(|cx| {
+        cx.subscribe(&ui.session, move |_, event: &SessionEvent, _| {
+            if matches!(event, SessionEvent::Failed(_)) {
+                seen.set(true);
+            }
+        })
+    });
+    ui.act(cx, |window, cx| window.click("text-apply", cx));
+    ui.wait(cx, "the refusal", move |_, _| refused.get());
+    ui.settle(cx);
+    ui.act(cx, |window, cx| {
+        window.dispatch_action(Box::new(oxabl_schema_app::actions::CloseProject), cx);
+    });
+    ui.wait(cx, "the question", |window, _| {
+        window.try_find("text-leave").is_some()
+    });
+    assert!(project_is_open(&ui, cx));
+}
+
+#[test]
+fn typed_text_past_the_limit_is_let_go_with_a_word() {
+    let mut typed = Typed::default();
+    for at in 0..DRAFTS_MAX {
+        assert_eq!(typed.keep(format!("T{at}"), "typed".into()), None);
+    }
+    let said = typed.keep("Last".into(), "typed".into());
+    assert!(said.is_some_and(|said| said.contains("typed for Last was let go")));
+    assert_eq!(typed.drafts.len(), DRAFTS_MAX);
 }
 
 fn engine_city_label(ui: &Ui, cx: &mut TestAppContext) -> Option<String> {

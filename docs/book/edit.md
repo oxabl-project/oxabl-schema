@@ -56,7 +56,7 @@ You can paste up to 500 fields at a time. If a row is not a field, the app names
 
 ## Edit the text of a table
 
-Open the **Text** tab to change the `.df` text of the table in one go. Choose **Apply** to use it, or **Revert** to drop what you typed. The text stays for its table while you look at other tables. **Close project**, opening another project and quitting ask before they drop text that you did not apply.
+Open the **Text** tab to change the `.df` text of the table in one go. Choose **Apply** to use it, or **Revert** to drop what you typed. When the app refuses the text, it stays, and still counts as not applied. The text stays for its table while you look at other tables, for up to 256 tables; after that, the app lets go of the text for the next one and says so. **Close project**, opening another project and quitting ask before they drop text that you did not apply.
 
 When the table changed after you typed, whoever changed it (an assistant, an import, an undo, or you on another tab), the Text tab shows a mark, and **Apply** asks: **Cancel** keeps your text, **Replace** applies it and undoes that change. When the table is removed or has another name, the app lets go of your text for it and says so.
 
