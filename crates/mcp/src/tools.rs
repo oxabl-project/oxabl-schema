@@ -830,7 +830,9 @@ const EDIT_TOOLS: [Tool; 17] = [
             tool(
                 "open_project",
                 "Open a project",
-                "Opens a project file (.oxs) in place of the open one.",
+                "Opens a project file (.oxs) in place of the open one. The answer has repaired when \
+                 the file was damaged: the app cut it after the last whole version and kept a \
+                 copy.",
             ),
             &[param("path", Kind::Text, "The path of the project file.")],
             |args| {

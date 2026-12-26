@@ -7,7 +7,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Window, div};
+use gpui_kit::{App, Entity, SharedString, Window, div};
 
 use super::SchemaScreen;
 use crate::theme::Look;
@@ -20,12 +20,19 @@ pub const DRAFTS_MAX: usize = 256;
 pub struct Typed {
     /// The table whose text the editor holds.
     pub of: Option<String>,
-    /// The text that the editor started from.
+    /// The text of the table that the editor text was typed on.
     pub base: String,
     /// The text typed for tables that are not in the editor, by name.
-    pub drafts: std::collections::BTreeMap<String, String>,
+    pub drafts: std::collections::BTreeMap<String, Draft>,
     /// The project that `drafts` belong to.
     pub project: Option<String>,
+}
+
+/// Text typed for a table that is not in the editor now.
+pub struct Draft {
+    pub text: String,
+    /// The text of the table that it was typed on.
+    pub base: String,
 }
 
 /// What the question says.
@@ -69,5 +76,46 @@ pub fn ask_text_unsaved(
                 then(window, cx);
                 true
             })
+    });
+}
+
+/// Asks before typed text replaces a table that changed after the text was typed. **Replace**
+/// applies the text; **Cancel** leaves it in the editor.
+pub fn ask_replace_newer(
+    window: &mut Window,
+    cx: &mut App,
+    screen: Entity<SchemaScreen>,
+    table: &str,
+) {
+    let text = SharedString::from(format!(
+        "{table} changed after you typed. Your text would undo that change."
+    ));
+    let title = SharedString::from(format!("Replace {table}?"));
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let look = *Look::global(cx);
+        let screen = screen.clone();
+        let cancel = Button::new("text-cancel")
+            .label("Cancel")
+            .ghost()
+            .on_click(|_, window: &mut Window, cx: &mut App| window.close_dialog(cx));
+        let replace = Button::new("text-replace")
+            .label("Replace")
+            .danger()
+            .on_click(move |_, window: &mut Window, cx: &mut App| {
+                screen.update(cx, |screen, cx| screen.apply_text_now(cx));
+                window.close_dialog(cx);
+            });
+        dialog
+            .title(title.clone())
+            .w(look.grid(120))
+            .child(
+                div()
+                    .id("text-newer-text")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .text_sm()
+                    .child(text.clone()),
+            )
+            .footer(DialogFooter::new().child(cancel).child(replace))
     });
 }

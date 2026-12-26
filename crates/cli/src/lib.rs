@@ -21,7 +21,7 @@ use oxabl_schema_mcp::bridge::{self, BridgeOptions};
 use oxabl_schema_mcp::{
     DEFAULT_PORT, Develop, FOLDERS_MAX, Permissions, Server, ServerOptions, token,
 };
-use oxabl_schema_store::{FileShelf, Limits};
+use oxabl_schema_store::{FileShelf, Limits, ReadShelf};
 use serde::Serialize;
 
 /// What `main` does next.
@@ -238,13 +238,23 @@ impl Arguments {
     }
 }
 
-fn real_client(memory: bool) -> Client {
-    let shelf: Box<dyn oxabl_schema_store::Shelf> = if memory {
-        Box::new(MemoryShelf::new())
-    } else {
-        Box::new(FileShelf {
-            limits: Limits::default(),
-        })
+/// Where a command keeps its projects.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Projects {
+    /// In memory, for a command on `.df` files.
+    Memory,
+    /// In files that the command opens and never changes.
+    Read,
+    /// In files that the command may repair and write.
+    Write,
+}
+
+fn real_client(projects: Projects) -> Client {
+    let limits = Limits::default();
+    let shelf: Box<dyn oxabl_schema_store::Shelf> = match projects {
+        Projects::Memory => Box::new(MemoryShelf::new()),
+        Projects::Read => Box::new(ReadShelf { limits }),
+        Projects::Write => Box::new(FileShelf { limits }),
     };
     Client::start(Parts {
         world: Box::new(RealWorld::new()),
@@ -288,21 +298,45 @@ fn is_df(path: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("df"))
 }
 
-/// A client with `file` open: a project, or a `.df` file in a project in memory.
-fn open(file: &str) -> Result<Client, String> {
-    let df = is_df(file);
-    let client = real_client(df);
-    let command = if df {
-        Command::CreateProject {
+/// Tells on the error stream what the open of a project repaired in its file.
+fn say_repaired(reply: &Reply) {
+    if let Reply::Project(Some(project)) = reply
+        && let Some(repaired) = &project.repaired
+    {
+        say(repaired);
+    }
+}
+
+/// Opens the project file of `path`, and says what that repaired.
+fn open_project(client: &Client, path: &str) -> Result<Reply, String> {
+    let reply = call(
+        client,
+        Command::OpenProject {
+            path: path.to_string(),
+        },
+    )?;
+    say_repaired(&reply);
+    Ok(reply)
+}
+
+/// A client with `file` open: a project, or a `.df` file in a project in memory. A command that
+/// saves nothing, `writes` false, never changes the file: a damaged one fails the command.
+fn open(file: &str, writes: bool) -> Result<Client, String> {
+    if is_df(file) {
+        let client = real_client(Projects::Memory);
+        let command = Command::CreateProject {
             path: MEMORY_PROJECT.into(),
             df: Some(file.to_string()),
-        }
+        };
+        say_not_kept(&call(&client, command)?);
+        return Ok(client);
+    }
+    let client = real_client(if writes {
+        Projects::Write
     } else {
-        Command::OpenProject {
-            path: file.to_string(),
-        }
-    };
-    say_not_kept(&call(&client, command)?);
+        Projects::Read
+    });
+    say_not_kept(&open_project(&client, file)?);
     Ok(client)
 }
 
@@ -345,7 +379,7 @@ fn serve(args: &Arguments) -> Result<u8, String> {
     };
     let permissions = Permissions::parse(args.option("--allow").unwrap_or(""))?;
     let folders = allowed_folders(args)?;
-    let client = real_client(false);
+    let client = real_client(Projects::Write);
     if let Some(file) = args.positional.first() {
         open_for_serve(&client, file, args.force, args.mode)?;
     }
@@ -472,29 +506,23 @@ fn open_for_serve(
     force: bool,
     mode: ImportMode,
 ) -> Result<(), String> {
-    let command = if is_df(file) {
-        let project = Path::new(file).with_extension("oxs");
-        if project.exists() {
-            call(
-                client,
-                Command::OpenProject {
-                    path: project.to_string_lossy().into_owned(),
-                },
-            )?;
-            refuse_unless_forced(client, force)?;
-            Command::ImportDf {
-                path: file.to_string(),
-                mode,
-            }
-        } else {
-            Command::CreateProject {
-                path: project.to_string_lossy().into_owned(),
-                df: Some(file.to_string()),
-            }
+    if !is_df(file) {
+        say_not_kept(&open_project(client, file)?);
+        return Ok(());
+    }
+    let project = Path::new(file).with_extension("oxs");
+    let project_path = project.to_string_lossy();
+    let command = if project.exists() {
+        open_project(client, &project_path)?;
+        refuse_unless_forced(client, force)?;
+        Command::ImportDf {
+            path: file.to_string(),
+            mode,
         }
     } else {
-        Command::OpenProject {
-            path: file.to_string(),
+        Command::CreateProject {
+            path: project_path.into_owned(),
+            df: Some(file.to_string()),
         }
     };
     say_not_kept(&call_import(client, command)?);
@@ -521,7 +549,7 @@ fn stdio(args: &Arguments) -> Result<u8, String> {
 
 fn summary(args: &Arguments) -> Result<u8, String> {
     let file = &args.files(1, "summary FILE")?[0];
-    let client = open(file)?;
+    let client = open(file, false)?;
     let Reply::Summary(summary) = call(
         &client,
         Command::Summary {
@@ -579,8 +607,8 @@ fn pair(args: &Arguments, usage: &str) -> Result<(Client, VersionRef, VersionRef
     let from = to_ref(&files[0])?;
     let to = to_ref(&files[1])?;
     let client = match project {
-        Some(project) => open(project)?,
-        None => real_client(true),
+        Some(project) => open(project, false)?,
+        None => real_client(Projects::Memory),
     };
     Ok((client, from, to))
 }
@@ -714,7 +742,7 @@ fn migrate(args: &Arguments) -> Result<u8, String> {
 
 fn check(args: &Arguments) -> Result<u8, String> {
     let file = &args.files(1, "check FILE")?[0];
-    let client = open(file)?;
+    let client = open(file, false)?;
     let Reply::Findings(findings) = call(&client, Command::Findings)? else {
         return Err("The app gave no findings.".into());
     };
@@ -757,14 +785,9 @@ fn object_text(object: &ObjectName) -> String {
 fn import(args: &Arguments) -> Result<u8, String> {
     let files = args.files(2, "import PROJECT DF [--force]")?;
     let (project, df) = (&files[0], &files[1]);
-    let client = real_client(false);
+    let client = real_client(Projects::Write);
     if Path::new(project).exists() {
-        call(
-            &client,
-            Command::OpenProject {
-                path: project.clone(),
-            },
-        )?;
+        open_project(&client, project)?;
         refuse_unless_forced(&client, args.force)?;
         let import = Command::ImportDf {
             path: df.clone(),
@@ -807,7 +830,7 @@ fn report_project(client: &Client, json: bool) -> Result<u8, String> {
 
 fn export(args: &Arguments) -> Result<u8, String> {
     let files = args.files(2, "export PROJECT OUT.df [--version V]")?;
-    let client = open(&files[0])?;
+    let client = open(&files[0], false)?;
     let version = args
         .option("--version")
         .map_or(VersionRef::Draft, oxabl_schema_mcp::version_ref);
@@ -828,7 +851,7 @@ fn export(args: &Arguments) -> Result<u8, String> {
 
 fn report(args: &Arguments) -> Result<u8, String> {
     let files = args.files(2, "report FILE OUT.html [--version V] [--findings]")?;
-    let client = open(&files[0])?;
+    let client = open(&files[0], false)?;
     let version = args
         .option("--version")
         .map_or(VersionRef::Draft, oxabl_schema_mcp::version_ref);
@@ -850,7 +873,7 @@ fn report(args: &Arguments) -> Result<u8, String> {
 
 fn log(args: &Arguments) -> Result<u8, String> {
     let file = &args.files(1, "log PROJECT")?[0];
-    let client = open(file)?;
+    let client = open(file, false)?;
     let Reply::Versions(versions) = call(&client, Command::Versions)? else {
         return Err("The app gave no versions.".into());
     };
@@ -917,7 +940,7 @@ fn date_text(milliseconds: i64) -> String {
 fn commit(args: &Arguments) -> Result<u8, String> {
     let file = &args.files(1, "commit PROJECT -m MESSAGE [--tag TAG]")?[0];
     let message = args.option("-m").ok_or("Give a message with -m.")?;
-    let client = open(file)?;
+    let client = open(file, true)?;
     let reply = call(
         &client,
         Command::Commit {
@@ -961,7 +984,7 @@ fn rows(args: &Arguments) -> Result<u8, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let client = real_client(true);
+    let client = real_client(Projects::Memory);
     call(
         &client,
         Command::Connect {

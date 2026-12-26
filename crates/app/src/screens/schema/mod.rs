@@ -25,9 +25,11 @@ use gpui_kit::{
     div, px,
 };
 use oxabl_schema_api::{
-    Command, Edit, IndexFieldView, IndexView, ObjectKind, ObjectName, Relation, Reply, TableView,
+    ChangeKind, Command, Edit, IndexFieldView, IndexView, ObjectKind, ObjectName, Relation, Reply,
+    TableView,
 };
 
+use self::draft::Draft;
 use self::grid::{FieldGrid, GridEvent};
 use self::indexes::{IndexEvent, IndexPanel};
 use self::inspector::{Inspector, Target};
@@ -248,6 +250,7 @@ impl SchemaScreen {
                 });
             }
         }
+        self.drop_gone_text(cx);
         let session = self.session.read(cx);
         let table = session.table.clone();
         let selected = session.selected.clone();
@@ -850,7 +853,27 @@ impl SchemaScreen {
         self.crowded = crowded;
     }
 
-    fn apply_text(&mut self, cx: &mut Context<Self>) {
+    fn apply_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.text_changed_since(cx) {
+            Some(table) => {
+                let screen = cx.entity();
+                draft::ask_replace_newer(window, cx, screen, &table);
+            }
+            None => self.apply_text_now(cx),
+        }
+    }
+
+    /// Whether the table changed after the text in the editor was typed, and its name when so.
+    fn text_changed_since(&self, cx: &App) -> Option<String> {
+        let table = self.text_source.as_ref()?;
+        let typed = self.text.read(cx).value() != self.typed.base.as_str();
+        let newer = self.typed.of.as_deref() == Some(table.name.as_str())
+            && typed
+            && table.df != self.typed.base;
+        newer.then(|| table.name.clone())
+    }
+
+    pub(crate) fn apply_text_now(&mut self, cx: &mut Context<Self>) {
         let Some(table) = self.text_source.clone() else {
             return;
         };
@@ -1159,17 +1182,21 @@ impl SchemaScreen {
             table.indexes.len(),
             table.triggers.len(),
         ];
+        let newer = self.text_changed_since(cx).is_some();
         div().flex_none().px(look.grid(3)).pt(look.grid(2)).child(
             TabBar::new("table-tabs")
                 .underline()
                 .small()
                 .selected_index(selected)
                 .children(TABS.iter().enumerate().map(|(at, tab)| {
-                    let label = match counts.get(at) {
-                        Some(n) => format!("{} {n}", tab.title()),
-                        None => tab.title().to_string(),
+                    let (label, name) = match counts.get(at) {
+                        Some(n) => (format!("{} {n}", tab.title()), tab.title().to_string()),
+                        None if newer && *tab == TableTab::Text => {
+                            ("Text •".to_string(), "Text, table changed".to_string())
+                        }
+                        None => (tab.title().to_string(), tab.title().to_string()),
                     };
-                    Tab::new().label(label).aria_label(tab.title())
+                    Tab::new().label(label).aria_label(name)
                 }))
                 .on_click(cx.listener(|this, at: &usize, _, cx| {
                     this.set_tab(TABS[(*at).min(TABS.len() - 1)], cx);
@@ -1233,23 +1260,28 @@ impl SchemaScreen {
         };
         let typed = self.text.read(cx).value().to_string();
         if self.typed.of.as_deref() == Some(table.name.as_str()) {
-            if typed == self.typed.base {
+            if typed == self.typed.base || typed == table.df {
                 self.show_text(&table.df, window, cx);
             }
             return;
         }
         if let Some(old) = self.typed.of.take() {
             if typed != self.typed.base && self.typed.drafts.len() < draft::DRAFTS_MAX {
-                self.typed.drafts.insert(old, typed);
+                let base = self.typed.base.clone();
+                self.typed.drafts.insert(old, Draft { text: typed, base });
             }
         }
-        let shown = self
+        let kept = self
             .typed
             .drafts
             .remove(&table.name)
-            .unwrap_or_else(|| table.df.clone());
+            .filter(|kept| kept.text != table.df);
+        let (shown, base) = match kept {
+            Some(kept) => (kept.text, kept.base),
+            None => (table.df.clone(), table.df.clone()),
+        };
         self.show_text(&shown, window, cx);
-        self.typed.base.clone_from(&table.df);
+        self.typed.base = base;
         self.typed.of = Some(table.name.clone());
     }
 
@@ -1269,6 +1301,53 @@ impl SchemaScreen {
         typed || !self.typed.drafts.is_empty()
     }
 
+    /// Lets go of the text typed for a table that is gone or has another name now, which Apply
+    /// would make again, and says so.
+    fn drop_gone_text(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let Some(summary) = session
+            .summary
+            .clone()
+            .filter(|_| session.project.is_some())
+        else {
+            return;
+        };
+        let there = |name: &str| {
+            let named = summary.tables.iter().filter(|table| table.name == name);
+            named
+                .into_iter()
+                .any(|table| table.changed != Some(ChangeKind::Removed))
+        };
+        let mut gone: Vec<String> = self
+            .typed
+            .drafts
+            .keys()
+            .filter(|n| !there(n))
+            .cloned()
+            .collect();
+        self.typed.drafts.retain(|name, _| there(name));
+        let held = self.typed.of.clone().filter(|name| !there(name));
+        if let Some(name) = held {
+            if self.text.read(cx).value() != self.typed.base.as_str() {
+                gone.push(name);
+            }
+            self.typed.of = None;
+            self.typed.base = self.text.read(cx).value().to_string();
+            self.text_stale = true;
+        }
+        let words = match gone.as_slice() {
+            [] => return,
+            [name] => format!("{name} is gone or has another name."),
+            more => format!("{} tables are gone or have other names.", more.len()),
+        };
+        self.session.update(cx, |session, cx| {
+            session.fail(
+                format!("{words} The text that you typed was not applied."),
+                cx,
+            );
+        });
+    }
+
     /// Lets go of the text that was typed and not applied.
     pub fn forget_text(&mut self, cx: &mut Context<Self>) {
         self.typed.drafts.clear();
@@ -1284,6 +1363,7 @@ impl SchemaScreen {
             .text_source
             .as_ref()
             .is_some_and(|t| self.text.read(cx).value() != t.df.as_str());
+        let newer = self.text_changed_since(cx).is_some();
         div()
             .size_full()
             .flex()
@@ -1302,8 +1382,22 @@ impl SchemaScreen {
                         .flex_none()
                         .p(look.grid(2))
                         .flex()
+                        .items_center()
                         .justify_end()
                         .gap(look.grid(2))
+                        .when(newer, |this| {
+                            this.child(
+                                div()
+                                    .id("text-newer")
+                                    .test_support()
+                                    .role(Role::Status)
+                                    .aria_label("The table changed after you typed.")
+                                    .flex_1()
+                                    .text_xs()
+                                    .text_color(look.c(|p| p.text_muted))
+                                    .child("The table changed after you typed."),
+                            )
+                        })
                         .child(
                             Button::new("text-revert")
                                 .label("Revert")
@@ -1320,7 +1414,9 @@ impl SchemaScreen {
                                 .label("Apply")
                                 .primary()
                                 .small()
-                                .on_click(cx.listener(|this, _, _, cx| this.apply_text(cx))),
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.apply_text(window, cx)),
+                                ),
                         ),
                 )
             })

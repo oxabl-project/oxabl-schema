@@ -428,3 +428,58 @@ crates/migrate/src/steps.rs: replace < with <= in Steps<'_>::push
 # migrate: a copy always comes with an offline section, which drops the old field, so a plan with no
 # offline section has no copy to run again.
 crates/migrate/src/steps.rs: replace == with != in steps
+
+# store: the objects that the store keeps in memory. A wrong bound costs memory or a second read.
+crates/store/src/file.rs: replace || with && in FileStore::remember
+crates/store/src/file.rs: replace > with == in FileStore::remember
+crates/store/src/file.rs: replace > with < in FileStore::remember
+crates/store/src/file.rs: replace > with >= in FileStore::remember
+crates/store/src/file.rs: replace + with * in FileStore::remember
+crates/store/src/file.rs: replace += with *= in FileStore::remember
+
+# store: the size limits need a schema of 256 MB or of 100,000 objects.
+crates/store/src/file.rs: replace > with >= in FileStore::read_objects
+crates/store/src/file.rs: replace > with == in FileStore::plan
+crates/store/src/file.rs: replace > with >= in FileStore::plan
+crates/store/src/format.rs: replace Delta::count_over -> usize with 0
+crates/store/src/format.rs: replace Delta::count_over -> usize with 1
+crates/store/src/format.rs: delete ! in Delta::count_over
+crates/store/src/format.rs: replace + with * in Delta::count_over
+
+# store: no record starts at the end of the file, so one more look finds none.
+crates/store/src/scan.rs: replace < with <= in read
+
+# link: a wait of zero, a function for Windows, and a cancel with no time left, which ends the runtime by its deadline.
+crates/link/src/child.rs: replace < with <= in Child::end
+crates/link/src/child.rs: replace group::ask_to_end -> Duration with Default::default()
+crates/link/src/session.rs: replace match guard !grace.is_zero() with true in Session::request
+
+# image: how the objects are spread over threads changes no answer.
+crates/image/src/lib.rs: replace / with % in settle_all
+crates/image/src/lib.rs: replace / with * in settle_all
+crates/image/src/lib.rs: replace < with <= in settle_all
+
+# mcp: how soon the address file is written again.
+crates/mcp/src/address.rs: replace >= with < in keep
+
+# mcp: the room that lists get beside a long text; every page that fits is right.
+crates/mcp/src/answer.rs: replace / with % in page
+
+# mcp: a read that a signal interrupts, which no test sends, and an answer of exactly the limit.
+crates/mcp/src/challenge.rs: replace < with <= in read_answer
+crates/mcp/src/challenge.rs: replace match guard error.kind() == ErrorKind::Interrupted with true in read_answer
+crates/mcp/src/challenge.rs: replace match guard error.kind() == ErrorKind::Interrupted with false in read_answer
+crates/mcp/src/challenge.rs: replace == with != in read_answer
+
+# mcp: the exact number of connections that may wait without the token.
+crates/mcp/src/server.rs: replace + with -
+crates/mcp/src/server.rs: replace + with *
+crates/mcp/src/server.rs: replace * with +
+
+# mcp: a bridge that sends nothing; the tests end by their time limit.
+crates/mcp/src/bridge.rs: replace post -> std::io::Result<(u16, Vec<u8>)> with Ok((0, vec![]))
+crates/mcp/src/bridge.rs: replace post -> std::io::Result<(u16, Vec<u8>)> with Ok((0, vec![0]))
+crates/mcp/src/bridge.rs: replace post -> std::io::Result<(u16, Vec<u8>)> with Ok((0, vec![1]))
+crates/mcp/src/bridge.rs: replace post -> std::io::Result<(u16, Vec<u8>)> with Ok((1, vec![]))
+crates/mcp/src/bridge.rs: replace post -> std::io::Result<(u16, Vec<u8>)> with Ok((1, vec![0]))
+crates/mcp/src/bridge.rs: replace post -> std::io::Result<(u16, Vec<u8>)> with Ok((1, vec![1]))

@@ -442,6 +442,9 @@ fn an_assistant_applies_a_plan_that_loses_data_only_when_it_read_that_plan() {
 
     let saved = rig.ok("migration", &json!({ "version": version }));
     let read = saved["result"]["digest"].as_str().must("a digest");
+    let elsewhere = json!({ "version": version, "confirm": "other", "plan": read });
+    let refused = rig.failure_message("apply_migration", &elsewhere);
+    assert!(!refused.contains("save_migration"), "{refused}");
     rig.ok(
         "apply_migration",
         &json!({ "version": version, "confirm": "shop", "plan": read }),

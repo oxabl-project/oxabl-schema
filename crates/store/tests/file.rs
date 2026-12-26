@@ -8,7 +8,7 @@ use common::Must;
 use oxabl_schema_api::{AppliedMigration, Origin, SimulationStep, VersionId};
 use oxabl_schema_image::Image;
 use oxabl_schema_store::{
-    FileDisk, FileShelf, FileStore, Limits, NewVersion, Shelf, Store, StoreError,
+    FileDisk, FileShelf, FileStore, Limits, NewVersion, ReadShelf, Shelf, Store, StoreError,
 };
 
 const SPORTS: &str = include_str!("../../image/tests/fixtures/sp2k.df");
@@ -297,6 +297,27 @@ fn a_last_change_whose_end_did_not_reach_the_disk_is_set_aside() {
     assert_eq!(aside, torn);
     drop(store);
     assert_eq!(open(&path).must("the project opens").repaired(), None);
+}
+
+#[test]
+fn a_read_open_refuses_a_damaged_file_and_leaves_it_as_it_is() {
+    let (directory, path) = project();
+    two_versions(&path);
+    let torn = tear(&path);
+    let refused = ReadShelf::default()
+        .open(&path)
+        .err()
+        .must("the open fails");
+    let StoreError::Cut(said) = refused else {
+        panic!("{refused:?}")
+    };
+    assert!(said.contains("1 whole version"), "{said}");
+    assert_eq!(std::fs::read(&path).must("the file"), torn);
+    assert_eq!(beside(directory.path(), &path), Vec::<PathBuf>::new());
+    let whole = open(&path).must("the project opens");
+    assert_eq!(whole.head(), Some(VersionId(1)));
+    drop(whole);
+    assert!(ReadShelf::default().open(&path).is_ok());
 }
 
 fn tear(path: &Path) -> Vec<u8> {

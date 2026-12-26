@@ -119,7 +119,9 @@ pub struct SchemaSide {
 
 pub fn storage(error: StoreError) -> Failure {
     match error {
-        StoreError::Io(message) => Failure::new(FailureKind::Storage, message),
+        StoreError::Io(message) | StoreError::Cut(message) => {
+            Failure::new(FailureKind::Storage, message)
+        }
         StoreError::Exists(_) => Failure::new(FailureKind::Exists, error.to_string()),
         StoreError::NotAProject => {
             Failure::new(FailureKind::Invalid, "This file is not a project.")

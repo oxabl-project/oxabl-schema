@@ -353,6 +353,44 @@ fn a_repaired_project_says_so_when_it_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_project_that_an_assistant_opens_and_repairs_says_so_in_the_window(cx: &mut TestAppContext) {
+    let ui = open_sports(cx, "ui-saves-repaired-by-assistant");
+    let other = ui.folder.join("other.oxs");
+    let df = ui.folder.join("sports.df");
+    let full: Full = Arc::new(AtomicBool::new(false));
+    let made = client_in(&ui.folder, &full);
+    let create = Command::CreateProject {
+        path: other.to_string_lossy().into_owned(),
+        df: Some(df.to_string_lossy().into_owned()),
+    };
+    let commit = Command::Commit {
+        message: "Second".into(),
+        tag: None,
+    };
+    for command in [create, relabel(), commit, Command::CloseProject] {
+        made.call(command)
+            .unwrap_or_else(|failure| panic!("{failure}"));
+    }
+    let mut bytes = std::fs::read(&other).unwrap_or_default();
+    let len = bytes.len();
+    bytes[len - 40..].fill(0);
+    std::fs::write(&other, bytes).unwrap_or_else(|error| panic!("a torn file: {error}"));
+    assert!(ui.failures.borrow().is_empty());
+
+    ui.call(Command::OpenProject {
+        path: other.to_string_lossy().into_owned(),
+    });
+    let heard = Rc::clone(&ui.failures);
+    ui.wait(cx, "the notice", move |_| !heard.borrow().is_empty());
+    let said = ui.failures.borrow().clone();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("The project file was damaged."),
+        "{said:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn the_diagram_and_the_review_never_replace_the_open_project(cx: &mut TestAppContext) {
     let ui = open_sports(cx, "ui-saves-files");
     let project = ui.folder.join("sports.oxs");
