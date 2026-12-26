@@ -42,6 +42,12 @@ impl From<Failure> for Miss {
 
 pub type Answer = Result<Reply, Miss>;
 
+/// A working copy that undo or redo brings back, and where it came from.
+pub struct WorkingCopy {
+    pub image: Image,
+    pub origin: Origin,
+}
+
 /// The open project and its working copy.
 pub struct Work {
     pub path: PathBuf,
@@ -49,14 +55,31 @@ pub struct Work {
     pub head: Option<VersionId>,
     pub head_image: Image,
     pub draft: Image,
-    pub undo: VecDeque<Image>,
-    pub redo: Vec<Image>,
+    pub undo: VecDeque<WorkingCopy>,
+    pub redo: Vec<WorkingCopy>,
     pub origin: Origin,
     pub unsaved: bool,
     pub versions: HashMap<VersionId, Image>,
 }
 
 impl Work {
+    /// Makes `step` the working copy, and gives the one that it replaces.
+    pub fn swap(&mut self, step: WorkingCopy) -> WorkingCopy {
+        self.unsaved = true;
+        WorkingCopy {
+            image: std::mem::replace(&mut self.draft, step.image),
+            origin: std::mem::replace(&mut self.origin, step.origin),
+        }
+    }
+
+    /// Keeps `step` for undo, without the oldest one when there are too many.
+    pub fn remember(&mut self, step: WorkingCopy) {
+        if self.undo.len() == crate::UNDO_MAX {
+            self.undo.pop_front();
+        }
+        self.undo.push_back(step);
+    }
+
     pub fn store(&self) -> MutexGuard<'_, Box<dyn Store>> {
         lock(&self.store)
     }

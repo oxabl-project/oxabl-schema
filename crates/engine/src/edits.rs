@@ -146,27 +146,22 @@ impl SchemaSide {
 
     pub fn undo(&mut self, events: &mut Vec<Event>) -> Answer {
         let work = self.work_mut()?;
-        let Some(image) = work.undo.pop_back() else {
+        let Some(step) = work.undo.pop_back() else {
             return Err(invalid("There is nothing to undo.").into());
         };
-        let current = std::mem::replace(&mut work.draft, image);
+        let current = work.swap(step);
         work.redo.push(current);
-        work.unsaved = true;
         self.changed(events);
         Ok(Reply::Done)
     }
 
     pub fn redo(&mut self, events: &mut Vec<Event>) -> Answer {
         let work = self.work_mut()?;
-        let Some(image) = work.redo.pop() else {
+        let Some(step) = work.redo.pop() else {
             return Err(invalid("There is nothing to redo.").into());
         };
-        let current = std::mem::replace(&mut work.draft, image);
-        if work.undo.len() == crate::UNDO_MAX {
-            work.undo.pop_front();
-        }
-        work.undo.push_back(current);
-        work.unsaved = true;
+        let current = work.swap(step);
+        work.remember(current);
         self.changed(events);
         Ok(Reply::Done)
     }
