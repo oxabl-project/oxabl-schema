@@ -580,6 +580,7 @@ impl Session {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.send(Command::CloseProject, cx, |this, _, cx| {
             this.project = None;
+            this.repair_told = None;
             this.summary = None;
             this.table = None;
             this.selected = None;
