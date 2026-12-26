@@ -23,6 +23,43 @@ pub struct FileShelf {
     pub limits: Limits,
 }
 
+/// What an open does with a file that holds bytes after its last whole record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OnDamage {
+    /// Puts a copy of the file beside it, cuts the bytes, and says so.
+    #[default]
+    Repair,
+    /// Leaves the file as it is and fails.
+    Refuse,
+}
+
+/// Opens project files for a command that saves nothing: a damaged file stays as it is, and the
+/// open fails. It makes no project.
+#[derive(Debug, Clone, Default)]
+pub struct ReadShelf {
+    pub limits: Limits,
+}
+
+impl Shelf for ReadShelf {
+    fn create(&self, _path: &Path) -> Result<Box<dyn crate::Store>, StoreError> {
+        Err(StoreError::Io(
+            "A command that saves nothing cannot make a project.".to_string(),
+        ))
+    }
+
+    fn open(&self, path: &Path) -> Result<Box<dyn crate::Store>, StoreError> {
+        let disk = FileDisk::open(path)?;
+        let store = FileStore::open_with(Box::new(disk), self.limits, OnDamage::Refuse)?;
+        Ok(Box::new(store))
+    }
+
+    fn discard(&self, _path: &Path, _store: Box<dyn crate::Store>) -> Result<(), StoreError> {
+        Err(StoreError::Io(
+            "A command that saves nothing removes no project.".to_string(),
+        ))
+    }
+}
+
 impl Shelf for FileShelf {
     fn create(&self, path: &Path) -> Result<Box<dyn crate::Store>, StoreError> {
         let disk = FileDisk::create(path)?;
@@ -102,9 +139,21 @@ impl FileStore {
     /// # Errors
     ///
     /// [`StoreError`] when the disk is locked, refuses, or holds no whole project.
-    pub fn open(mut disk: Box<dyn Disk>, limits: Limits) -> Result<FileStore, StoreError> {
+    pub fn open(disk: Box<dyn Disk>, limits: Limits) -> Result<FileStore, StoreError> {
+        FileStore::open_with(disk, limits, OnDamage::Repair)
+    }
+
+    /// # Errors
+    ///
+    /// [`StoreError`] when the disk is locked, refuses, or holds no whole project, and
+    /// [`StoreError::Cut`] when `on_damage` refuses a repair that the file needs.
+    pub fn open_with(
+        mut disk: Box<dyn Disk>,
+        limits: Limits,
+        on_damage: OnDamage,
+    ) -> Result<FileStore, StoreError> {
         disk.lock()?;
-        let state = scan::scan(&mut *disk, &limits)?;
+        let state = scan::scan(&mut *disk, &limits, on_damage)?;
         Ok(FileStore {
             disk,
             limits,

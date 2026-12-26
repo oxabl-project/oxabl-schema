@@ -57,6 +57,10 @@ Each command does one thing and prints the answer. Add `--json` to print JSON in
 
 A command cannot open a project that the window has open. Close it in the window first.
 
+## A damaged project
+
+`summary`, `check`, `diff`, `migrate`, `export`, `report` and `log` never change a project file. When the file is damaged, they stop with exit code 2. The message says how many versions are whole, and that opening the project in the app, or running `import`, `commit` or `serve` on it, repairs it and keeps a copy of the damaged file. `import`, `commit` and `serve` repair the file, and say so on standard error: how many versions are whole, and the name of the copy. See [Project files](files.md#keep-it-safe).
+
 ## Read rows
 
 ```sh
