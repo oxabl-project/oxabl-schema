@@ -460,3 +460,30 @@ fn a_new_project_that_cannot_be_written_leaves_no_file() {
     assert!(said.contains("1 passed"), "{said}");
     assert!(!path.exists(), "an empty file is left");
 }
+
+/// A project rewrites its file soon after an open that cut it. The person has not read the
+/// message of the open yet.
+#[test]
+fn a_compaction_keeps_what_the_open_said() {
+    let directory = folder();
+    let (path, _, mut bytes) = two_versions(&directory);
+    let len = bytes.len();
+    bytes[len - 16..].fill(0);
+    std::fs::write(&path, &bytes).must("a cut file");
+    let limits = Limits {
+        garbage_bytes: 1,
+        ..Limits::default()
+    };
+    let mut store = FileShelf { limits }.open(&path).must("the project opens");
+    let said = store.repaired();
+    assert!(said.is_some());
+    let mut compacted = false;
+    for round in 0..20 {
+        let before = store.stats().file_bytes;
+        let draft = image(&format!("draft {round}"));
+        store.save_draft(Some(&draft)).must("a draft");
+        compacted |= store.stats().file_bytes < before;
+    }
+    assert!(compacted, "the file was never compacted");
+    assert_eq!(store.repaired(), said);
+}

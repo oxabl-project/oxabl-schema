@@ -380,3 +380,30 @@ fn a_table_with_tenants_blocks_a_plan_that_needs_a_script_on_it() {
     );
     assert!(plain.blockers.is_empty(), "{:?}", plain.blockers);
 }
+
+/// The guard that stops a copy before it changes a value, for each type that text can become.
+#[test]
+fn a_copy_of_text_stops_at_a_value_that_the_new_type_would_change() {
+    let build = |kind: &str| [table("T", ""), field("T", "f", kind, 10, "")].concat();
+    let copy = |kind: &str| {
+        let migration = planned(&build(CHARACTER), &build(kind), &[]);
+        script(&migration, "copy-t-f").to_string()
+    };
+    let places = |abl: &str, rule: &str| {
+        abl.contains(&format!(
+            ", SESSION:NUMERIC-DECIMAL-POINT) {rule} AND groupsOk("
+        ))
+    };
+    for kind in [INTEGER, "int64"] {
+        let abl = copy(kind);
+        assert!(places(&abl, "= 0"), "{kind}: {abl}");
+        assert!(!places(&abl, "<= iPlaces"), "{kind}: {abl}");
+    }
+    let decimal = copy("decimal");
+    assert!(places(&decimal, "<= iPlaces"), "{decimal}");
+    // A second run knows a copied row by the value that the field keeps, not by the text.
+    assert!(decimal.contains("ROUND(vNew, iPlaces) = "), "{decimal}");
+    let one_word = |abl: &str| abl.contains("NUM-ENTRIES(TRIM(");
+    assert!(one_word(&copy("date")));
+    assert!(!one_word(&copy("datetime")));
+}
