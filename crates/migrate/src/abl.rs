@@ -247,19 +247,19 @@ pub(crate) fn scan(scan: &Scan<'_>) -> String {
     out
 }
 
-/// A program that writes rows to a file with `EXPORT`.
+/// A program that writes rows to a file with `EXPORT`. It writes beside the file and puts the
+/// new file in its place when it ends, so that a run that stops leaves the file of the run before.
 pub(crate) fn export(purpose: &str, table: Name<'_>, file: &str, values: &str) -> String {
     let mut out = String::with_capacity(1024);
-    out.push_str(&head(purpose, "Optional.", None));
-    out.push_str("DEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\n");
+    out.push_str(&head(purpose, "Optional. Safe to run again.", None));
+    out.push_str("DEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n");
+    out.push_str("DEFINE VARIABLE cFile AS CHARACTER NO-UNDO.\n\n");
+    put(&mut out, &format!("cFile = {}.", string(file)));
     put(
         &mut out,
         &format!("DISABLE TRIGGERS FOR DUMP OF {table}.\n"),
     );
-    put(
-        &mut out,
-        &format!("OUTPUT STREAM sOut TO VALUE({}).", string(file)),
-    );
+    put(&mut out, "OUTPUT STREAM sOut TO VALUE(cFile + \".new\").");
     put(&mut out, &format!("FOR EACH {table} NO-LOCK:"));
     put(&mut out, &format!("  EXPORT STREAM sOut {values}."));
     out.push_str("  iRows = iRows + 1.\n");
@@ -270,12 +270,18 @@ pub(crate) fn export(purpose: &str, table: Name<'_>, file: &str, values: &str) -
         ),
     );
     out.push_str("END.\nOUTPUT STREAM sOut CLOSE.\n");
+    out.push_str(concat!(
+        "OS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\n",
+        "IF OS-ERROR <> 0 THEN DO:\n",
+        "  OS-DELETE VALUE(cFile).\n",
+        "  OS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\n",
+        "END.\n",
+        "IF OS-ERROR <> 0 THEN\n",
+        "  RETURN ERROR \"The file \" + cFile + \" could not be replaced. The new one is in \" + cFile + \".new.\".\n",
+    ));
     put(
         &mut out,
-        &format!(
-            "MESSAGE \"Done:\" iRows \"rows written to\" {}.",
-            string(file)
-        ),
+        "MESSAGE \"Done:\" iRows \"rows written to\" cFile.",
     );
     out.push_str(TAIL);
     out

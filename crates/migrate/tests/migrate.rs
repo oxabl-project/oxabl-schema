@@ -653,9 +653,12 @@ fn exports_of_dropped_tables_never_share_or_leave_the_folder() {
     let files: Vec<String> = (migration.scripts.iter())
         .filter(|script| script.name.starts_with("export-"))
         .filter_map(|script| {
-            let line = script.abl.lines().find(|l| l.contains("TO VALUE("))?;
-            let start = line.find("VALUE(\"")? + 7;
-            Some(line[start..line.rfind("\")")?].to_string())
+            let line = script.abl.lines().find(|l| l.starts_with("cFile = "))?;
+            Some(
+                line.strip_prefix("cFile = \"")?
+                    .strip_suffix("\".")?
+                    .to_string(),
+            )
         })
         .collect();
     assert_eq!(files.len(), 4, "{files:?}");

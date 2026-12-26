@@ -1293,6 +1293,60 @@ fn lossy_copy(place: &Place) -> Result<(), String> {
     }
 }
 
+fn export_again(place: &Place) -> Result<(), String> {
+    let (from, to) = (typed("decimal", "", ""), typed("integer", "", ""));
+    let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = 2.5.\n";
+    let (mut link, migration) = with_rows(place, "again", (&from, &to), rows)?;
+    let steps: Vec<&str> = migration.steps.iter().map(|s| s.name.as_str()).collect();
+    let (first, again) = ("Run export-item-amt", "Run export-item-amt again");
+    let offline = "Load the offline section";
+    let at = |name: &str| steps.iter().position(|step| *step == name);
+    if !(at(first) < at(again) && at(again) < at(offline) && at(again).is_some()) {
+        return Err(format!("the export does not run again: {steps:?}"));
+    }
+    let file = format!("{}/Item-Amt.d", place.folder("again"));
+    let (passed, output) = tried(link.as_mut(), &migration, "export-item-amt")?;
+    needs(passed, true, "the first export", &output)?;
+    ran(
+        link.as_mut(),
+        "FIND Item WHERE Item.Num = 1 EXCLUSIVE-LOCK. Item.Amt = 3.5.\nCREATE Item. ASSIGN Item.Num = 2 Item.Amt = 4.5.\n",
+    )?;
+    place.shell(&format!("mkdir {file}.new"))?;
+    let (passed, output) = tried(link.as_mut(), &migration, "export-item-amt")?;
+    needs(
+        passed,
+        false,
+        "an export that cannot open its new file",
+        &output,
+    )?;
+    let kept = place.shell(&format!("cat {file}"))?;
+    if !kept.contains("2.5") || kept.contains("3.5") {
+        return Err(format!("the file of the first run is not kept: {kept:?}"));
+    }
+    place.shell(&format!("rmdir {file}.new"))?;
+    let (passed, output) = tried(link.as_mut(), &migration, "export-item-amt")?;
+    needs(passed, true, "the export again", &output)?;
+    let written = place.shell(&format!("cat {file}"))?;
+    if !(written.contains("3.5") && written.contains("4.5")) || written.contains("2.5") {
+        return Err(format!(
+            "the values written in between are not there: {written:?}"
+        ));
+    }
+    place.shell(&format!("test ! -e {file}.new"))?;
+    Ok(())
+}
+
+/// The export of data that the offline section drops runs again after the clients stop. A value
+/// written between the two runs is in the file, and a run that stops leaves the first file.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn an_export_runs_again_and_keeps_the_first_file_when_it_stops() {
+    let place = place();
+    let result = export_again(&place);
+    place.remove("again");
+    settled(result);
+}
+
 /// A copy that keeps less than the old field holds is data loss, and the
 /// export of the old values runs.
 #[test]

@@ -111,7 +111,7 @@ pub fn plan(
     blockers.extend(outcome.blockers);
     let scripts = merge(written.scripts, scripts);
     let activated = outcome.staged.then_some(step_plans.as_slice());
-    let steps = steps::steps(&sections, &scripts, activated, &moves);
+    let steps = steps::steps(&sections, (&scripts, &written.again), activated, &moves);
     Migration {
         from: from.name.clone(),
         to: to.name.clone(),

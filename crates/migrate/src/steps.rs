@@ -27,6 +27,8 @@ struct Steps<'m> {
     list: Vec<MigrationStep>,
     sections: &'m [MigrationSection],
     scripts: &'m [MigrationScript],
+    /// The exports that run again with the copies.
+    exports: &'m [String],
 }
 
 impl Steps<'_> {
@@ -45,18 +47,23 @@ impl Steps<'_> {
         }
     }
 
-    /// The copies again, for the rows that the clients wrote after the first
-    /// copy, as the first step after they stop.
+    /// The copies and the exports again, for the rows that the clients wrote after the first
+    /// run, as the first steps after they stop.
     fn copies_again(&mut self) {
         let scripts = self.scripts;
         let copies = scripts
             .iter()
             .filter(|script| script.phase == ScriptPhase::During && is_copy(&script.name));
-        for script in copies {
+        let exports = scripts
+            .iter()
+            .filter(|script| script.phase == ScriptPhase::Before)
+            .filter(|script| self.exports.contains(&script.name));
+        let again: Vec<&str> = copies.chain(exports).map(|s| s.name.as_str()).collect();
+        for name in again {
             self.push(
-                format!("Run {} again", script.name),
+                format!("Run {name} again"),
                 StepAction::Script {
-                    name: script.name.clone(),
+                    name: name.to_string(),
                 },
             );
         }
@@ -77,11 +84,11 @@ impl Steps<'_> {
 
 /// Every step of a migration in the order that it runs: the scripts on the
 /// old schema, the pre-deploy section, the copies and fills, the trigger and
-/// post-deploy sections, the index builds, the copies again, the offline
+/// post-deploy sections, the index builds, the copies and exports again, the offline
 /// section, the area moves, and the scripts on the new schema.
 pub(crate) fn steps(
     sections: &[MigrationSection],
-    scripts: &[MigrationScript],
+    (scripts, exports): (&[MigrationScript], &[String]),
     plans: Option<&[TablePlan<'_>]>,
     moves: &[Move],
 ) -> Vec<MigrationStep> {
@@ -89,6 +96,7 @@ pub(crate) fn steps(
         list: Vec::new(),
         sections,
         scripts,
+        exports,
     };
     steps.scripts(ScriptPhase::Before);
     steps.load(SectionKind::PreDeploy);

@@ -20,6 +20,11 @@ pub(crate) fn is_copy(name: &str) -> bool {
     name.starts_with("copy-")
 }
 
+/// Whether a script writes the data of a table or a field to a file before it is lost.
+pub(crate) fn is_export(name: &str) -> bool {
+    name.starts_with("export-")
+}
+
 struct Scripts {
     list: Vec<MigrationScript>,
     names: BTreeSet<String>,
@@ -29,6 +34,8 @@ struct Scripts {
     phase: ScriptPhase,
     /// The tables that a script reads or writes and that have tenants.
     tenants: BTreeSet<String>,
+    /// The exports of data that the offline section drops: they run again after the clients stop.
+    again: Vec<String>,
 }
 
 impl Scripts {
@@ -51,7 +58,7 @@ impl Scripts {
         format!("{stem}.d")
     }
 
-    fn push(&mut self, table: Name<'_>, parts: &[&str], abl: String) {
+    fn push(&mut self, table: Name<'_>, parts: &[&str], abl: String) -> String {
         self.tenants.insert(table.text().to_string());
         let base = script_name(parts);
         let bound = self.names.len() + 1;
@@ -68,11 +75,12 @@ impl Scripts {
         assert!(!name.is_empty(), "one of n + 1 names is free");
         self.names.insert(name.clone());
         self.list.push(MigrationScript {
-            name,
+            name: name.clone(),
             phase: self.phase,
             abl,
             generated: true,
         });
+        name
     }
 }
 
@@ -80,6 +88,8 @@ impl Scripts {
 pub(crate) struct Written {
     pub scripts: Vec<MigrationScript>,
     pub blockers: Vec<String>,
+    /// The scripts that run again after the clients stop, besides the copies.
+    pub again: Vec<String>,
 }
 
 /// The scripts that move and check data around the sections. `staged` says
@@ -98,11 +108,12 @@ pub(crate) fn scripts(
         files: BTreeSet::new(),
         phase: ScriptPhase::Before,
         tenants: BTreeSet::new(),
+        again: Vec::new(),
     };
     for diff in &compared.diff.tables {
         if diff.change == ObjectChange::Removed {
             if let Some(table) = compared.from.table(&diff.name) {
-                export_table(&mut out, table);
+                export_table(&mut out, table, !staged);
             }
         }
     }
@@ -124,6 +135,7 @@ pub(crate) fn scripts(
     Written {
         scripts: out.list,
         blockers,
+        again: out.again,
     }
 }
 
@@ -180,7 +192,8 @@ fn plain_file_name(text: &str) -> bool {
         && (text.chars()).all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
 }
 
-fn export_table(out: &mut Scripts, table: &Table) {
+/// The export of a table that is dropped. `offline` says that the offline section drops it.
+fn export_table(out: &mut Scripts, table: &Table, offline: bool) {
     let Some(name) = Name::new(&table.display_name) else {
         return;
     };
@@ -191,7 +204,10 @@ fn export_table(out: &mut Scripts, table: &Table) {
     let file = out.file(stem);
     let purpose = format!("Writes the rows of {name} to {file} before the table is dropped.");
     let abl = abl::export(&purpose, name, &file, name.text());
-    out.push(name, &["export", name.text()], abl);
+    let script = out.push(name, &["export", name.text()], abl);
+    if offline {
+        out.again.push(script);
+    }
 }
 
 /// Whether a copy keeps less than the old field holds.
@@ -226,7 +242,8 @@ fn exports(out: &mut Scripts, plan: &TablePlan<'_>, offline: bool) {
             "Writes {table}.{name} with the key of each row to {file} before its data is lost."
         );
         let abl = abl::export(&purpose, table, &file, values.trim());
-        out.push(table, &["export", table.text(), name.text()], abl);
+        let script = out.push(table, &["export", table.text(), name.text()], abl);
+        out.again.push(script);
     }
 }
 

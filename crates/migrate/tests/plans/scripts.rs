@@ -173,7 +173,7 @@ fn an_export_takes_the_dump_name_only_when_it_is_a_plain_file_name() {
     let migration = planned(&from, "", &[]);
     for (name, _, file) in cases {
         let abl = script(&migration, &format!("export-{}", name.to_lowercase()));
-        let line = format!("OUTPUT STREAM sOut TO VALUE(\"{file}\").");
+        let line = format!("cFile = \"{file}\".");
         assert!(abl.contains(&line), "{name}: {abl}");
     }
 }
@@ -192,7 +192,7 @@ fn an_export_of_a_field_is_keyed_by_the_primary_index_in_a_plain_file() {
     let to = from.replace(&field("T", "a_b$c", CHARACTER, 30, ""), "");
     let migration = planned(&from, &to, &[]);
     let abl = script(&migration, "export-t-a-b-c");
-    assert!(abl.contains("TO VALUE(\"T-a_b_c.d\")."), "{abl}");
+    assert!(abl.contains("cFile = \"T-a_b_c.d\"."), "{abl}");
     assert!(abl.contains("EXPORT STREAM sOut T.Id T.a_b$c."), "{abl}");
 }
 

@@ -43,7 +43,7 @@ A migration is a list of steps in one order. Simulate, Apply, the exported files
 4. The trigger section.
 5. The post-deploy section: changes that wait for the new programs, such as drops and fields that become mandatory.
 6. The index builds, with `proutil idxactivate`.
-7. The copies again, after the clients stop, for the rows that changed since the first copy.
+7. The copies and the exports again, after the clients stop, for the rows that changed since the first run. An export runs again when the offline section drops the data that it writes. The new file takes the place of the first one only when it ends.
 8. The offline section: changes that need the database alone.
 9. The area moves, with `proutil tablemove` or `proutil idxmove`.
 10. The scripts on the new schema.
@@ -66,7 +66,7 @@ The app writes an ABL program for the data work of a change:
 - A new field that must have a value on the rows that are there.
 - A field that becomes mandatory.
 - A new unique index: a check that lists the duplicates first.
-- A dropped field or table: an export of its data.
+- A dropped field or table: an export of its data. When the offline section drops it, the export runs again after the clients stop, so that a value written in between is in the file.
 - A changed data type or extent: a copy to a new field, then the old field goes and the new one takes its name. The copy stops at the first value that does not convert and prints it. It runs again after the clients stop, and writes only the rows that changed since. A copy that keeps less than the old field holds, such as a smaller extent, a decimal that becomes an integer or a date-time that becomes a date, is a **Data loss** risk, and an export of the old values runs first.
 - A narrower format or width: a check that lists the values that do not fit.
 
