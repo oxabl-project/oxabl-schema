@@ -71,8 +71,8 @@ fn no_two_fields_get_one_position_or_one_order() {
     let file = [TABLE, &field("Fresh", 2, 10), &field("Keep", 3, 20)].concat();
     let text = added(&old, &file);
     assert_eq!(numbers(&text, "Extra"), (3, 20), "{text}");
-    assert_eq!(numbers(&text, "Fresh"), (4, 10), "{text}");
-    assert_eq!(numbers(&text, "Keep"), (2, 11), "{text}");
+    assert_eq!(numbers(&text, "Fresh"), (4, 11), "{text}");
+    assert_eq!(numbers(&text, "Keep"), (2, 10), "{text}");
     assert_eq!(added(&text, &file), text, "a second import changes nothing");
 }
 

@@ -66,29 +66,39 @@ fn free(taken: &mut BTreeSet<u32>, wanted: u32) -> u32 {
 
 /// The fields of `old` with those that the text gives, where no two have one position or one
 /// order: `OpenEdge` gives the second one another number, and then a database that took the
-/// change differs from its version. A field of both keeps its position, and a field that only
-/// `old` has keeps both numbers.
+/// change differs from its version. A field that `old` has keeps its position, and its order when
+/// the text gives it one that a field that stays has. A new field takes what is left.
 fn merge_fields(old: &[Field], new: &[Field]) -> Vec<Field> {
+    let held: BTreeMap<&str, &Field> = (old.iter())
+        .map(|field| (field.name.as_str(), field))
+        .collect();
     let given: BTreeSet<&str> = new.iter().map(|field| field.name.as_str()).collect();
-    let mut positions: BTreeSet<u32> = old.iter().filter_map(|field| field.position).collect();
-    let mut orders: BTreeSet<u32> = (old.iter())
+    let stays: BTreeSet<u32> = (old.iter())
         .filter(|field| !given.contains(field.name.as_str()))
         .filter_map(|field| field.order)
         .collect();
-    let mut numbered = Vec::with_capacity(new.len());
-    for field in new {
-        let mut field = field.clone();
-        let held = old.iter().find(|held| held.name == field.name);
-        let position = held.and_then(|held| held.position);
+    let clashes = |field: &Field| field.order.is_some_and(|order| stays.contains(&order));
+    let rank = |field: &Field| match held.contains_key(field.name.as_str()) {
+        true if clashes(field) => 0,
+        true => 1,
+        false => 2,
+    };
+    let mut positions: BTreeSet<u32> = old.iter().filter_map(|field| field.position).collect();
+    let mut orders = stays.clone();
+    let mut numbered = new.to_vec();
+    let mut turns: Vec<&mut Field> = numbered.iter_mut().collect();
+    turns.sort_by_key(|field| rank(field));
+    for field in turns {
+        let own = held.get(field.name.as_str());
+        let position = own.and_then(|own| own.position);
         field.position =
             position.or_else(|| field.position.map(|wanted| free(&mut positions, wanted)));
-        let order = held.and_then(|held| held.order);
+        let order = own.and_then(|own| own.order);
         let wanted = match field.order {
             Some(wanted) if orders.contains(&wanted) => order.or(Some(wanted)),
             wanted => wanted.or(order),
         };
         field.order = wanted.map(|wanted| free(&mut orders, wanted));
-        numbered.push(field);
     }
     merged(old, &numbered, |field| field.name.as_str().to_owned())
 }
