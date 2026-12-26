@@ -181,6 +181,7 @@ fn a_delta_file_applies_over_the_draft() {
         &client,
         Command::ImportDf {
             path: "delta.df".into(),
+            mode: oxabl_schema_api::ImportMode::Ask,
         },
     );
     let table = Command::Table {
@@ -367,6 +368,7 @@ fn an_undone_import_does_not_name_its_file_in_the_next_version() {
         &client,
         Command::ImportDf {
             path: "other.df".into(),
+            mode: oxabl_schema_api::ImportMode::Replace,
         },
     );
     call(&client, Command::Undo);
@@ -381,6 +383,7 @@ fn an_undone_import_does_not_name_its_file_in_the_next_version() {
         &client,
         Command::ImportDf {
             path: "other.df".into(),
+            mode: oxabl_schema_api::ImportMode::Replace,
         },
     );
     call(&client, Command::Undo);

@@ -733,6 +733,7 @@ impl Sim {
         self.world.put("again.df", &before);
         let result = self.run(Command::ImportDf {
             path: "again.df".into(),
+            mode: oxabl_schema_api::ImportMode::Ask,
         });
         assert!(result.is_ok(), "import of an export failed: {result:?}");
         assert_eq!(self.draft(), before, "import(export(x)) is not x");

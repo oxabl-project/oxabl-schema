@@ -1,6 +1,6 @@
 use oxabl_schema_api::{
-    Access, Command, Failure, FailureKind, FilterOp, MigrationScript, PageDirection, Reply,
-    RowFilter, RowQuery, SearchQuery, VersionId, VersionRef,
+    Access, Command, Failure, FailureKind, FilterOp, ImportMode, MigrationScript, PageDirection,
+    Reply, RowFilter, RowQuery, SearchQuery, VersionId, VersionRef,
 };
 use oxabl_schema_engine::FIND_LIMIT_MAX;
 use oxabl_schema_link::{FILTER_CHARS_MAX, FILTERS_MAX};
@@ -646,12 +646,29 @@ const EDIT_TOOLS: [Tool; 17] = [
                 "import_df",
                 "Import a .df file",
                 "Replaces the working copy by a full .df file, or applies a delta .df file to it. \
-                 The answer has not_kept when something was not kept.",
+                 A full file that would remove tables or sequences of the working copy fails and \
+                 names them: send mode add or replace to choose. The answer has not_kept when \
+                 something was not kept.",
             ),
-            &[param("path", Kind::Text, "The path of the .df file.")],
+            &[
+                param("path", Kind::Text, "The path of the .df file."),
+                optional(
+                    "mode",
+                    Kind::Text,
+                    "add: put the objects of the file in the working copy and keep the others. \
+                     replace: make the working copy equal to the file.",
+                ),
+            ],
             |args| {
+                let mode = match args.optional_text("mode")?.as_deref() {
+                    None => ImportMode::Ask,
+                    Some("add") => ImportMode::Add,
+                    Some("replace") => ImportMode::Replace,
+                    Some(_) => return Err("mode is add or replace.".into()),
+                };
                 Ok(Command::ImportDf {
                     path: args.text("path")?,
+                    mode,
                 })
             },
         ),
@@ -1375,6 +1392,9 @@ fn hint(tool: &str, failure: &Failure) -> Option<&'static str> {
             Some("Use connections to see the saved names, then connect.")
         }
         ("edit_schema", _) => Some("No edit was applied."),
+        ("import_df", FailureKind::Removes) => {
+            Some("Nothing was imported. Ask the person, then send mode add or replace.")
+        }
         ("apply_migration", FailureKind::Refused)
             if message.contains("scripts that the app did not write") =>
         {

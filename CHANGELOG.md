@@ -40,6 +40,7 @@
 - **A search in the word index of an array field** names the element and shows its text, not `?`.
 - Simulate shows what each script printed, and writes test rows that suit the new type of a field.
 - Compare names a change of `CATEGORY`, `CAN-READ` or `CAN-WRITE`, which a database does not store, above the list. Before, a table changed in a commit and Compare showed nothing.
+- **A `.df` file that would remove tables or sequences of the working copy asks first.** The window offers **Add** and **Replace**, `import` takes `--add` and `--replace`, and the `import_df` tool of the MCP server takes `mode`. Before, a file with only `ADD TABLE` replaced the whole working copy with no question.
 
 ## 0.1.1
 

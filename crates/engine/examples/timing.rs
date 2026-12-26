@@ -159,6 +159,7 @@ fn texts(engine: &mut Engine) {
     };
     let import = Command::ImportDf {
         path: "big.df".into(),
+        mode: oxabl_schema_api::ImportMode::Ask,
     };
     for (name, (median, slowest)) in [
         ("add a field", slowest(engine, |round| vec![add(round, 1)])),

@@ -157,7 +157,11 @@ fn an_export_in_another_code_page_counts_its_own_bytes() {
     let tail = String::from_utf8(bytes[at..].to_vec()).must();
     let count: usize = tail.lines().last().must().trim().parse().must();
     assert_eq!(count, at + 2, "the count is not that of the bytes");
-    app.call(Command::ImportDf { path: text(&out) }).must();
+    app.call(Command::ImportDf {
+        path: text(&out),
+        mode: oxabl_schema_api::ImportMode::Ask,
+    })
+    .must();
     let Reply::Project(Some(project)) = app.call(Command::Project).must() else {
         panic!("no project")
     };

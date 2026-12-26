@@ -210,7 +210,7 @@ impl SchemaSide {
             Command::DiscardChange { object, renames } => {
                 self.discard_change(object, renames, events)
             }
-            Command::ImportDf { path } => self.import_df(path, events),
+            Command::ImportDf { path, mode } => self.import_df(path, *mode, events),
             Command::ImportDatabase => self.import_database(events),
             Command::ExportDf { version, path } => self.export_df(version, path),
             Command::ExportReport {

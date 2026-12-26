@@ -64,7 +64,13 @@ fn create(client: &Client, df: Option<&str>) -> Project {
 }
 
 fn import(client: &Client, path: &str) -> Project {
-    match call(client, Command::ImportDf { path: path.into() }) {
+    match call(
+        client,
+        Command::ImportDf {
+            path: path.into(),
+            mode: oxabl_schema_api::ImportMode::Replace,
+        },
+    ) {
         Reply::Project(Some(project)) => project,
         other => panic!("no project: {other:?}"),
     }

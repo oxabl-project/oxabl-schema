@@ -225,7 +225,7 @@ fn visit_version(version: &mut VersionRef, visit: Visit<'_>) -> Result<(), Strin
 
 fn visit_paths(command: &mut Command, visit: Visit<'_>) -> Result<(), String> {
     match command {
-        Command::ImportDf { path } => visit(path, Use::ReadDf),
+        Command::ImportDf { path, .. } => visit(path, Use::ReadDf),
         Command::OpenProject { path } => visit(path, Use::OpenProject),
         Command::CreateProject { path, df } => {
             visit(path, Use::Write(PROJECT))?;

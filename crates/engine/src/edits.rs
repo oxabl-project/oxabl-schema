@@ -1,6 +1,8 @@
 use oxabl_schema::{DfEdit, ObjectRef};
-use oxabl_schema_api::{Edit, Event, Failure, FailureKind, ObjectKind, ObjectName, Origin, Reply};
-use oxabl_schema_image::{Image, not_kept_sentence};
+use oxabl_schema_api::{
+    Edit, Event, Failure, FailureKind, ImportMode, ObjectKind, ObjectName, Origin, Reply,
+};
+use oxabl_schema_image::{Image, ObjectKey, not_kept_sentence};
 
 use crate::codepage::Decoded;
 use crate::schema::{Answer, Miss, SchemaSide};
@@ -28,6 +30,54 @@ pub fn read_as(image: Image, file: &Decoded) -> Image {
         Some(_) => image,
         None => image.with_codepage(Some(file.codepage.clone())),
     }
+}
+
+/// The most names that the refusal of an import lists.
+const REMOVED_NAMES_MAX: usize = 3;
+
+/// Fails when `image` lacks an object of `draft`, and names what would go.
+fn refuse_removal(draft: &Image, image: &Image) -> Result<(), Failure> {
+    let mut gone: Vec<&ObjectKey> = (draft.objects().map(|object| object.key()))
+        .filter(|key| image.object(key).is_none())
+        .collect();
+    gone.sort_by_key(|key| !key.is_table());
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let tables = gone.iter().filter(|key| key.is_table()).count();
+    let sequences = gone.len() - tables;
+    let shown = |key: &ObjectKey| match key {
+        ObjectKey::Table(name) => draft
+            .table(name)
+            .map_or_else(|| name.clone(), |table| table.display_name),
+        ObjectKey::Sequence(name) => name.clone(),
+    };
+    let mut names: Vec<String> = gone
+        .iter()
+        .take(REMOVED_NAMES_MAX)
+        .map(|key| shown(key))
+        .collect();
+    if gone.len() > REMOVED_NAMES_MAX {
+        names.push(format!("{} more", gone.len() - REMOVED_NAMES_MAX));
+    }
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let what = match (tables, sequences) {
+        (_, 0) => count(tables, "table", "tables"),
+        (0, _) => count(sequences, "sequence", "sequences"),
+        _ => format!(
+            "{} and {}",
+            count(tables, "table", "tables"),
+            count(sequences, "sequence", "sequences")
+        ),
+    };
+    Err(Failure::new(
+        FailureKind::Removes,
+        format!(
+            "The file would remove {what} from the working copy: {}.",
+            names.join(", ")
+        ),
+    ))
 }
 
 /// Says that an import gives the working copy another code page.
@@ -194,7 +244,7 @@ impl SchemaSide {
         Ok(Reply::Done)
     }
 
-    pub fn import_df(&mut self, path: &str, events: &mut Vec<Event>) -> Answer {
+    pub fn import_df(&mut self, path: &str, mode: ImportMode, events: &mut Vec<Event>) -> Answer {
         let draft = self.work()?.draft.clone();
         let file = self.read_file(path)?;
         let text = &file.text;
@@ -203,7 +253,7 @@ impl SchemaSide {
                 .map_err(|error| invalid(error.to_string()))
         };
         let alone = read(&Image::default())?;
-        let delta = alone.is_delta;
+        let delta = alone.is_delta || mode == ImportMode::Add;
         let loaded = if delta { read(&draft)? } else { alone };
         if let Some(problem) = loaded.problems.into_iter().next() {
             return Err(invalid(format!("The file has an error: {problem}")).into());
@@ -215,6 +265,9 @@ impl SchemaSide {
             Some(own) if !named => loaded.image.with_codepage(Some(own)),
             _ => read_as(loaded.image, &file),
         };
+        if !delta && mode == ImportMode::Ask {
+            refuse_removal(&draft, &image)?;
+        }
         let moved = moved_codepage(&draft, &image);
         let note = std::thread::scope(|scope| {
             let note = scope.spawn(|| not_kept_sentence(&image.not_kept(text)));

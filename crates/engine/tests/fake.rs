@@ -392,6 +392,7 @@ fn case_project(name: &str) -> (Client, String) {
         &client,
         Command::ImportDf {
             path: "to.df".into(),
+            mode: oxabl_schema_api::ImportMode::Ask,
         },
     );
     let commit = Command::Commit {
