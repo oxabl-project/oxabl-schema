@@ -11,7 +11,9 @@ mod common;
 use std::process::Command;
 
 use common::Must;
-use oxabl_schema_api::{Access, Connection, PageDirection, RowQuery, SearchQuery};
+use oxabl_schema_api::{
+    Access, Connection, FilterOp, PageDirection, RowFilter, RowQuery, SearchQuery,
+};
 use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, LinkError};
 
 struct Place {
@@ -153,6 +155,52 @@ fn pages_and_search(link: &mut dyn Link) {
     assert_eq!(visit.rows[0].values[5], None);
 }
 
+/// Whether a page of `Item` with `filters` was read one by one, and its `ItemNum` values.
+fn filtered_items(link: &mut dyn Link, filters: &[(&str, FilterOp, &str)]) -> (bool, Vec<String>) {
+    let query = RowQuery {
+        table: "Item".into(),
+        fields: vec!["ItemNum".into()],
+        filters: filters
+            .iter()
+            .map(|(field, op, value)| RowFilter {
+                field: (*field).into(),
+                op: *op,
+                value: Some((*value).into()),
+            })
+            .collect(),
+        limit: 50,
+        ..RowQuery::default()
+    };
+    let page = link.rows(&query, &Cancel::default()).must("a page");
+    let numbers = page.rows.iter().filter_map(|row| row.values[0].clone());
+    (page.scan, numbers.collect())
+}
+
+/// An index brackets a filter only when it leads the index. A page that has a filter that no
+/// index answers is read one by one, under the limits of a scan, whatever else an index answers.
+fn filters_with_an_index_and_without(link: &mut dyn Link) {
+    use FilterOp::{Begins, Contains, Greater};
+    let mut found = |filters: &[(&str, FilterOp, &str)]| filtered_items(link, filters);
+    let (scan, numbers) = found(&[("ItemNum", Greater, "100")]);
+    assert!(!scan && numbers.len() == 20, "{scan} {numbers:?}");
+    let (scan, numbers) = found(&[("ItemNum", Greater, "100"), ("Price", Greater, "28")]);
+    assert!(scan, "a filter that no index answers is tested row by row");
+    assert_eq!(
+        numbers.first().map(String::as_str),
+        Some("113"),
+        "{numbers:?}"
+    );
+    assert_eq!(numbers.len(), 8);
+    let (scan, numbers) = found(&[("Price", Greater, "28")]);
+    assert!(scan && numbers.len() == 8, "{scan} {numbers:?}");
+    let (scan, numbers) = found(&[("Note", Contains, "red")]);
+    assert!(!scan && numbers.len() == 12, "{scan} {numbers:?}");
+    let (scan, numbers) = found(&[("Note", Contains, "red"), ("Price", Greater, "20")]);
+    assert!(scan && numbers.len() == 4, "{scan} {numbers:?}");
+    let (scan, numbers) = found(&[("Name", Begins, "Item 11")]);
+    assert!(!scan && numbers.len() == 10, "{scan} {numbers:?}");
+}
+
 fn migration_facts(link: &mut dyn Link) {
     let added = "ADD FIELD \"Size\" OF \"Item\" AS character\n  FORMAT \"x(4)\"\n  INITIAL \"M\"\n  POSITION 6\n  ORDER 50\n\n.\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
     link.load(added, &Cancel::default()).must("the load works");
@@ -212,6 +260,7 @@ fn a_scratch_database_takes_a_schema_and_rows() {
     assert!(!broken.passed);
     println!("a broken script: {}", broken.output.trim());
     pages_and_search(link.as_mut());
+    filters_with_an_index_and_without(link.as_mut());
     migration_facts(link.as_mut());
     let measured = link.measure(&Cancel::default()).unwrap();
     assert!(measured.areas.iter().any(|area| area.name == "Schema Area"));

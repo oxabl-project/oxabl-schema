@@ -7,6 +7,7 @@ DEFINE TEMP-TABLE ttFilter NO-UNDO
     FIELD dNum  AS DECIMAL
     FIELD tDate AS DATE
     FIELD lBool AS LOGICAL
+    FIELD lWhere AS LOGICAL
     INDEX ixSeq IS UNIQUE PRIMARY iSeq.
 
 DEFINE VARIABLE giFiltersMax AS INTEGER NO-UNDO INITIAL 8.
@@ -290,6 +291,23 @@ FUNCTION wordIndexed RETURNS LOGICAL (INPUT phBuf AS HANDLE, INPUT pcField AS CH
     RETURN FALSE.
 END FUNCTION.
 
+/* Whether a field leads an active index of phBuf that is not a word index: the
+   index pcIndex when there is one, else any. */
+FUNCTION leadsIndex RETURNS LOGICAL (INPUT phBuf AS HANDLE, INPUT pcField AS CHARACTER,
+                                     INPUT pcIndex AS CHARACTER):
+    DEFINE VARIABLE cInfo AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE i     AS INTEGER   NO-UNDO.
+
+    DO i = 1 TO 1000:
+        cInfo = phBuf:INDEX-INFORMATION(i).
+        IF cInfo = ? THEN RETURN FALSE.
+        IF ENTRY(4, cInfo) = "1" THEN NEXT.
+        IF pcIndex <> "" AND ENTRY(1, cInfo) <> pcIndex THEN NEXT.
+        IF ENTRY(5, cInfo) = pcField AND indexActive(phBuf, ENTRY(1, cInfo)) THEN RETURN TRUE.
+    END.
+    RETURN FALSE.
+END FUNCTION.
+
 /* Puts the value of the current filter in the field of its type; "" or why not. */
 FUNCTION typedValue RETURNS CHARACTER (INPUT pcName AS CHARACTER, INPUT pcText AS CHARACTER):
     DEFINE VARIABLE cType AS CHARACTER NO-UNDO.
@@ -370,15 +388,33 @@ FUNCTION filterLiteral RETURNS CHARACTER ():
     RETURN ?.
 END FUNCTION.
 
-/* The WHERE of the filters, built from names of the buffer and typed values only. */
+/* Marks the filters that an index brackets: the others are tested row by row,
+   under the limits of a scan, because a bracket with a test left in it reads
+   the whole bracket in one step that nothing can stop. */
+PROCEDURE markWhere:
+    DEFINE INPUT PARAMETER phBuf   AS HANDLE    NO-UNDO.
+    DEFINE INPUT PARAMETER pcIndex AS CHARACTER NO-UNDO.
+
+    FOR EACH ttFilter:
+        ttFilter.lWhere = FALSE.
+        IF ttFilter.iExt > 0 THEN NEXT.
+        IF ttFilter.cOp = "contains" THEN
+            ttFilter.lWhere = pcIndex = "" AND searchWords(ttFilter.cText) <> ""
+                              AND wordIndexed(phBuf, ttFilter.hFld:NAME).
+        ELSE
+            ttFilter.lWhere = leadsIndex(phBuf, ttFilter.hFld:NAME, pcIndex).
+    END.
+END PROCEDURE.
+
+/* The WHERE of the filters that an index brackets, built from names of the buffer and typed
+   values only. */
 FUNCTION filterWhere RETURNS CHARACTER (INPUT phBuf AS HANDLE):
     DEFINE VARIABLE cWhere  AS CHARACTER NO-UNDO INITIAL "".
     DEFINE VARIABLE cRef    AS CHARACTER NO-UNDO.
     DEFINE VARIABLE cLit    AS CHARACTER NO-UNDO.
-    DEFINE VARIABLE cWords  AS CHARACTER NO-UNDO.
     DEFINE VARIABLE cClause AS CHARACTER NO-UNDO.
 
-    FOR EACH ttFilter BY ttFilter.iSeq:
+    FOR EACH ttFilter WHERE ttFilter.lWhere BY ttFilter.iSeq:
         cRef = phBuf:NAME + "." + ttFilter.hFld:NAME
              + (IF ttFilter.iExt > 0 THEN "[" + STRING(ttFilter.iExt) + "]" ELSE "").
         cLit = IF ttFilter.cOp = "unknown" THEN "?" ELSE filterLiteral().
@@ -388,19 +424,16 @@ FUNCTION filterWhere RETURNS CHARACTER (INPUT phBuf AS HANDLE):
             WHEN "gt" THEN cClause = cRef + " > " + cLit.
             WHEN "lt" THEN cClause = cRef + " < " + cLit.
             WHEN "begins" THEN cClause = cRef + " BEGINS " + cLit.
-            WHEN "contains" THEN DO:
-                cWords = searchWords(ttFilter.cText).
-                IF ttFilter.iExt = 0 AND cWords <> "" AND wordIndexed(phBuf, ttFilter.hFld:NAME) THEN
-                    cClause = cRef + " CONTAINS " + charExpr(cWords).
-                ELSE cClause = "INDEX(" + cRef + ", " + cLit + ") > 0".
-            END.
+            WHEN "contains" THEN
+                cClause = cRef + " CONTAINS " + charExpr(searchWords(ttFilter.cText)).
         END CASE.
         cWhere = cWhere + (IF cWhere = "" THEN " WHERE " ELSE " AND ") + cClause.
     END.
     RETURN cWhere.
 END FUNCTION.
 
-/* Whether the record in phBuf passes every filter, for a scan. */
+/* Whether the record in phBuf passes every filter that the WHERE of the query
+   leaves out, for a scan. */
 FUNCTION filterHolds RETURNS LOGICAL ():
     DEFINE VARIABLE cValue  AS CHARACTER NO-UNDO.
     DEFINE VARIABLE cHow    AS CHARACTER NO-UNDO.
@@ -408,7 +441,7 @@ FUNCTION filterHolds RETURNS LOGICAL ():
     DEFINE VARIABLE tValue  AS DATE      NO-UNDO.
     DEFINE VARIABLE lPass   AS LOGICAL   NO-UNDO.
 
-    FOR EACH ttFilter BY ttFilter.iSeq:
+    FOR EACH ttFilter WHERE NOT ttFilter.lWhere BY ttFilter.iSeq:
         IF ttFilter.cOp = "unknown" THEN DO:
             IF ttFilter.hFld:BUFFER-VALUE(ttFilter.iExt) <> ? THEN RETURN FALSE.
             NEXT.
@@ -463,8 +496,8 @@ FUNCTION readFilters RETURNS CHARACTER (INPUT phBuf AS HANDLE, INPUT pcLine AS C
     RETURN "".
 END FUNCTION.
 
-/* The query of a page: the filters in its WHERE when an index answers them,
-   else none, and the rows are read one by one (plScan). */
+/* The query of a page: the filters that an index brackets in its WHERE, and the
+   rows read one by one (plScan) for the others. */
 FUNCTION pageQuery RETURNS HANDLE (INPUT phBuf AS HANDLE, INPUT pcIndex AS CHARACTER,
                                    OUTPUT plScan AS LOGICAL, OUTPUT pcWhy AS CHARACTER):
     DEFINE VARIABLE hQuery AS HANDLE    NO-UNDO.
@@ -473,6 +506,8 @@ FUNCTION pageQuery RETURNS HANDLE (INPUT phBuf AS HANDLE, INPUT pcIndex AS CHARA
 
     cOrder = (IF pcIndex = "" THEN "" ELSE " USE-INDEX " + pcIndex) + " INDEXED-REPOSITION".
     IF CAN-FIND(FIRST ttFilter) THEN DO:
+        RUN markWhere(phBuf, pcIndex).
+        plScan = CAN-FIND(FIRST ttFilter WHERE NOT ttFilter.lWhere).
         cWhere = filterWhere(phBuf).
         IF cWhere = ? THEN DO:
             pcWhy = "A value of the filter cannot be read.".
@@ -488,6 +523,9 @@ FUNCTION pageQuery RETURNS HANDLE (INPUT phBuf AS HANDLE, INPUT pcIndex AS CHARA
     END.
     IF cWhere <> "" AND ENTRY(1, hQuery:INDEX-INFORMATION(1)) = "WHOLE-INDEX" THEN DO:
         plScan = TRUE.
+        FOR EACH ttFilter:
+            ttFilter.lWhere = FALSE.
+        END.
         hQuery:QUERY-PREPARE("FOR EACH " + phBuf:NAME + " NO-LOCK" + cOrder).
     END.
     hQuery:QUERY-OPEN().
