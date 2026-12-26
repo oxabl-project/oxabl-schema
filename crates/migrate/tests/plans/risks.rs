@@ -392,6 +392,12 @@ fn a_copy_that_keeps_everything_is_a_caution() {
         (typed("decimal", ""), typed(CHARACTER, "")),
         (typed("date", ""), typed("datetime", "")),
         (typed(CHARACTER, ""), typed(CHARACTER, &extent(2))),
+        (typed(CHARACTER, &extent(1)), typed(CHARACTER, "")),
+        (typed(INTEGER, &extent(3)), typed("decimal", &extent(3))),
+        (
+            typed("decimal", "  DECIMALS 2\n"),
+            typed("decimal", "  DECIMALS 2\n  EXTENT 2\n"),
+        ),
     ];
     for (from, to) in pairs {
         let migration = planned(&from, &to, &[]);

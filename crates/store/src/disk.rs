@@ -13,7 +13,6 @@ const LOCK_RETRY: Duration = Duration::from_millis(50);
 const REOPEN_ATTEMPTS: u32 = 8;
 /// How many names the copy of a damaged file tries beside the project file.
 const ASIDE_NAMES_MAX: u32 = 64;
-const COPY_CHUNK_BYTES: usize = 1024 * 1024;
 
 /// On Windows the open is the lock: other programs may read the file, and may
 /// not write it. A lock of a range would keep a backup from reading it.
@@ -230,14 +229,13 @@ impl FileDisk {
             .permissions();
         copy.set_permissions(permissions)
             .map_err(|error| not_kept(&error))?;
-        let mut at = 0;
-        let mut chunk = vec![0; COPY_CHUNK_BYTES];
-        while at < self.len {
-            let bytes = (self.len - at).min(COPY_CHUNK_BYTES as u64);
-            chunk.truncate(usize::try_from(bytes).unwrap_or(COPY_CHUNK_BYTES));
-            self.read_at(at, &mut chunk)?;
-            copy.write_all(&chunk).map_err(|error| not_kept(&error))?;
-            at += bytes;
+        self.file
+            .seek(SeekFrom::Start(0))
+            .map_err(|error| not_kept(&error))?;
+        let copied = std::io::copy(&mut (&self.file).take(self.len), copy)
+            .map_err(|error| not_kept(&error))?;
+        if copied != self.len {
+            return Err(not_kept(&ErrorKind::UnexpectedEof.into()));
         }
         Ok(())
     }

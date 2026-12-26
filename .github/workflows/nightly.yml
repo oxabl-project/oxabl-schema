@@ -79,11 +79,12 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           bins: cargo-mutants@27.1.0
-      # A mutant that fills the memory must fail by itself and not take the runner down.
+      # A mutant that fills the memory or the disk must fail by itself and not take the runner down.
       - env:
           CRATE: oxabl_schema_${{ matrix.crate }}
         run: |
           ulimit -v 6000000
+          ulimit -f 1000000
           cargo xtask mutants -p "$CRATE" --jobs 2
 
   # 5,000 seeds take about 35 minutes: the engine runs about 0.4 s a seed in release, the store
