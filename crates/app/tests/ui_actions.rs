@@ -547,3 +547,26 @@ fn the_details_follow_a_field_that_is_renamed(cx: &mut TestAppContext) {
         table.is_some_and(|t| t.fields.iter().all(|f| f.name != "Nation"))
     });
 }
+
+#[gpui_kit::test]
+fn the_diagram_shows_the_table_that_schema_picked_last(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    ui.go(cx, "diagram");
+    ui.wait(cx, "the neighbours of Customer", |window, _| {
+        let status = window
+            .try_find("diagram-status")
+            .and_then(|e| e.label().map(str::to_string));
+        status.is_some_and(|s| s.starts_with("Customer with"))
+    });
+    ui.go(cx, "schema");
+    click_label(&ui, cx, "Employee");
+    ui.settle(cx);
+    ui.go(cx, "diagram");
+    ui.wait(cx, "the neighbours of Employee", |window, _| {
+        let status = window
+            .try_find("diagram-status")
+            .and_then(|e| e.label().map(str::to_string));
+        status.is_some_and(|s| s.starts_with("Employee with"))
+    });
+}
