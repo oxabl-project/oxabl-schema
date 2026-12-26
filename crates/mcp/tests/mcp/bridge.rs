@@ -224,8 +224,8 @@ fn answer_challenge(stream: &mut TcpStream, request: &Captured, port: u16, hones
     let proof = token::proof(TOKEN, port, request.body.trim())
         .filter(|_| honest)
         .unwrap_or_else(|| "0".repeat(64));
-    // The proof comes in two parts, as a network can deliver it.
-    let (first, rest) = proof.split_at(20);
+    // The last characters of the proof come later, as a network can deliver them.
+    let (first, rest) = proof.split_at(60);
     let text = format!("HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n{first}");
     stream.write_all(text.as_bytes()).ok();
     std::thread::sleep(Duration::from_millis(20));

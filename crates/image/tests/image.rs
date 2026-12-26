@@ -512,6 +512,10 @@ fn a_whole_schema_with_a_directive_that_no_load_reads_is_no_delta() {
             false,
         ),
         ("ADD FIELD \"a\" OF \"T\" AS integer\n", true),
+        (
+            "ADD TABLE \"T\"\n\nADD FIELD \"a\" OF \"U\" AS integer\n",
+            true,
+        ),
         ("DROP TABLE \"T\"\n", true),
         ("RENAME TABLE \"T\" TO \"U\"\n", true),
         ("UPDATE TABLE \"T\"\n  LABEL \"x\"\n", true),
