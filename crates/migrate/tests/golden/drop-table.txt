@@ -10,8 +10,9 @@ From the newest version to the working copy.
 1. Back up the database.
 2. Run `before/01-export-note.p`.
 3. Deploy the new programs.
-4. Load `3-post-deploy.df` with the Data Dictionary.
-5. Recompile the programs.
+4. Run `before/01-export-note.p` again. It writes the rows as they are now, and replaces the file of the first run only when it ends.
+5. Load `3-post-deploy.df` with the Data Dictionary.
+6. Recompile the programs.
 
 `up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
 
@@ -57,6 +58,13 @@ From the newest version to the working copy.
   "steps": [
     {
       "name": "Run export-note",
+      "action": {
+        "action": "script",
+        "name": "export-note"
+      }
+    },
+    {
+      "name": "Run export-note again",
       "action": {
         "action": "script",
         "name": "export-note"

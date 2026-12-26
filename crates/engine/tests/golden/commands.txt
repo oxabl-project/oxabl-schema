@@ -834,6 +834,12 @@ Migration {
             },
         },
         MigrationStep {
+            name: "Run export-vacation again",
+            action: Script {
+                name: "export-vacation",
+            },
+        },
+        MigrationStep {
             name: "Load the post-deploy section",
             action: Load {
                 section: PostDeploy,
@@ -852,7 +858,7 @@ Migration {
             },
         },
     ],
-    digest: "f11e6ab7ca65e60b512850e67b3e1e665c035bc59ca3d2c67e41d69b5093b96a",
+    digest: "12c516c408066e21aecb5c94cf25045c3a32d243e724835ee1325468919512dc",
 }
 --- files of version 2 ---
 === out/two/README.md ===
@@ -1096,11 +1102,12 @@ From the newest version to the working copy.
 4. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
 5. Run `during/01-fill-item-itemname.p`.
 6. Deploy the new programs.
-7. Load `3-post-deploy.df` with the Data Dictionary.
-8. Stop the clients.
-9. Run `before/02-export-order-terms.p` again. It writes the rows as they are now, and replaces the file of the first run only when it ends.
-10. Load `4-offline.df` with the Data Dictionary.
-11. Recompile the programs.
+7. Run `before/01-export-vacation.p` again. It writes the rows as they are now, and replaces the file of the first run only when it ends.
+8. Load `3-post-deploy.df` with the Data Dictionary.
+9. Stop the clients.
+10. Run `before/02-export-order-terms.p` again. It writes the rows as they are now, and replaces the file of the first run only when it ends.
+11. Load `4-offline.df` with the Data Dictionary.
+12. Recompile the programs.
 
 `up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
 
@@ -1239,6 +1246,13 @@ From the newest version to the working copy.
       "action": {
         "action": "script",
         "name": "fill-item-itemname"
+      }
+    },
+    {
+      "name": "Run export-vacation again",
+      "action": {
+        "action": "script",
+        "name": "export-vacation"
       }
     },
     {

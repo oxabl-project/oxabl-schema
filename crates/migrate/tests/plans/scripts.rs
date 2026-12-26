@@ -294,6 +294,40 @@ fn a_copy_runs_again_as_the_first_step_after_the_clients_stop() {
     assert_eq!(readme.matches("Stop the clients.").count(), 1, "{readme}");
 }
 
+/// A table that the post-deploy section drops has its export run again as the last step before
+/// that load, with the clients still running.
+#[test]
+fn the_export_of_a_table_that_is_dropped_online_runs_again_before_the_post_deploy_load() {
+    let from = [
+        table("Gone", ""),
+        field("Gone", "f", CHARACTER, 10, ""),
+        table("T", ""),
+        field("T", "f", CHARACTER, 10, ""),
+    ]
+    .concat();
+    let to = [table("T", ""), field("T", "f", CHARACTER, 10, "")].concat();
+    let migration = planned(&from, &to, &[]);
+    let names: Vec<&str> = migration.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Run export-gone",
+            "Run export-gone again",
+            "Load the post-deploy section"
+        ]
+    );
+    let readme = &bundle(&migration)[0].text;
+    let at = |text: &str| {
+        readme
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {readme}"))
+    };
+    assert!(at("Run `before/01-export-gone.p`.") < at("Deploy the new programs."));
+    assert!(at("Deploy the new programs.") < at("Run `before/01-export-gone.p` again."));
+    assert!(at("again.") < at("Load `3-post-deploy.df`"));
+    assert!(!readme.contains("Stop the clients"), "{readme}");
+}
+
 #[test]
 fn a_plan_with_no_copy_has_no_second_run() {
     let build = |extra: &str| [table("T", ""), field("T", "f", CHARACTER, 10, extra)].concat();

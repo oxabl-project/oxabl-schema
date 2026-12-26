@@ -287,7 +287,19 @@ fn rank_of(migration: &Migration, step: &MigrationStep) -> u8 {
             .map(|s| s.phase)
     };
     match &step.action {
-        StepAction::Script { .. } if step.name.ends_with(" again") => 6,
+        StepAction::Script { .. } if step.name.ends_with(" again") => {
+            let at = migration.steps.iter().position(|s| std::ptr::eq(s, step));
+            let post = |s: &MigrationStep| {
+                matches!(
+                    &s.action,
+                    StepAction::Load {
+                        section: PostDeploy
+                    }
+                )
+            };
+            let before_post = at.is_some_and(|at| migration.steps[at..].iter().any(post));
+            if before_post { 3 } else { 6 }
+        }
         StepAction::Script { name } => match phase(name) {
             Some(ScriptPhase::Before) => 0,
             Some(ScriptPhase::During) => 2,

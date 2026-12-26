@@ -2,7 +2,7 @@ use oxabl_schema_api::{
     MigrationScript, MigrationSection, MigrationStep, ScriptPhase, SectionKind, StepAction,
 };
 
-use crate::script::is_copy;
+use crate::script::{Repeats, is_copy};
 use crate::storage::Move;
 use crate::table::TablePlan;
 
@@ -27,8 +27,7 @@ struct Steps<'m> {
     list: Vec<MigrationStep>,
     sections: &'m [MigrationSection],
     scripts: &'m [MigrationScript],
-    /// The exports that run again with the copies.
-    exports: &'m [String],
+    exports: &'m Repeats,
 }
 
 impl Steps<'_> {
@@ -57,9 +56,28 @@ impl Steps<'_> {
         let exports = scripts
             .iter()
             .filter(|script| script.phase == ScriptPhase::Before)
-            .filter(|script| self.exports.contains(&script.name));
+            .filter(|script| self.exports.offline.contains(&script.name));
         let again: Vec<&str> = copies.chain(exports).map(|s| s.name.as_str()).collect();
         for name in again {
+            self.push(
+                format!("Run {name} again"),
+                StepAction::Script {
+                    name: name.to_string(),
+                },
+            );
+        }
+    }
+
+    /// The exports of the tables that the post-deploy section drops, run again as the last step
+    /// before it loads.
+    fn exports_again(&mut self) {
+        let scripts = self.scripts;
+        let names = scripts
+            .iter()
+            .filter(|script| script.phase == ScriptPhase::Before)
+            .filter(|script| self.exports.post.contains(&script.name))
+            .map(|script| script.name.as_str());
+        for name in names.collect::<Vec<_>>() {
             self.push(
                 format!("Run {name} again"),
                 StepAction::Script {
@@ -83,12 +101,12 @@ impl Steps<'_> {
 }
 
 /// Every step of a migration in the order that it runs: the scripts on the
-/// old schema, the pre-deploy section, the copies and fills, the trigger and
-/// post-deploy sections, the index builds, the copies and exports again, the offline
-/// section, the area moves, and the scripts on the new schema.
+/// old schema, the pre-deploy section, the copies and fills, the trigger section, the exports
+/// again of the tables that the post-deploy section drops, the post-deploy section, the index
+/// builds, the copies and exports again, the offline section, the area moves, and the scripts on the new schema.
 pub(crate) fn steps(
     sections: &[MigrationSection],
-    (scripts, exports): (&[MigrationScript], &[String]),
+    (scripts, exports): (&[MigrationScript], &Repeats),
     plans: Option<&[TablePlan<'_>]>,
     moves: &[Move],
 ) -> Vec<MigrationStep> {
@@ -102,6 +120,9 @@ pub(crate) fn steps(
     steps.load(SectionKind::PreDeploy);
     steps.scripts(ScriptPhase::During);
     steps.load(SectionKind::Trigger);
+    if sections.iter().any(|s| s.kind == SectionKind::PostDeploy) {
+        steps.exports_again();
+    }
     steps.load(SectionKind::PostDeploy);
     for plan in plans.unwrap_or_default() {
         let table = &plan.from.display_name;

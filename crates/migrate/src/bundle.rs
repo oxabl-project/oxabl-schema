@@ -148,14 +148,22 @@ fn readme(migration: &Migration, scripts: &[BundleFile]) -> String {
     let mut deployed = false;
     let mut stopped = false;
     let mut ran = BTreeSet::new();
-    for step in &migration.steps {
+    for (at, step) in migration.steps.iter().enumerate() {
         let again =
             matches!(&step.action, StepAction::Script { name } if !ran.insert(name.as_str()));
         if !deployed && (again || after_deploy(step, &migration.scripts)) {
             steps.push("Deploy the new programs.".to_string());
             deployed = true;
         }
-        if again && !stopped {
+        let online = migration.steps[at..].iter().any(|later| {
+            matches!(
+                &later.action,
+                StepAction::Load {
+                    section: SectionKind::PostDeploy
+                }
+            )
+        });
+        if again && !stopped && !online {
             steps.push("Stop the clients.".to_string());
             stopped = true;
         }

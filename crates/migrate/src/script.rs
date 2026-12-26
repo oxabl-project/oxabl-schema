@@ -34,8 +34,17 @@ struct Scripts {
     phase: ScriptPhase,
     /// The tables that a script reads or writes and that have tenants.
     tenants: BTreeSet<String>,
-    /// The exports of data that the offline section drops: they run again after the clients stop.
-    again: Vec<String>,
+    /// The exports of data that a section drops: they run again before it loads.
+    again: Repeats,
+}
+
+/// The exports that run again, by the section that drops what they write.
+#[derive(Default)]
+pub(crate) struct Repeats {
+    /// Before the post-deploy section: a table that a staged plan drops.
+    pub post: Vec<String>,
+    /// Before the offline section, after the clients stop.
+    pub offline: Vec<String>,
 }
 
 impl Scripts {
@@ -88,8 +97,8 @@ impl Scripts {
 pub(crate) struct Written {
     pub scripts: Vec<MigrationScript>,
     pub blockers: Vec<String>,
-    /// The scripts that run again after the clients stop, besides the copies.
-    pub again: Vec<String>,
+    /// The exports that run again, besides the copies.
+    pub again: Repeats,
 }
 
 /// The scripts that move and check data around the sections. `staged` says
@@ -108,7 +117,7 @@ pub(crate) fn scripts(
         files: BTreeSet::new(),
         phase: ScriptPhase::Before,
         tenants: BTreeSet::new(),
-        again: Vec::new(),
+        again: Repeats::default(),
     };
     for diff in &compared.diff.tables {
         if diff.change == ObjectChange::Removed {
@@ -192,7 +201,8 @@ fn plain_file_name(text: &str) -> bool {
         && (text.chars()).all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
 }
 
-/// The export of a table that is dropped. `offline` says that the offline section drops it.
+/// The export of a table that is dropped. `offline` says that the offline section drops it, not
+/// the post-deploy section of a staged plan.
 fn export_table(out: &mut Scripts, table: &Table, offline: bool) {
     let Some(name) = Name::new(&table.display_name) else {
         return;
@@ -206,7 +216,9 @@ fn export_table(out: &mut Scripts, table: &Table, offline: bool) {
     let abl = abl::export(&purpose, name, &file, name.text());
     let script = out.push(name, &["export", name.text()], abl);
     if offline {
-        out.again.push(script);
+        out.again.offline.push(script);
+    } else {
+        out.again.post.push(script);
     }
 }
 
@@ -243,7 +255,7 @@ fn exports(out: &mut Scripts, plan: &TablePlan<'_>, offline: bool) {
         );
         let abl = abl::export(&purpose, table, &file, values.trim());
         let script = out.push(table, &["export", table.text(), name.text()], abl);
-        out.again.push(script);
+        out.again.offline.push(script);
     }
 }
 
