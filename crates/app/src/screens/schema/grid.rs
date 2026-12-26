@@ -137,6 +137,10 @@ pub struct FieldGrid {
     named: Option<String>,
     /// Whether the field of the cursor went from the table.
     lost: bool,
+    /// A rename of the field under the cursor that was sent, as old and new name.
+    renaming: Option<(String, String)>,
+    /// Whether the cursor followed its field to a new name, which the screen has yet to hear.
+    followed: bool,
     /// The index in the table of the field on each row, in the order of `ORDER`.
     shown: Rc<[usize]>,
     shown_for: Option<Rc<TableView>>,
@@ -194,6 +198,8 @@ impl FieldGrid {
             follow: None,
             named: None,
             lost: false,
+            renaming: None,
+            followed: false,
             shown: Rc::from(Vec::new()),
             shown_for: None,
             sent: None,
@@ -241,9 +247,18 @@ impl FieldGrid {
 
     /// Keeps the cursor on its field when rows move, and takes it away when the field goes.
     fn relocate(&mut self, table: &TableView) {
-        let Some(name) = self.named.clone() else {
+        let Some(mut name) = self.named.clone() else {
             return;
         };
+        if let Some((old, new)) = self.renaming.take()
+            && old == name
+            && self.row_of(table, &old).is_none()
+            && self.row_of(table, &new).is_some()
+        {
+            self.followed = true;
+            self.named = Some(new.clone());
+            name = new;
+        }
         match self.row_of(table, &name) {
             Some(row) => self.row = row,
             None => self.lost = true,
@@ -263,6 +278,9 @@ impl FieldGrid {
     fn clamp(&mut self, cx: &mut Context<Self>) {
         let table = self.table(cx);
         self.sync(table.as_ref());
+        if std::mem::take(&mut self.followed) {
+            self.moved(cx);
+        }
         let count = table.as_ref().map_or(0, |t| t.fields.len());
         if let Some(table) = &table {
             if let Some(name) = self.follow.take()
@@ -627,6 +645,9 @@ impl FieldGrid {
                 if !edits.is_empty() {
                     let names = targets.iter().map(|view| view.name.clone()).collect();
                     self.sent = Some((names, column, value.trim().to_string()));
+                    if column == Column::Name && self.named.as_deref() == Some(field.as_str()) {
+                        self.renaming = Some((field.clone(), value.trim().to_string()));
+                    }
                 }
                 (column, targets.len(), edits)
             }

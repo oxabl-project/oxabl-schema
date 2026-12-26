@@ -502,3 +502,48 @@ fn alt_left_during_a_cell_edit_keeps_the_typed_text(cx: &mut TestAppContext) {
     let labels: Vec<_> = view.fields.iter().filter_map(|f| f.label.clone()).collect();
     assert!(labels.iter().any(|l| l == "Typed label"), "{labels:?}");
 }
+
+#[gpui_kit::test]
+fn the_details_follow_a_field_that_is_renamed(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    ui.wait(cx, "the cell", |window, _| {
+        window.try_find_by_label("Name Address2").is_some()
+    });
+    let cell = cx
+        .update_window(ui.handle, |_, window, _| {
+            let path = window.find_by_label("Name Address2").path().to_vec();
+            path.last().cloned().unwrap_or_else(|| panic!("an id"))
+        })
+        .unwrap_or_else(|error| panic!("{error}"));
+    ui.act(cx, |window, cx| window.click(cell.clone(), cx));
+    ui.wait(cx, "the details", |window, _| {
+        window.try_find("inspect-description").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        window.click(cell, cx);
+        window.press("ctrl-a", cx);
+        window.input("Nation", cx);
+        window.press("enter", cx);
+    });
+    let session = ui.session.clone();
+    ui.wait(cx, "the new name", move |_, cx| {
+        let session = session.read(cx);
+        let table = session.table.as_ref();
+        table.is_some_and(|t| t.fields.iter().any(|f| f.name == "Nation"))
+    });
+    ui.settle(cx);
+    ui.act(cx, |window, _| {
+        assert!(
+            window.try_find("inspect-description").is_some(),
+            "the details stay"
+        );
+    });
+    let session = ui.session.clone();
+    ui.act(cx, |window, cx| window.press("delete", cx));
+    ui.wait(cx, "the removal of the renamed field", move |_, cx| {
+        let session = session.read(cx);
+        let table = session.table.as_ref();
+        table.is_some_and(|t| t.fields.iter().all(|f| f.name != "Nation"))
+    });
+}
