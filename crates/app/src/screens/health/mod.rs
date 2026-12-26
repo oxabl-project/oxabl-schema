@@ -182,9 +182,12 @@ impl HealthScreen {
             session.send_cancellable(Command::Findings, cx, move |_, answer, cx| {
                 if let Ok(Reply::Findings(list)) = answer {
                     this.update(cx, |screen, cx| {
-                        screen.findings = Rc::new(list);
+                        let first = !screen.findings_read;
                         screen.findings_read = true;
-                        screen.rebuild_items();
+                        if first || *screen.findings != list {
+                            screen.findings = Rc::new(list);
+                            screen.rebuild_items();
+                        }
                         cx.notify();
                     })
                     .ok();

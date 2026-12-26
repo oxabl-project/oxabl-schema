@@ -6,6 +6,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, ElementId, Role, SharedString, WeakEntity, div, list,
@@ -47,7 +48,9 @@ fn object_text(object: &ObjectName) -> String {
 impl HealthScreen {
     pub(super) fn rebuild_items(&mut self) {
         self.items = Rc::new(self.items());
+        let top = self.list.logical_scroll_top();
         self.list.reset(self.items.len());
+        self.list.scroll_to(top);
     }
 
     fn items(&self) -> Vec<Item> {
@@ -301,6 +304,23 @@ fn finding_row(
     finding_body(row, finding, this, cx)
 }
 
+/// The advice of a finding on one line, with the whole text in a tooltip.
+fn advice_line(index: usize, finding: &Finding, cx: &App) -> impl IntoElement + use<> {
+    let look = *Look::global(cx);
+    let advice = SharedString::from(finding.advice.clone());
+    let tip = advice.clone();
+    div()
+        .id(ElementId::NamedInteger(
+            "health-advice".into(),
+            index as u64,
+        ))
+        .text_xs()
+        .text_color(look.c(|p| p.text_muted))
+        .truncate()
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .child(advice)
+}
+
 fn finding_body(
     row: ObservedElement<gpui_kit::Stateful<Div>>,
     (index, finding): (usize, &Finding),
@@ -317,6 +337,7 @@ fn finding_body(
     if finding.measured {
         label.push_str(", measured");
     }
+    label.push_str(&format!(". {}", finding.advice));
     let can_fix = !finding.fix.is_empty() && object.is_some();
     row.role(Role::ListItem)
         .aria_label(SharedString::from(label))
@@ -341,13 +362,7 @@ fn finding_body(
                         )
                         .child(caption(finding.code.clone(), cx)),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(look.c(|p| p.text_muted))
-                        .truncate()
-                        .child(SharedString::from(finding.advice.clone())),
-                ),
+                .child(advice_line(index, finding, cx)),
         )
         .children(object.map(|object| {
             let this = this.clone();
