@@ -144,11 +144,42 @@ fn an_attribute_that_the_file_names_wins() {
 #[test]
 fn a_flag_that_only_the_file_has_is_set() {
     let old = format!("{TABLE}{}", field("A", 2, 10));
-    for flag in ["FROZEN", "HIDDEN", "MULTITENANT YES"] {
+    for flag in [
+        "FROZEN",
+        "HIDDEN",
+        "MULTITENANT YES",
+        "KEEP-DEFAULT-AREA YES",
+    ] {
         let word = flag.split(' ').next().unwrap_or_default();
         let with = format!("ADD TABLE \"T\"\n  {flag}\n\n{}", field("A", 2, 10));
         let more = format!("{TABLE}{}", field("B", 3, 20));
         assert!(added(&old, &with).contains(word), "{flag} of the file");
         assert!(added(&with, &more).contains(word), "{flag} of the image");
     }
+}
+
+#[test]
+fn a_word_index_is_not_made_primary() {
+    let text = field("A", 2, 10)
+        .replace("integer", "character")
+        .replace(">>9", "x(8)");
+    let words = index("Words", "A", "  WORD\n");
+    let file = [TABLE, &text, &words, &index("Plain", "A", "")].concat();
+    let new = text
+        .replace("\"A\"", "\"B\"")
+        .replace("POSITION 2", "POSITION 3");
+    let text = added(&[TABLE, &new].concat(), &file);
+    assert_eq!(primary(&text), ["Plain"], "{text}");
+}
+
+/// Only a table that the text adds is merged: a change of a table does what it says.
+#[test]
+fn a_change_of_a_table_still_drops_its_field() {
+    let old = [TABLE, &field("A", 2, 10), &field("B", 3, 20)].concat();
+    let change = "UPDATE TABLE \"T\"\n  LABEL \"New\"\n\nDROP FIELD \"B\" OF \"T\"\n";
+    let text = added(&old, change);
+    assert!(
+        text.contains("LABEL \"New\"") && !text.contains("\"B\""),
+        "{text}"
+    );
 }

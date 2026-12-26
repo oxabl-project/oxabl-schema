@@ -9,6 +9,13 @@ crates/image/src/lib.rs: replace > with >= in Image::from_objects
 crates/image/src/kept.rs: replace > with == in not_kept
 crates/image/src/kept.rs: replace > with >= in not_kept
 
+# image: an import refuses a text with a problem, so what is merged for one is never used, and no
+# known merge of two tables that load gives one that does not. The search for a free number does
+# not end with its test turned round.
+crates/image/src/add.rs: replace || with && in Image::add_df
+crates/image/src/add.rs: replace loads_clean -> bool with true
+crates/image/src/add.rs: delete ! in free
+
 # image: the line scan only decides whether an object is printed again; a wrong answer
 # costs time, and the printing again gives the same text.
 crates/image/src/canonical.rs: replace plain -> bool with false

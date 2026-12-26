@@ -21,7 +21,7 @@ fn added_tables(text: &str) -> BTreeMap<String, bool> {
                         .or_insert(false);
                 }
             }
-            ObjectKind::Index if matches!(directive.verb, Verb::Add | Verb::Update) => {
+            ObjectKind::Index => {
                 let named = directive.names.first().copied().unwrap_or_default();
                 let words = (directive.tokens.start..named)
                     .chain(directive.attributes.iter().map(|attribute| attribute.name));
