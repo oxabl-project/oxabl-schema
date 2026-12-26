@@ -483,3 +483,17 @@ crates/mcp/src/bridge.rs: replace post -> std::io::Result<(u16, Vec<u8>)> with O
 crates/mcp/src/bridge.rs: replace post -> std::io::Result<(u16, Vec<u8>)> with Ok((1, vec![]))
 crates/mcp/src/bridge.rs: replace post -> std::io::Result<(u16, Vec<u8>)> with Ok((1, vec![0]))
 crates/mcp/src/bridge.rs: replace post -> std::io::Result<(u16, Vec<u8>)> with Ok((1, vec![1]))
+
+# image: speed only. A text that is not read over a part of the image is read over all of it, with the same answer.
+crates/image/src/part.rs: replace * with +
+crates/image/src/part.rs: replace * with /
+crates/image/src/part.rs: replace Image::apply_to_part -> Option<Loaded> with None
+crates/image/src/part.rs: replace > with == in Image::apply_to_part
+crates/image/src/part.rs: replace > with < in Image::apply_to_part
+crates/image/src/part.rs: replace > with >= in Image::apply_to_part
+crates/image/src/part.rs: replace == with != in Image::apply_to_part
+crates/image/src/part.rs: delete ! in Image::apply_to_part
+crates/image/src/part.rs: replace <= with > in Image::apply_to_part
+crates/image/src/part.rs: replace Image::named_in -> impl Iterator<Item =(ObjectKey, std::sync::Arc<crate::Object>)> with ::std::iter::empty()
+crates/image/src/part.rs: replace || with && in Image::named_in
+crates/image/src/part.rs: replace == with != in Image::named_in
