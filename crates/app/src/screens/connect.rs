@@ -71,6 +71,8 @@ pub struct ConnectForm {
     editing: Option<String>,
     /// The saved connection as it was, whose folders a changed command keeps.
     saved: Option<Connection>,
+    /// Whether the dialog was closed, so that a late answer does not close another one.
+    closed: bool,
 }
 
 fn input(window: &mut Window, cx: &mut App, placeholder: &str, value: &str) -> Entity<InputState> {
@@ -138,6 +140,7 @@ impl ConnectForm {
             cancel: None,
             editing: saved.as_ref().map(|c| c.name.clone()),
             saved,
+            closed: false,
         }
     }
 
@@ -304,6 +307,9 @@ impl ConnectForm {
         let handle = window.window_handle();
         let form = cx.entity().downgrade();
         self.keep(connection, cx, move |session, cx| {
+            if form.read_with(cx, |form, _| form.closed).unwrap_or(true) {
+                return;
+            }
             let connecting = name.clone();
             let again = form.clone();
             let cancel = session.send_cancellable(
@@ -312,7 +318,8 @@ impl ConnectForm {
                 move |session, result, cx| {
                     session.connected(&connecting, result.as_ref().err());
                     session.load_connections(cx);
-                    let close = result.is_ok();
+                    let close =
+                        result.is_ok() && !form.read_with(cx, |f, _| f.closed).unwrap_or(true);
                     form.update(cx, |form, cx| form.tested(result, cx)).ok();
                     if close {
                         handle
@@ -387,6 +394,15 @@ impl ConnectForm {
         cx.notify();
     }
 
+    /// The dialog was closed: what runs for it stops, and nothing it started closes a dialog.
+    fn dismissed(&mut self, cx: &mut Context<Self>) {
+        self.closed = true;
+        if let Some(cancel) = self.cancel.take() {
+            cancel.cancel();
+        }
+        cx.notify();
+    }
+
     fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(cancel) = self.cancel.take() {
             cancel.cancel();
@@ -406,7 +422,11 @@ impl ConnectForm {
             }
         };
         let handle = window.window_handle();
+        let form = cx.entity().downgrade();
         self.keep(connection, cx, move |_, cx| {
+            if form.read_with(cx, |form, _| form.closed).unwrap_or(true) {
+                return;
+            }
             handle
                 .update(cx, |_, window, cx| window.close_dialog(cx))
                 .ok();
@@ -855,8 +875,13 @@ pub fn open(
         let running = form.read(cx).test == Test::Running;
         let save = form.clone();
         let connect = form.clone();
+        let cancel = form.clone();
+        let closed = form.clone();
         dialog
             .title(title)
+            .on_close(move |_, _, cx| {
+                closed.update(cx, |f, cx| f.dismissed(cx));
+            })
             .w(look.grid(150))
             .child(form.clone())
             .footer(
@@ -868,7 +893,10 @@ pub fn open(
                         Button::new("connect-cancel")
                             .label("Cancel")
                             .ghost()
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                            .on_click(move |_, window, cx| {
+                                cancel.update(cx, |f, cx| f.dismissed(cx));
+                                window.close_dialog(cx);
+                            }),
                     )
                     .child(
                         Button::new("connect-save")
