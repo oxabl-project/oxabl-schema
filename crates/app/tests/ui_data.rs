@@ -1054,3 +1054,36 @@ fn data_drops_the_rows_of_a_database_that_another_connection_replaces(cx: &mut T
         assert!(!column(window, 1).iter().any(|c| c == "Name Anvil"));
     });
 }
+
+#[gpui_kit::test]
+fn stop_ends_a_slow_comparison_with_the_database(cx: &mut TestAppContext) {
+    let world = MemoryWorld::new();
+    world.put("/work/shop.df", &std::fs::read(fixture("shop.df")).sure());
+    let rows = rows_file("ui-stop-compare");
+    let (handle, shell) = open(cx, "/work/shop.df", &world);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    connect(cx, &shell, &rows, &["--fault", "slow@DUMP"]);
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    cx.update(|cx| {
+        session.update(cx, |session, cx| {
+            let show = oxabl_schema_app::session::Show::Compare {
+                from: oxabl_schema_api::VersionRef::Database,
+                to: oxabl_schema_api::VersionRef::Draft,
+            };
+            session.show(show, cx);
+        });
+    });
+    wait_until(cx, handle, "the Stop button", |window, _| {
+        window.try_find("stop").is_some()
+    });
+    act(cx, handle, |window, cx| window.click("stop", cx));
+    let watched = session.clone();
+    wait_until(cx, handle, "the comparison to end", move |_, cx| {
+        !watched.read(cx).is_busy()
+    });
+    act(cx, handle, |window, _| {
+        assert!(window.try_find("stop").is_none());
+    });
+}

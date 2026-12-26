@@ -322,7 +322,7 @@ impl Session {
         F: FnOnce(&mut Session, Reply, &mut Context<Session>) + 'static,
     {
         let again = command.clone();
-        self.try_send(command, cx, move |this, result, cx| match result {
+        self.try_send_stoppable(command, cx, move |this, result, cx| match result {
             Ok(reply) => done(this, reply, cx),
             Err(failure) if failure.kind == FailureKind::Cancelled => {}
             Err(failure) if failure.kind == FailureKind::Database => {
@@ -353,19 +353,40 @@ impl Session {
     where
         F: FnOnce(&mut Session, Reply, &mut Context<Session>) + 'static,
     {
+        self.send_stoppable(command, notify, cx, move |this, result, cx| match result {
+            Ok(reply) => done(this, reply, cx),
+            Err(failure) if failure.kind == FailureKind::Cancelled && this.stopped => {}
+            Err(failure) => cx.emit(SessionEvent::Failed(failure)),
+        });
+    }
+
+    /// Sends a command that Stop ends, as far as it can stop. `done` gets the reply or the failure.
+    fn send_stoppable<F>(
+        &mut self,
+        command: Command,
+        notify: Notify,
+        cx: &mut Context<Self>,
+        done: F,
+    ) where
+        F: FnOnce(&mut Session, Result<Reply, Failure>, &mut Context<Session>) + 'static,
+    {
         self.next_request = self.next_request.wrapping_add(1);
         let id = self.next_request;
         let cancel = self.send_with(command, notify, cx, move |this, result, cx| {
             this.in_flight.retain(|(running, _)| *running != id);
-            match result {
-                Ok(reply) => done(this, reply, cx),
-                Err(failure) if failure.kind == FailureKind::Cancelled && this.stopped => {}
-                Err(failure) => cx.emit(SessionEvent::Failed(failure)),
-            }
+            done(this, result, cx);
         });
         if self.in_flight.len() < RUNNING_MAX {
             self.in_flight.push((id, cancel));
         }
+    }
+
+    /// As [`Session::try_send`], for a read that Stop ends: a comparison, a plan, an import.
+    pub fn try_send_stoppable<F>(&mut self, command: Command, cx: &mut Context<Self>, done: F)
+    where
+        F: FnOnce(&mut Session, Result<Reply, Failure>, &mut Context<Session>) + 'static,
+    {
+        self.send_stoppable(command, Notify::Always, cx, done);
     }
 
     /// Stops every command that runs, as far as each can stop.

@@ -361,7 +361,11 @@ impl MigrationScreen {
                         .ok();
                 }
             });
-            session.try_send(command, cx, move |_, reply, cx| {
+            session.try_send_stoppable(command, cx, move |_, reply, cx| {
+                let reply = reply.map_err(|failure| match failure.kind {
+                    FailureKind::Cancelled => Failure::new(FailureKind::Cancelled, "Stopped."),
+                    _ => failure,
+                });
                 this.update(cx, |screen, cx| screen.planned(request, reply, cx))
                     .ok();
             });

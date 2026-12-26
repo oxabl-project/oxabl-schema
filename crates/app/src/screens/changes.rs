@@ -17,8 +17,8 @@ use gpui_kit::{
     uniform_list,
 };
 use oxabl_schema_api::{
-    ChangeKind, Command, ObjectChange, ObjectKind, ObjectName, RenameHint, Reply, SchemaChanges,
-    VersionInfo, VersionRef,
+    ChangeKind, Command, FailureKind, ObjectChange, ObjectKind, ObjectName, RenameHint, Reply,
+    SchemaChanges, VersionInfo, VersionRef,
 };
 use oxabl_schema_engine::RealWorld;
 
@@ -232,8 +232,11 @@ impl ChangesScreen {
                         .ok();
                 }
             });
-            session.try_send(command, cx, move |_, reply, cx| {
-                let reply = reply.map_err(|failure| failure.message);
+            session.try_send_stoppable(command, cx, move |_, reply, cx| {
+                let reply = reply.map_err(|failure| match failure.kind {
+                    FailureKind::Cancelled => "Stopped.".to_string(),
+                    _ => failure.message,
+                });
                 this.update(cx, |screen, cx| screen.compared(request, reply, cx))
                     .ok();
             });
