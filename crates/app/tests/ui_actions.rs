@@ -438,6 +438,254 @@ fn text_that_was_typed_stays_for_its_table_and_a_close_asks(cx: &mut TestAppCont
     assert!(!project_is_open(&ui, cx));
 }
 
+fn type_in_the_text(ui: &Ui, cx: &mut TestAppContext) {
+    click_label(ui, cx, "Text");
+    ui.wait(cx, "the editor", |window, _| {
+        window.try_find_by_label("Text of the table").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        window
+            .within("gpui_component::input::editor::Editor")
+            .within("gpui_component::input::input::Input")
+            .click("input-state", cx);
+        window.input("-- typed ", cx);
+    });
+    ui.wait(cx, "Apply", |window, _| {
+        window.try_find("text-apply").is_some()
+    });
+}
+
+fn engine_city_label(ui: &Ui, cx: &mut TestAppContext) -> Option<String> {
+    let client = cx.update(|cx| ui.session.read(cx).client().clone());
+    let table = Command::Table {
+        version: oxabl_schema_api::VersionRef::Draft,
+        name: "Customer".into(),
+    };
+    match client.call(table) {
+        Ok(oxabl_schema_api::Reply::Table(table)) => table
+            .fields
+            .iter()
+            .find(|f| f.name == "City")?
+            .label
+            .clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Another client changes the label of `Customer.City`, and the window shows it.
+fn another_client_relabels_the_city(ui: &Ui, cx: &mut TestAppContext) {
+    ui.call(cx, label("City", "Town of the assistant"));
+    let session = ui.session.clone();
+    ui.wait(cx, "the new label", move |_, cx| {
+        let session = session.read(cx);
+        let table = session.table.as_ref();
+        let city = table.and_then(|t| t.fields.iter().find(|f| f.name == "City"));
+        city.and_then(|f| f.label.as_deref()) == Some("Town of the assistant")
+    });
+}
+
+fn the_text_tab_marks_a_newer_table(ui: &Ui, cx: &mut TestAppContext) {
+    ui.wait(cx, "the mark", |window, _| {
+        window.try_find_by_label("Text, table changed").is_some()
+            && window.try_find("text-newer").is_some()
+    });
+}
+
+fn asks_before_replacing(ui: &Ui, cx: &mut TestAppContext) {
+    ui.act(cx, |window, cx| window.click("text-apply", cx));
+    ui.wait(cx, "the question", |window, _| {
+        window.try_find("text-replace").is_some()
+    });
+    ui.act(cx, |window, _| {
+        let said = "Customer changed after you typed. Your text would undo that change.";
+        assert!(window.try_find_by_label(said).is_some());
+    });
+    named(ui, cx, "the replace dialog");
+    assert_eq!(
+        engine_city_label(ui, cx).as_deref(),
+        Some("Town of the assistant")
+    );
+}
+
+fn the_text_stays(ui: &Ui, cx: &mut TestAppContext) {
+    ui.wait(cx, "the question to go", |window, _| {
+        window.try_find("text-replace").is_none()
+    });
+    ui.settle(cx);
+    ui.act(cx, |window, _| {
+        assert!(window.try_find("text-apply").is_some());
+    });
+    assert_eq!(
+        engine_city_label(ui, cx).as_deref(),
+        Some("Town of the assistant")
+    );
+}
+
+#[gpui_kit::test]
+fn apply_asks_when_another_client_changed_the_table_after_the_text_was_typed(
+    cx: &mut TestAppContext,
+) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    type_in_the_text(&ui, cx);
+    another_client_relabels_the_city(&ui, cx);
+    the_text_tab_marks_a_newer_table(&ui, cx);
+    named(&ui, cx, "the text tab of a newer table");
+
+    asks_before_replacing(&ui, cx);
+    ui.act(cx, |window, cx| window.click("text-cancel", cx));
+    the_text_stays(&ui, cx);
+
+    cx.update(|cx| {
+        let dark = oxabl_schema_app::theme::Appearance::Dark;
+        oxabl_schema_app::theme::apply(dark, 100, None, cx);
+    });
+    ui.act(cx, |window, cx| window.click("text-apply", cx));
+    ui.wait(cx, "the question", |window, _| {
+        window.try_find("text-replace").is_some()
+    });
+    ui.act(cx, |window, cx| window.press("escape", cx));
+    the_text_stays(&ui, cx);
+
+    ui.act(cx, |window, cx| window.click("text-apply", cx));
+    ui.wait(cx, "the question", |window, _| {
+        window.try_find("text-replace").is_some()
+    });
+    ui.act(cx, |window, cx| window.click("text-replace", cx));
+    ui.wait(cx, "the question to go", |window, _| {
+        window.try_find("text-replace").is_none()
+    });
+    ui.settle(cx);
+    assert_eq!(engine_city_label(&ui, cx).as_deref(), Some("City"));
+}
+
+#[gpui_kit::test]
+fn text_typed_for_another_table_asks_too_when_its_table_changed_meanwhile(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    type_in_the_text(&ui, cx);
+    click_label(&ui, cx, "Employee");
+    let session = ui.session.clone();
+    ui.wait(cx, "Employee", move |_, cx| {
+        let session = session.read(cx);
+        session.table.as_ref().is_some_and(|t| t.name == "Employee")
+    });
+    ui.call(cx, label("City", "Town of the assistant"));
+    ui.settle(cx);
+    click_label(&ui, cx, "Customer");
+    ui.wait(cx, "the text again", |window, _| {
+        window.try_find("text-apply").is_some()
+    });
+    the_text_tab_marks_a_newer_table(&ui, cx);
+    asks_before_replacing(&ui, cx);
+    ui.act(cx, |window, cx| window.click("text-cancel", cx));
+    the_text_stays(&ui, cx);
+}
+
+#[gpui_kit::test]
+fn an_edit_in_another_view_counts_as_a_change_after_the_text_was_typed(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    type_in_the_text(&ui, cx);
+    click_label(&ui, cx, "Fields");
+    ui.wait(cx, "the fields", |window, _| {
+        window.try_find("text-apply").is_none()
+    });
+    another_client_relabels_the_city(&ui, cx);
+    click_label(&ui, cx, "Text, table changed");
+    ui.wait(cx, "Apply", |window, _| {
+        window.try_find("text-apply").is_some()
+    });
+    the_text_tab_marks_a_newer_table(&ui, cx);
+    asks_before_replacing(&ui, cx);
+    ui.act(cx, |window, cx| window.click("text-cancel", cx));
+    the_text_stays(&ui, cx);
+}
+
+fn text_for_a_table_that_goes(cx: &mut TestAppContext, rename: bool, on_screen: bool) {
+    {
+        let ui = open(cx);
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let told = std::rc::Rc::clone(&heard);
+        cx.update(|cx| {
+            cx.subscribe(&ui.session, move |_, event: &SessionEvent, _| {
+                if let SessionEvent::Failed(failure) = event {
+                    told.borrow_mut().push(failure.message.clone());
+                }
+            })
+            .detach();
+        });
+        ui.open_customer(cx);
+        type_in_the_text(&ui, cx);
+        if !on_screen {
+            click_label(&ui, cx, "Employee");
+            let session = ui.session.clone();
+            ui.wait(cx, "Employee", move |_, cx| {
+                let session = session.read(cx);
+                session.table.as_ref().is_some_and(|t| t.name == "Employee")
+            });
+        }
+        let object = ObjectName {
+            kind: ObjectKind::Table,
+            table: None,
+            name: "Customer".into(),
+        };
+        let edit = if rename {
+            Edit::Rename {
+                object,
+                new_name: "Client".into(),
+            }
+        } else {
+            Edit::Remove { object }
+        };
+        ui.call(cx, Command::Edit { edits: vec![edit] });
+        let told = std::rc::Rc::clone(&heard);
+        let words =
+            "Customer is gone or has another name. The text that you typed was not applied.";
+        ui.wait(cx, "the word", move |_, _| {
+            told.borrow().iter().any(|said| said == words)
+        });
+        ui.settle(cx);
+        let said = heard.borrow().clone();
+        let words =
+            "Customer is gone or has another name. The text that you typed was not applied.";
+        assert!(
+            said.contains(&words.to_string()),
+            "{rename} {on_screen}: {said:?}"
+        );
+        assert!(!ui.has_table(cx, "Customer"), "Customer came back");
+        ui.act(cx, |window, cx| {
+            window.dispatch_action(Box::new(oxabl_schema_app::actions::CloseProject), cx);
+        });
+        ui.wait(cx, "the project to close", |window, _| {
+            window.try_find("text-leave").is_some() || window.try_find("start").is_some()
+        });
+        ui.act(cx, |window, _| {
+            assert!(window.try_find("text-leave").is_none());
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn text_for_a_removed_table_is_let_go_with_a_word(cx: &mut TestAppContext) {
+    text_for_a_table_that_goes(cx, false, true);
+}
+
+#[gpui_kit::test]
+fn text_for_a_renamed_table_is_let_go_with_a_word(cx: &mut TestAppContext) {
+    text_for_a_table_that_goes(cx, true, true);
+}
+
+#[gpui_kit::test]
+fn a_kept_text_for_a_removed_table_is_let_go_with_a_word(cx: &mut TestAppContext) {
+    text_for_a_table_that_goes(cx, false, false);
+}
+
+#[gpui_kit::test]
+fn a_kept_text_for_a_renamed_table_is_let_go_with_a_word(cx: &mut TestAppContext) {
+    text_for_a_table_that_goes(cx, true, false);
+}
+
 fn index_flags(ui: &Ui, cx: &mut TestAppContext, name: &str) -> (bool, bool) {
     cx.update(|cx| {
         let session = ui.session.read(cx);
