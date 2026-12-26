@@ -15,18 +15,16 @@ impl Drop for ParameterFile {
     }
 }
 
-/// The programs that start a runtime on another computer, where a file of this one does not reach.
-const REMOTE: [&str; 7] = [
-    "ssh", "docker", "podman", "kubectl", "nerdctl", "plink", "rex",
+/// The programs that start a runtime on another computer or in another system, where a file of this one does not reach.
+const REMOTE: [&str; 8] = [
+    "ssh", "docker", "podman", "kubectl", "nerdctl", "plink", "rex", "wsl",
 ];
 
 /// The most passwords of one command: one for each database that it connects.
 const PASSWORDS_MAX: usize = 16;
 
 /// The programs that start the program that a later word names.
-const WRAPPERS: [&str; 8] = [
-    "sudo", "doas", "env", "nice", "nohup", "timeout", "setsid", "wsl",
-];
+const WRAPPERS: [&str; 7] = ["sudo", "doas", "env", "nice", "nohup", "timeout", "setsid"];
 
 fn is_one_of(word: &str, names: &[&str]) -> bool {
     Path::new(word)

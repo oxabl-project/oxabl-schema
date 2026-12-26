@@ -334,7 +334,8 @@ fn simulate_then_apply_two_versions_through_a_crash_and_a_stop(cx: &mut TestAppC
             .filter_map(|e| e.label().map(str::to_string))
             .collect();
         let has = |text: &str| labels.iter().any(|l| l.as_str() == text);
-        has("v2 Run fill-Color passed") && has("v3 Load the pre-deploy section passed")
+        has("v2 Run fill-Color passed: 1 rows created")
+            && has("v3 Load the pre-deploy section passed")
     });
 
     stop_then_go_on(&ui, cx);
