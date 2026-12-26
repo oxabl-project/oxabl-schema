@@ -189,6 +189,8 @@ pub struct Session {
     events: Option<Receiver<Event>>,
     /// The newest revision that the engine told of and that the window has not looked at yet.
     heard: Option<u64>,
+    /// The repair that the window told of last, with the project that it was made in.
+    repair_told: Option<(String, String)>,
     _poll: Option<Task<()>>,
 }
 
@@ -238,6 +240,7 @@ impl Session {
             stopped: false,
             events,
             heard: None,
+            repair_told: None,
             _poll: Some(poll),
         }
     }
@@ -588,18 +591,6 @@ impl Session {
         self.selected = None;
         self.table = None;
         self.summary = None;
-        self.send(Command::Project, cx, |_, reply, cx| {
-            if let Reply::Project(Some(Project {
-                repaired: Some(text),
-                ..
-            })) = reply
-            {
-                cx.emit(SessionEvent::Failed(Failure::new(
-                    FailureKind::Storage,
-                    text,
-                )));
-            }
-        });
         self.refresh(cx);
         cx.emit(SessionEvent::Opened);
     }
@@ -609,6 +600,7 @@ impl Session {
         self.send(Command::Project, cx, |this, reply, cx| {
             if let Reply::Project(project) = reply {
                 this.project = project;
+                this.tell_repair(cx);
                 cx.emit(SessionEvent::Changed);
             }
         });
@@ -625,6 +617,24 @@ impl Session {
             }
         });
         self.load_table(cx);
+    }
+
+    /// Says once what the open of the project repaired, whoever opened it.
+    fn tell_repair(&mut self, cx: &mut Context<Self>) {
+        let repair = self
+            .project
+            .as_ref()
+            .and_then(|project| Some((project.path.clone(), project.repaired.clone()?)));
+        if repair == self.repair_told {
+            return;
+        }
+        self.repair_told.clone_from(&repair);
+        if let Some((_, text)) = repair {
+            cx.emit(SessionEvent::Failed(Failure::new(
+                FailureKind::Storage,
+                text,
+            )));
+        }
     }
 
     fn keep_selection(&mut self) {

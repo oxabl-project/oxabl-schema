@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A command that only reads never changes a damaged project file.** `log`, `summary`, `check`, `diff`, `migrate`, `export` and `report` stop with exit code 2, say how many versions are whole, and name `import`, `commit` and `serve`, which repair the file and keep a copy. Those three, and an assistant that opens a project, say what they repaired, and the window shows it whoever opened the project. Before, every command cut the file and said nothing.
 - An assistant without the **Programs** switch cannot apply a migration that adds or changes a trigger program. Before, it could make the database run a file that it had written.
 - An export into the folder of an earlier export removes the scripts that are no longer part of the migration. It stops at one that you changed, and at a link that leads out of the folder. Before, old scripts stayed beside the new ones.
 - An assistant reads a schema with many sequences and a table with many fields in pages. An answer that is still too large is an error, not a result.

@@ -729,6 +729,46 @@ fn reads_rows_and_changes_a_database_when_allowed() {
     tool_ok(&served, "disconnect", json!({}));
 }
 
+fn cli(folder: &Path, args: &[&str]) {
+    let done = oxabl_schema(folder)
+        .args(args)
+        .output()
+        .must("the command runs");
+    assert!(done.status.success(), "{args:?}");
+}
+
+#[test]
+fn opening_a_damaged_project_says_in_its_answer_what_the_app_repaired() {
+    let served = serve("repaired", "edit");
+    let folder = served.folder.clone();
+    let sports = folder.join("sports.df");
+    std::fs::copy(link_fixture("shop.df"), folder.join("shop2.df")).must("the .df file");
+    std::fs::write(&sports, "ADD TABLE \"Thing\"\n  DUMP-NAME \"thing\"\n\n").must("the file");
+    cli(&folder, &["import", "other.oxs", "shop2.df"]);
+    cli(&folder, &["import", "other.oxs", "sports.df", "--replace"]);
+    cli(&folder, &["commit", "other.oxs", "-m", "Two"]);
+    let project = folder.join("other.oxs");
+    let mut bytes = std::fs::read(&project).must("the project");
+    let middle = bytes.len() * 3 / 5;
+    bytes[middle] ^= 0xff;
+    std::fs::write(&project, bytes).must("a damaged project");
+
+    let opened = tool_ok(
+        &served,
+        "open_project",
+        json!({ "path": project.display().to_string() }),
+    );
+    let said = opened["result"]["repaired"]
+        .as_str()
+        .must("what was repaired");
+    assert!(
+        said.contains("damaged") && said.contains(".cut-at-"),
+        "{opened}"
+    );
+    let shown = tool_ok(&served, "project", json!({}));
+    assert_eq!(shown["result"]["repaired"], opened["result"]["repaired"]);
+}
+
 #[test]
 fn a_load_says_in_its_answer_what_the_app_does_not_keep() {
     let served = serve("not-kept", "edit");

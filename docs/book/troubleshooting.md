@@ -17,7 +17,8 @@ VK_ICD_FILENAMES=/nonexistent oxabl-schema
 ## A project will not open
 
 - **The project is open in another window.** Close it there, or stop the `oxabl-schema serve` that has it, then open it again.
-- **The project file was damaged.** The app opened it with the versions before the damage, and kept a copy of the file as it was. The message says how many versions there are and names the copy. If versions are missing, open a backup.
+- **The project file was damaged.** The app opened it with the versions before the damage, and kept a copy of the file as it was. The message says how many versions there are and names the copy. If versions are missing, open a backup. The window shows this message when an assistant opened the project, too.
+- **A command says the project file is damaged and left it as it is.** `log`, `check` and the other commands that only read never repair a file. Open the project in the app, or run `import`, `commit` or `serve` on it: they repair it and keep a copy.
 - **The file cannot be written.** Check the folder and your permissions. The app needs to write to open a project.
 
 ## A `.df` file shows odd characters

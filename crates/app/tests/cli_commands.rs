@@ -594,3 +594,171 @@ fn serve_with_force_replaces_the_changes_and_names_the_allowed_folders() {
     assert_eq!(missing.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("nowhere is not a folder."));
 }
+
+/// A project of three versions in `folder`, as `three.oxs`.
+fn three_versions(folder: &Path) -> PathBuf {
+    std::fs::write(folder.join("broken.df"), BROKEN).must("the broken .df");
+    let project = folder.join("three.oxs");
+    let steps: [&[&str]; 4] = [
+        &["import", "three.oxs", &shop()],
+        &["import", "three.oxs", "broken.df", "--replace"],
+        &["commit", "three.oxs", "-m", "Things"],
+        &["import", "three.oxs", &shop(), "--replace"],
+    ];
+    for step in steps {
+        let done = run(folder, step);
+        assert_eq!(done.status.code(), Some(0), "{step:?}");
+    }
+    let done = run(folder, &["commit", "three.oxs", "-m", "Back"]);
+    assert_eq!(done.status.code(), Some(0));
+    project
+}
+
+fn flip_in_the_middle(project: &Path) {
+    let mut bytes = std::fs::read(project).must("the project");
+    let middle = bytes.len() * 3 / 5;
+    bytes[middle] ^= 0xff;
+    std::fs::write(project, bytes).must("a damaged project");
+}
+
+fn cut_the_last_write(project: &Path) {
+    let mut bytes = std::fs::read(project).must("the project");
+    let len = bytes.len();
+    bytes[len - 40..].fill(0);
+    std::fs::write(project, bytes).must("a torn project");
+}
+
+fn names_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .must("the folder")
+        .map(|entry| {
+            entry
+                .must("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_command_that_only_reads_leaves_a_damaged_project_as_it_is() {
+    for (test, damage) in [
+        ("damaged-middle", flip_in_the_middle as fn(&Path)),
+        ("damaged-tail", cut_the_last_write as fn(&Path)),
+    ] {
+        let folder = folder(test);
+        let project = three_versions(&folder);
+        let reads: [&[&str]; 7] = [
+            &["log", "three.oxs"],
+            &["summary", "three.oxs"],
+            &["check", "three.oxs"],
+            &["diff", "1", "head", "--project", "three.oxs"],
+            &[
+                "migrate",
+                "1",
+                "head",
+                "--project",
+                "three.oxs",
+                "--out",
+                "out",
+            ],
+            &["export", "three.oxs", "out.df"],
+            &["report", "three.oxs", "out.html"],
+        ];
+        let whole = std::fs::read(&project).must("the project");
+        for read in reads {
+            run(&folder, read);
+            assert_eq!(
+                std::fs::read(&project).must("the project"),
+                whole,
+                "{read:?}"
+            );
+        }
+        damage(&project);
+        let before = std::fs::read(&project).must("the damaged project");
+        let names = names_in(&folder);
+        for read in reads {
+            let done = run(&folder, read);
+            let error = String::from_utf8_lossy(&done.stderr).into_owned();
+            assert_eq!(done.status.code(), Some(2), "{test} {read:?}: {error}");
+            assert!(text(&done).is_empty(), "{test} {read:?}: {}", text(&done));
+            for word in [
+                "damaged",
+                "whole version",
+                "app",
+                "import",
+                "commit",
+                "serve",
+                "copy",
+            ] {
+                assert!(error.contains(word), "{test} {read:?}: {error}");
+            }
+            assert_eq!(
+                std::fs::read(&project).must("the project"),
+                before,
+                "{test} {read:?}"
+            );
+            assert_eq!(names_in(&folder), names, "{test} {read:?}");
+        }
+    }
+}
+
+#[test]
+fn a_command_that_writes_repairs_a_damaged_project_and_says_so() {
+    let folder = folder("repaired");
+    let project = three_versions(&folder);
+    flip_in_the_middle(&project);
+    let done = run(&folder, &["import", "three.oxs", &shop(), "--replace"]);
+    let error = String::from_utf8_lossy(&done.stderr).into_owned();
+    assert_eq!(done.status.code(), Some(0), "{error}");
+    assert!(error.contains("damaged"), "{error}");
+    assert!(
+        error.contains("whole version") && error.contains(".cut-at-"),
+        "{error}"
+    );
+    let log = run(&folder, &["log", "three.oxs"]);
+    assert_eq!(log.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&log.stderr).is_empty());
+
+    cut_the_last_write(&project);
+    let done = run(&folder, &["commit", "three.oxs", "-m", "Again"]);
+    let error = String::from_utf8_lossy(&done.stderr).into_owned();
+    assert!(
+        error.contains("damaged") && error.contains(".cut-at-"),
+        "{error}"
+    );
+}
+
+#[test]
+fn serve_says_what_it_repaired_before_it_starts() {
+    let folder = folder("serve-repaired");
+    let project = three_versions(&folder);
+    flip_in_the_middle(&project);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oxabl-schema"))
+        .args(["serve", "three.oxs", "--port", "0"])
+        .env("XDG_CONFIG_HOME", folder.join("config"))
+        .env("HOME", &folder)
+        .env("APPDATA", folder.join("config"))
+        .current_dir(&folder)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .must("the server starts");
+    let stdout = child.stdout.take().must("the output");
+    let mut started = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(stdout), &mut started)
+        .must("the first line");
+    child.kill().ok();
+    child.wait().ok();
+    let mut said = String::new();
+    let mut stderr = child.stderr.take().must("the error stream");
+    std::io::Read::read_to_string(&mut stderr, &mut said).must("the error stream");
+    assert!(started.starts_with("MCP server: "), "{started}");
+    assert!(
+        said.contains("damaged") && said.contains(".cut-at-"),
+        "{said}"
+    );
+}

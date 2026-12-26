@@ -20,7 +20,7 @@ use oxabl_schema_api::{
 use oxabl_schema_image::{Image, Object, ObjectKey};
 
 pub use disk::{Disk, FileDisk, MemoryDisk};
-pub use file::{FileShelf, FileStore, read_bytes};
+pub use file::{FileShelf, FileStore, OnDamage, ReadShelf, read_bytes};
 pub use scan::is_project;
 
 /// How much a project file keeps of what grows without end.
@@ -76,6 +76,9 @@ pub enum StoreError {
     /// A newer app wrote the file.
     TooNew,
     Damaged(String),
+    /// The file is damaged, and the open that refuses to repair it left it as it was; the text
+    /// is for a person.
+    Cut(String),
     NoVersion(VersionId),
     /// Another process has the project open.
     Locked,
@@ -85,7 +88,9 @@ pub enum StoreError {
 impl std::fmt::Display for StoreError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StoreError::Io(message) | StoreError::Damaged(message) => formatter.write_str(message),
+            StoreError::Io(message) | StoreError::Damaged(message) | StoreError::Cut(message) => {
+                formatter.write_str(message)
+            }
             StoreError::Exists(path) => write!(formatter, "{path} is already there."),
             StoreError::NotAProject => formatter.write_str("The file is not a schema project."),
             StoreError::TooNew => {

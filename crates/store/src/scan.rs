@@ -5,7 +5,7 @@ use crate::disk::Disk;
 use crate::format::{decode_draft, decode_layer, decode_text};
 use crate::frame::{self, HEAD_BYTES, Head, Kind};
 use crate::state::{HEADER_BYTES, Span, State};
-use crate::{Limits, StoreError};
+use crate::{Limits, OnDamage, StoreError};
 
 pub(crate) const MAGIC: [u8; 8] = *b"OXSCHEMA";
 const FORMAT: u32 = 1;
@@ -59,10 +59,18 @@ pub(crate) fn read_record(
 
 /// Reads every record. The file ends at the first bytes that are not a whole
 /// record that fits the ones before it: they and all after them are cut off,
-/// after a copy of the file was put beside it.
-pub(crate) fn scan(disk: &mut dyn Disk, limits: &Limits) -> Result<State, StoreError> {
+/// after a copy of the file was put beside it. With [`OnDamage::Refuse`] nothing is cut, and the
+/// open fails.
+pub(crate) fn scan(
+    disk: &mut dyn Disk,
+    limits: &Limits,
+    on_damage: OnDamage,
+) -> Result<State, StoreError> {
     let mut state = read(disk, limits)?;
     if state.end < disk.size() {
+        if on_damage == OnDamage::Refuse {
+            return Err(refused(&state));
+        }
         state.repaired = Some(set_aside(disk, &state)?);
         disk.truncate(state.end)?;
         disk.sync()?;
@@ -104,13 +112,25 @@ fn read(disk: &mut dyn Disk, limits: &Limits) -> Result<State, StoreError> {
     Ok(state)
 }
 
-/// Keeps the file as it is before a cut, and says so.
-fn set_aside(disk: &mut dyn Disk, state: &State) -> Result<String, StoreError> {
-    let kept = match state.head() {
+fn whole_versions(state: &State) -> String {
+    match state.head() {
         0 => "no version".to_string(),
         1 => "1 whole version".to_string(),
         count => format!("{count} whole versions"),
-    };
+    }
+}
+
+fn refused(state: &State) -> StoreError {
+    StoreError::Cut(format!(
+        "The project file is damaged after byte {}, and it holds {} before that. This command left the file as it is. Open the project in the app, or use import, commit or serve on it, to repair it. They keep a copy of the damaged file.",
+        state.end,
+        whole_versions(state)
+    ))
+}
+
+/// Keeps the file as it is before a cut, and says so.
+fn set_aside(disk: &mut dyn Disk, state: &State) -> Result<String, StoreError> {
+    let kept = whole_versions(state);
     Ok(match disk.set_aside(state.end)? {
         Some(path) => format!(
             "The project file was damaged. The app opened it with {kept} and kept the damaged file as {path}."
