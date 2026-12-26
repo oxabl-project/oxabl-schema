@@ -27,7 +27,7 @@ pub use decode::{Decoded, decode_output, line_round_trip};
 pub use link::codepage::{describe, ibm850_byte, ibm850_char, is_latin1, latin1};
 pub use link::{
     AblDialer, AblLink, FILTER_CHARS_MAX, FILTERS_MAX, HITS_MAX, ROWS_MAX, SEARCH_RECORDS_MAX,
-    SEARCH_TIME,
+    SEARCH_TIME, is_object_name,
 };
 pub use program::{file_name as program_file_name, text as program_text};
 pub use suggest::{Suggestion, suggest};

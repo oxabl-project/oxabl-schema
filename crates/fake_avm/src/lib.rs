@@ -18,8 +18,8 @@
 //!
 //! `--state DIR` keeps the database there after each change, so a new run
 //! sees it. A script for `RUN` knows `CREATE <table> field=value ...`, with or
-//! without a period at the end, and fails when it
-//! holds `RETURN ERROR`.
+//! without a period at the end, and fails when a line that is not indented
+//! starts with `RETURN ERROR`.
 
 mod data;
 mod filter;
@@ -489,7 +489,7 @@ fn change(state: &mut State, kind: &str, text: &str, out: &mut Out<impl Write>) 
     let temp_tables = temp_tables(text);
     let mut created = 0usize;
     for line in text.lines() {
-        if line.to_uppercase().contains("RETURN ERROR") {
+        if line.to_uppercase().starts_with("RETURN ERROR") {
             out.send("TEXT", &[&encode("** The program returned an error.")])?;
             return out.send("OK", &["no"]);
         }

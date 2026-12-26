@@ -97,7 +97,7 @@ fn named_field_change(
                 && change.new.as_deref() == Some("int64")
                 && has_risk(migration, &["MG017"], table, field)
         }
-        "POSITION" => has_risk(migration, &["MG015", "MG018"], table, field),
+        "POSITION" => has_risk(migration, &["MG015", "MG018", "MG032"], table, field),
         "LOB-AREA" => has_risk(migration, &["MG025"], table, field),
         _ => false,
     }

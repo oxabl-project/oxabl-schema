@@ -368,11 +368,12 @@ enum Ran {
     Todo(String, String),
 }
 
-/// How a script ended. An export says where it wrote its rows.
-fn ran(run: oxabl_schema_api::ScriptRun, exported: bool) -> Ran {
-    match (run.passed, exported) {
-        (true, true) => Ran::Said(run.output.trim().to_string()),
-        (true, false) => Ran::Passed,
+/// How a script ended, with what it printed.
+fn ran(run: oxabl_schema_api::ScriptRun) -> Ran {
+    let output = run.output.trim();
+    match (run.passed, output.is_empty()) {
+        (true, true) => Ran::Passed,
+        (true, false) => Ran::Said(output.to_string()),
         (false, _) => Ran::Failed(run.output),
     }
 }
@@ -550,8 +551,7 @@ impl DatabaseSide {
             Action::Load(df) => link.load(df, cancel).map(|()| Ran::Passed),
             Action::Script(abl) => {
                 let placed = exports.place(abl, version);
-                let exported = placed != abl;
-                link.run(&placed, cancel).map(|run| ran(run, exported))
+                link.run(&placed, cancel).map(ran)
             }
             Action::Activate { table, index } => {
                 link.activate_index(table, index, cancel).map(storage)

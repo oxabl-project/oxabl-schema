@@ -332,3 +332,74 @@ fn another_width_or_format_is_a_change() {
     assert_eq!(changed("  MAX-WIDTH 40\n", ""), ["MAX-WIDTH"]);
     assert_eq!(changed("  LABEL \"A\"\n", "  LABEL \"B\"\n"), ["LABEL"]);
 }
+
+/// A table `T` with the field `f` in the type and the extent that `extra` gives.
+fn typed(kind: &str, extra: &str) -> String {
+    [table("T", ""), field("T", "f", kind, 10, extra)].concat()
+}
+
+/// A copy that the new field cannot hold whole is data loss, and the old values go to a file first.
+#[test]
+fn a_copy_that_keeps_less_than_the_old_field_holds_is_data_loss() {
+    let lossy = |from: String, to: String| {
+        let migration = planned(&from, &to, &[]);
+        let risk = migration.risks.iter().find(|risk| risk.code == "MG032");
+        let title = risk.map(|risk| risk.title.clone());
+        (title, script_names(&migration).contains(&"export-t-f"))
+    };
+    let extent = |count: u32| format!("  EXTENT {count}\n");
+    let (title, exported) = lossy(typed("decimal", &extent(10)), typed("decimal", &extent(3)));
+    assert!(exported);
+    assert!(title.is_some_and(|t| t.contains("the elements 4 to 10")));
+    let (title, exported) = lossy(typed("decimal", &extent(10)), typed("decimal", ""));
+    assert!(exported);
+    assert!(title.is_some_and(|t| t.contains("the elements 2 to 10")));
+    let (title, exported) = lossy(typed("decimal", ""), typed(INTEGER, ""));
+    assert!(exported);
+    assert!(title.is_some_and(|t| t.contains("the decimal places")));
+    let (title, exported) = lossy(typed("datetime", ""), typed("date", ""));
+    assert!(exported);
+    assert!(title.is_some_and(|t| t.contains("the time")));
+}
+
+#[test]
+fn a_copy_that_keeps_everything_is_a_caution() {
+    let extent = |count: u32| format!("  EXTENT {count}\n");
+    let pairs = [
+        (typed(INTEGER, ""), typed("decimal", "")),
+        (typed(CHARACTER, &extent(3)), typed(CHARACTER, &extent(5))),
+        (typed(CHARACTER, ""), typed(INTEGER, "")),
+        (typed("decimal", ""), typed(CHARACTER, "")),
+        (typed("date", ""), typed("datetime", "")),
+        (typed(CHARACTER, ""), typed(CHARACTER, &extent(2))),
+    ];
+    for (from, to) in pairs {
+        let migration = planned(&from, &to, &[]);
+        let found = codes(&migration);
+        assert!(!found.contains(&"MG032"), "{found:?}");
+        assert!(
+            found.contains(&"MG015") || found.contains(&"MG018"),
+            "{found:?}"
+        );
+        assert_eq!(script_names(&migration), ["copy-t-f"]);
+    }
+}
+
+#[test]
+fn a_copy_of_text_names_the_format_that_it_reads() {
+    let risk = |to: &str| {
+        let migration = planned(&typed(CHARACTER, ""), &typed(to, ""), &[]);
+        let abl = script(&migration, "copy-t-f").to_string();
+        let title = migration.risks.iter().find(|r| r.code == "MG015");
+        (abl, title.map(|r| r.title.clone()).unwrap_or_default())
+    };
+    let (abl, title) = risk("date");
+    assert!(abl.contains("INITIAL \"mdy\""), "{abl}");
+    assert!(title.contains("month, day, year"), "{title}");
+    let (abl, title) = risk("decimal");
+    assert!(abl.contains("INITIAL \"AMERICAN\""), "{abl}");
+    assert!(title.contains("1,234.5"), "{title}");
+    let migration = planned(&typed("decimal", ""), &typed(CHARACTER, ""), &[]);
+    let abl = script(&migration, "copy-t-f");
+    assert!(!abl.contains("cNumberFormat") && !abl.contains("cDateFormat"));
+}
