@@ -652,6 +652,7 @@ impl Render for DataScreen {
             .aria_label("Data")
             .relative()
             .size_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .bg(look.c(|p| p.background));
@@ -667,7 +668,7 @@ impl Render for DataScreen {
         let body = self.body(window, cx);
         root.child(toolbar)
             .children(filters)
-            .child(div().flex_1().min_h_0().child(body))
+            .child(div().flex_1().min_h(look.grid(60)).child(body))
             .children(menu)
     }
 }

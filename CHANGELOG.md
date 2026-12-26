@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Small windows and large text:** in a window of 800 by 500 at the largest text size, the screen rail scrolls, the title bar keeps Commit in view, and the Connect dialog, Data, Changes and Migration scroll, so that every control stays within reach.
 - **MCP switch:** turned off while the server starts, the server does not come on.
 - **Changes after another project opens:** the sides, the renames and the answers of the project before are gone.
 - **Data:** a filter that matches no row says "No row matches the filter." and not that the table has no rows.

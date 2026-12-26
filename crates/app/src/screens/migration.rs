@@ -1844,6 +1844,7 @@ impl Render for MigrationScreen {
             .id("migration")
             .test_support()
             .size_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .child(self.header(cx))
@@ -1863,7 +1864,7 @@ impl Render for MigrationScreen {
             .child(
                 div()
                     .flex_1()
-                    .min_h_0()
+                    .min_h(look.grid(80))
                     .flex()
                     .when(narrow, |this| this.flex_col())
                     .child(

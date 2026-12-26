@@ -24,6 +24,10 @@ struct Ui {
 }
 
 fn open(cx: &mut TestAppContext) -> Ui {
+    open_sized(cx, 1440., 900., 100)
+}
+
+fn open_sized(cx: &mut TestAppContext, width: f32, height: f32, scale: u16) -> Ui {
     cx.update(|cx| {
         oxabl_schema_app::init(cx);
         cx.set_reduce_motion(true);
@@ -34,13 +38,16 @@ fn open(cx: &mut TestAppContext) -> Ui {
     let mut options = Options::ephemeral();
     options.file = Some("/work/sp2k.df".into());
     let mut shell = None;
-    let handle = cx.open_window(size(px(1440.), px(900.)), |window, cx| {
+    let handle = cx.open_window(size(px(width), px(height)), |window, cx| {
         let view = cx.new(|cx| Shell::new(client, options, window, cx));
         shell = Some(view.clone());
         Root::new(view, window, cx)
     });
     let shell = shell.unwrap_or_else(|| panic!("the window ran its builder"));
     let session = cx.update(|cx| shell.read(cx).session().clone());
+    cx.update(|cx| {
+        oxabl_schema_app::theme::apply(oxabl_schema_app::theme::Appearance::Light, scale, None, cx)
+    });
     Ui {
         handle: handle.into(),
         shell,
@@ -705,4 +712,53 @@ fn changes_forgets_the_sides_of_the_project_before(cx: &mut TestAppContext) {
         window.try_find("changes-swap").is_some()
     });
     assert_eq!(sides(&ui, cx), first);
+}
+
+#[gpui_kit::test]
+fn every_screen_is_reachable_in_a_small_window_at_the_largest_text(cx: &mut TestAppContext) {
+    let ui = open_sized(cx, 800., 500., oxabl_schema_app::theme::SCALE_MAX);
+    let session = ui.session.clone();
+    ui.wait(cx, "the project", move |_, cx| {
+        session.read(cx).project.is_some()
+    });
+    ui.settle(cx);
+    ui.act(cx, |window, _| {
+        let right = window.find("commit").bounds().right();
+        assert!(
+            right <= window.viewport_size().width,
+            "Commit is in the window"
+        );
+    });
+    for screen in Screen::ALL {
+        let id = format!("go-{}", screen.name().to_lowercase());
+        let roll = |ui: &Ui, cx: &mut TestAppContext, dy: f32| {
+            ui.act(cx, |window, cx| {
+                let delta = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                    gpui_kit::px(0.),
+                    gpui_kit::px(dy),
+                ));
+                window.scroll("rail", delta, cx);
+            });
+        };
+        roll(&ui, cx, 3000.);
+        for _ in 0..20 {
+            let shown = cx
+                .update_window(ui.handle, |_, window, _| {
+                    let rail = window.find("rail").bounds();
+                    let button = window.try_find(id.clone()).map(|e| e.bounds());
+                    button.is_some_and(|b| {
+                        rail.contains(&b.origin) && rail.contains(&b.bottom_right())
+                    })
+                })
+                .unwrap_or_default();
+            if shown {
+                break;
+            }
+            roll(&ui, cx, -120.);
+        }
+        let at = id.clone();
+        ui.act(cx, |window, cx| window.click(at, cx));
+        ui.settle(cx);
+        assert_eq!(ui.screen(cx), screen, "{id} goes to its screen");
+    }
 }

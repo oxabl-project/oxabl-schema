@@ -1369,6 +1369,7 @@ impl Render for ChangesScreen {
             .id("changes")
             .test_support()
             .size_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .child(self.header(cx))
@@ -1405,7 +1406,7 @@ impl Render for ChangesScreen {
             .child(
                 div()
                     .flex_1()
-                    .min_h_0()
+                    .min_h(look.grid(80))
                     .flex()
                     .when(narrow, |this| this.flex_col())
                     .child(
