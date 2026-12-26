@@ -25,6 +25,8 @@ const POLL: Duration = Duration::from_millis(25);
 const QUIT_WAIT: Duration = Duration::from_secs(5);
 /// How long an ended runtime has to finish what it prints on its error output.
 const SETTLE_WAIT: Duration = Duration::from_millis(500);
+/// How long a runtime that was asked to end has to log out and exit before it is killed.
+const END_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) enum Event {
     Line(Vec<u8>),
@@ -119,11 +121,19 @@ impl Child {
         }
     }
 
-    /// The next frame, before `deadline`.
+    /// The next frame, before `deadline`. A cancel ends the runtime.
     pub fn next(&mut self, deadline: Instant, cancel: &Cancel) -> Result<Frame, LinkError> {
+        let frame = self.next_kept(deadline, cancel);
+        if matches!(frame, Err(LinkError::Cancelled)) {
+            self.end();
+        }
+        frame
+    }
+
+    /// The next frame, before `deadline`. A cancel leaves the runtime as it is.
+    pub fn next_kept(&mut self, deadline: Instant, cancel: &Cancel) -> Result<Frame, LinkError> {
         loop {
             if cancel.is_cancelled() {
-                self.end();
                 return Err(LinkError::Cancelled);
             }
             let now = Instant::now();
@@ -199,12 +209,28 @@ impl Child {
         self.end();
     }
 
+    /// Whether the runtime has ended.
+    pub fn is_ended(&self) -> bool {
+        self.ended
+    }
+
+    /// Asks the runtime to stop and gives it time to log out of the database,
+    /// then ends what is left of it. A runtime that is killed in the middle of
+    /// a read can take the whole database down with it.
     pub fn end(&mut self) {
         if self.ended {
             return;
         }
         self.ended = true;
         self.stdin = None;
+        let wait = group::ask_to_end(&self.group);
+        let deadline = Instant::now() + wait;
+        while Instant::now() < deadline {
+            if matches!(self.process.try_wait(), Ok(Some(_)) | Err(_)) {
+                break;
+            }
+            std::thread::sleep(POLL);
+        }
         group::end(&self.group, &mut self.process);
         self.process.wait().ok();
     }
@@ -314,6 +340,9 @@ fn read_noise(stderr: impl Read, noise: &Noise) {
 mod group {
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command};
+    use std::time::Duration;
+
+    use super::END_WAIT;
 
     use rustix::process::{Pid, Signal, kill_process_group};
 
@@ -328,6 +357,18 @@ mod group {
         Group(child.id())
     }
 
+    /// Sends the runtime and its group the signal that makes OpenEdge log out and exit,
+    /// and says how long to wait for that.
+    pub fn ask_to_end(group: &Group) -> Duration {
+        match i32::try_from(group.0).ok().and_then(Pid::from_raw) {
+            Some(pid) => {
+                kill_process_group(pid, Signal::TERM).ok();
+                END_WAIT
+            }
+            None => Duration::ZERO,
+        }
+    }
+
     pub fn end(group: &Group, child: &mut Child) {
         if let Some(pid) = i32::try_from(group.0).ok().and_then(Pid::from_raw) {
             kill_process_group(pid, Signal::KILL).ok();
@@ -339,6 +380,7 @@ mod group {
 #[cfg(windows)]
 mod group {
     use std::process::{Child, Command};
+    use std::time::Duration;
 
     use oxabl_sys::job::JobObject;
 
@@ -352,6 +394,12 @@ mod group {
             .ok()
             .filter(|job| job.assign_process(child).is_ok());
         Group(job)
+    }
+
+    /// There is no signal that makes the runtime log out: it gets the end of its
+    /// input, which it reads between two requests, and a moment before the job ends.
+    pub fn ask_to_end(_group: &Group) -> Duration {
+        Duration::from_secs(1)
     }
 
     pub fn end(group: &Group, child: &mut Child) {
