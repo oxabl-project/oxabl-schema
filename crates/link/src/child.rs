@@ -25,8 +25,6 @@ const POLL: Duration = Duration::from_millis(25);
 const QUIT_WAIT: Duration = Duration::from_secs(5);
 /// How long an ended runtime has to finish what it prints on its error output.
 const SETTLE_WAIT: Duration = Duration::from_millis(500);
-/// How long a runtime that was asked to end has to log out and exit before it is killed.
-const END_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) enum Event {
     Line(Vec<u8>),
@@ -342,9 +340,10 @@ mod group {
     use std::process::{Child, Command};
     use std::time::Duration;
 
-    use super::END_WAIT;
-
     use rustix::process::{Pid, Signal, kill_process_group};
+
+    /// How long a runtime that was asked to end has to log out and exit before it is killed.
+    const END_WAIT: Duration = Duration::from_secs(5);
 
     /// The runtime leads a process group, and the end reaches every process of it.
     pub struct Group(u32);

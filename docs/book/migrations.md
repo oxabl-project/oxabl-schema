@@ -21,7 +21,7 @@ The plan shows the blockers first, then the risks, then the steps.
 
 ### Blockers
 
-Some changes cannot be written as a `.df` file. The plan lists each one under **A .df file cannot make these changes**, in plain words, with what to do instead. A name that OpenEdge does not allow is a blocker too: a table, field, index or sequence name starts with a letter and holds only letters, digits and `# $ % & - _`, at most 32 characters. Plan another way before you go on: a migration with a blocker cannot run.
+Some changes cannot be written as a `.df` file. The plan lists each one under **A .df file cannot make these changes**, in plain words, with what to do instead. A name that OpenEdge does not allow is a blocker too: a table, field, index or sequence name starts with a letter and holds only letters, digits and `# $ % & - _`, at most 32 characters. The app checks the names on both sides of a rename. A table with tenants is a blocker when a script would have to read or write it: a script sees the rows of one tenant only. Plan another way before you go on: a migration with a blocker cannot run.
 
 ### Risks
 
