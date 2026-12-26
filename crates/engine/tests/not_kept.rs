@@ -1,6 +1,8 @@
 //! A load into a project says what the project does not keep of the text, and never refuses it.
 
-use oxabl_schema_api::{Command, Edit, Project, Reply, VersionRef};
+use oxabl_schema_api::{
+    AttributeEdit, Command, Edit, ObjectKind, ObjectName, Project, Reply, VersionRef,
+};
 use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts};
 use oxabl_schema_engine::{Client, MemoryShelf};
 
@@ -146,4 +148,37 @@ fn a_comparison_with_a_file_says_what_the_file_did_not_keep() {
     assert_eq!(compare(VersionRef::File("plain.df".into())).not_kept, None);
     assert_eq!(compare(VersionRef::Draft).not_kept, None);
     assert_eq!(project(&client).not_kept, None);
+}
+
+#[test]
+fn a_change_that_the_database_does_not_store_is_named_in_the_comparison() {
+    let (_world, _shelf, client) = start(&[("plain.df", PLAIN)]);
+    create(&client, Some("plain.df"));
+    let set = |keyword: &str, value: &str| Command::Edit {
+        edits: vec![Edit::Set {
+            object: ObjectName {
+                kind: ObjectKind::Table,
+                table: None,
+                name: "Alpha".into(),
+            },
+            attribute: AttributeEdit {
+                keyword: keyword.into(),
+                value: Some(value.into()),
+            },
+        }],
+    };
+    call(&client, set("CATEGORY", "Sales"));
+    let compare = Command::Compare {
+        from: VersionRef::Head,
+        to: VersionRef::Draft,
+        renames: Vec::new(),
+    };
+    let Reply::Changes(changes) = call(&client, compare) else {
+        panic!("changes");
+    };
+    assert!(changes.objects.is_empty());
+    assert_eq!(
+        changes.not_stored.as_deref(),
+        Some("A database does not store: CATEGORY of Alpha.")
+    );
 }

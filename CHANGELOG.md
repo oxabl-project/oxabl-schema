@@ -39,6 +39,7 @@
 - **An index build or an area move on a local database opens the database again** also when its folder has a space or a comma. A connection with a password leaves the step to you, with the `proutil` line, as a remote one does. Before, the step failed after `proutil` had worked.
 - **A search in the word index of an array field** names the element and shows its text, not `?`.
 - Simulate shows what each script printed, and writes test rows that suit the new type of a field.
+- Compare names a change of `CATEGORY`, `CAN-READ` or `CAN-WRITE`, which a database does not store, above the list. Before, a table changed in a commit and Compare showed nothing.
 
 ## 0.1.1
 

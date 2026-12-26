@@ -250,12 +250,12 @@ fn call(client: &Client, command: Command) -> Result<Reply, String> {
 
 /// Tells on the error stream what a load did not keep, so that no output of a command changes.
 fn say_not_kept(reply: &Reply) {
-    let note = match reply {
-        Reply::Project(Some(project)) => project.not_kept.as_deref(),
-        Reply::Changes(changes) => changes.not_kept.as_deref(),
-        _ => None,
+    let notes = match reply {
+        Reply::Project(Some(project)) => [project.not_kept.as_deref(), None],
+        Reply::Changes(changes) => [changes.not_kept.as_deref(), changes.not_stored.as_deref()],
+        _ => [None, None],
     };
-    if let Some(note) = note {
+    for note in notes.into_iter().flatten() {
         say(note);
     }
 }

@@ -643,3 +643,52 @@ fn a_schema_is_the_same_with_the_line_ends_of_any_system() {
         load(SPORTS).digest()
     );
 }
+
+#[test]
+fn a_change_that_the_database_does_not_store_is_listed_with_its_object() {
+    let image = load(SPORTS);
+    let table = |keyword: &str, value: &str| AttrText {
+        keyword: keyword.into(),
+        value: Some(value.into()),
+    };
+    let edits = [
+        DfEdit::SetAttribute {
+            object: ObjectRef::table("Customer"),
+            attribute: table("CATEGORY", "\"Sales\""),
+        },
+        DfEdit::SetAttribute {
+            object: ObjectRef::field("Customer", "Name"),
+            attribute: table("CAN-READ", "\"admin\""),
+        },
+        DfEdit::SetAttribute {
+            object: ObjectRef::field("Customer", "Name"),
+            attribute: table("CAN-WRITE", "\"admin\""),
+        },
+    ];
+    let edited = image.edit(&edits).expect("the edits are valid");
+    let compared = image.compare(&edited, &RenameHints::default());
+    assert_eq!(
+        image.changed_keys(&edited),
+        vec![ObjectKey::table("Customer")]
+    );
+    assert!(compared.diff.is_empty());
+    let listed: Vec<(String, String)> = compared
+        .not_stored
+        .iter()
+        .map(|change| (change.object.clone(), change.keyword.clone()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Customer".to_owned(), "CATEGORY".to_owned()),
+            ("Customer.Name".to_owned(), "CAN-READ".to_owned()),
+            ("Customer.Name".to_owned(), "CAN-WRITE".to_owned()),
+        ]
+    );
+    assert!(
+        image
+            .compare(&image, &RenameHints::default())
+            .not_stored
+            .is_empty()
+    );
+}
