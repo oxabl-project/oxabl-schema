@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Task};
 use oxabl_schema_api::{
-    Command, Connection, ConnectionState, Edit, Event, Failure, FailureKind, ObjectKind,
-    ObjectName, Project, RenameHint, Reply, SchemaSummary, SearchMatch, SimulationStep, TableView,
-    VersionId, VersionRef,
+    Command, Connection, ConnectionState, Edit, Event, Failure, FailureKind, ImportMode,
+    ObjectKind, ObjectName, Project, RenameHint, Reply, SchemaSummary, SearchMatch, SimulationStep,
+    TableView, VersionId, VersionRef,
 };
 use oxabl_schema_engine::Client;
 use oxabl_schema_link::Cancel;
@@ -124,6 +124,11 @@ pub enum SessionEvent {
     Exists {
         path: String,
         df: String,
+    },
+    /// An import of `path` would remove objects, which `message` names.
+    Removes {
+        path: String,
+        message: String,
     },
     Show(Show),
     /// Text for a screen reader, such as the result of a search.
@@ -521,13 +526,30 @@ impl Session {
         });
     }
 
+    /// Puts the `.df` file at `path` in the working copy. A file that would remove objects
+    /// becomes an event that asks what to do.
+    pub fn import_df(&mut self, path: String, mode: ImportMode, cx: &mut Context<Self>) {
+        let command = Command::ImportDf {
+            path: path.clone(),
+            mode,
+        };
+        self.try_send(command, cx, move |this, result, cx| match result {
+            Ok(_) => this.refresh(cx),
+            Err(failure) if failure.kind == FailureKind::Removes => {
+                cx.emit(SessionEvent::Removes {
+                    path,
+                    message: failure.message,
+                });
+            }
+            Err(failure) => cx.emit(SessionEvent::Failed(failure)),
+        });
+    }
+
     /// Opens the project at `path` and puts the schema of `df` in its working copy.
     pub fn open_with(&mut self, path: String, df: String, cx: &mut Context<Self>) {
         self.send(Command::OpenProject { path }, cx, |this, _, cx| {
             this.opened(cx);
-            this.send(Command::ImportDf { path: df }, cx, |this, _, cx| {
-                this.refresh(cx);
-            });
+            this.import_df(df, ImportMode::Ask, cx);
         });
     }
 
