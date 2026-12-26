@@ -13,6 +13,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Keystroke, PlatformInput,
     ScrollDelta, ScrollEvent, base::Root, point, px, size,
 };
+use oxabl_schema_api::{AttributeEdit, Command, Edit, ObjectKind, ObjectName};
 use oxabl_schema_app::session::Selected;
 use oxabl_schema_app::{AppAssets, Options, Shell};
 use oxabl_schema_engine::synthetic::{MemoryWorld, memory_parts, schema_df};
@@ -130,6 +131,96 @@ fn main() {
     moves(&mut run);
     typing(&mut run);
     typing_as_drawn(&mut run);
+    other_screens(&mut run);
+}
+
+/// Changes, Versions, Diagram and Health with the 2,000 tables: the switch, a redraw, and a key.
+fn other_screens(run: &mut Run) {
+    let client = run
+        .cx
+        .update(|cx| run.shell.read(cx).session().read(cx).client().clone());
+    for round in 0..3 {
+        let edits = (0..20)
+            .map(|field| Edit::Set {
+                object: ObjectName {
+                    kind: ObjectKind::Field,
+                    table: Some(format!("tab{:05}", 1_000 + round)),
+                    name: format!("fld{field:03}"),
+                },
+                attribute: AttributeEdit {
+                    keyword: "LABEL".into(),
+                    value: Some(format!("Changed {round}")),
+                },
+            })
+            .collect();
+        client
+            .call(Command::Edit { edits })
+            .unwrap_or_else(|failure| panic!("{failure}"));
+        if round < 2 {
+            let commit = Command::Commit {
+                message: format!("Round {round}"),
+                tag: None,
+            };
+            client
+                .call(commit)
+                .unwrap_or_else(|failure| panic!("{failure}"));
+        }
+    }
+    run.cx.update(|cx| {
+        let session = run.shell.read(cx).session().clone();
+        session.update(cx, |s, cx| s.refresh(cx));
+    });
+    run.settle(|run| {
+        run.cx
+            .update(|cx| !run.shell.read(cx).session().read(cx).is_busy())
+    });
+    for screen in ["changes", "versions", "diagram", "health"] {
+        let switch = run.frame(|window, cx| window.click(format!("go-{screen}"), cx));
+        println!("switch to {screen}: {:.1} ms", switch as f64 / 1000.0);
+        run.settle(|run| {
+            run.cx
+                .update(|cx| !run.shell.read(cx).session().read(cx).is_busy())
+        });
+        run.frame(|_, _| {});
+        idle(run, &format!("draw {screen} again"));
+        let mut times = Vec::with_capacity(FRAMES);
+        for step in 0..FRAMES {
+            let key = if step % 40 < 20 { "down" } else { "up" };
+            times.push(run.frame(|window, cx| press(window, key, cx)));
+        }
+        percentiles(&format!("a key on {screen}"), times);
+    }
+    all_tables_diagram(run);
+}
+
+/// The diagram of all 2,000 tables: the switch, a redraw, and a zoom.
+fn all_tables_diagram(run: &mut Run) {
+    run.frame(|window, cx| window.click("go-diagram", cx));
+    let switch = run.frame(|window, cx| window.click("diagram-all", cx));
+    println!(
+        "switch the diagram to all tables: {:.1} ms",
+        switch as f64 / 1000.0
+    );
+    run.settle(|run| {
+        run.cx.update(|cx| {
+            let session = run.shell.read(cx).session().read(cx);
+            !session.is_busy()
+        })
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    run.cx.run_until_parked();
+    run.frame(|_, _| {});
+    idle(run, "draw all tables of the diagram again");
+    let mut times = Vec::with_capacity(FRAMES);
+    for step in 0..FRAMES {
+        let id = if step % 2 == 0 {
+            "diagram-zoom-in"
+        } else {
+            "diagram-zoom-out"
+        };
+        times.push(run.frame(|window, cx| window.click(id, cx)));
+    }
+    percentiles("zoom the diagram of all tables", times);
 }
 
 /// The time of one input and of the frame that the window then draws because something changed,
