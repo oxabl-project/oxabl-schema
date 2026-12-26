@@ -42,10 +42,13 @@ impl Typed {
         None
     }
 
-    /// Counts `text` as applied to `table`, once the engine took it.
-    pub fn applied(&mut self, table: &str, text: String) {
+    /// Counts `text` as applied to `table`, once the engine took it. `shown` is what the editor
+    /// holds by then: a text that was put back meanwhile has nothing typed in it.
+    pub fn applied(&mut self, table: &str, text: String, shown: &str) {
         if self.of.as_deref() == Some(table) {
-            self.base = text;
+            if shown != self.base {
+                self.base = text;
+            }
         } else if let Some(draft) = self.drafts.get_mut(table) {
             if draft.text == text {
                 self.drafts.remove(table);

@@ -486,6 +486,25 @@ fn text_that_the_engine_refused_still_counts_as_typed(cx: &mut TestAppContext) {
     assert!(project_is_open(&ui, cx));
 }
 
+#[gpui_kit::test]
+fn a_revert_before_the_engine_answers_leaves_nothing_typed(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    type_in_the_text(&ui, cx);
+    ui.act(cx, |window, cx| {
+        window.click("text-apply", cx);
+        window.click("text-revert", cx);
+    });
+    ui.settle(cx);
+    let unsaved = cx.update(|cx| {
+        let shell = ui.shell.read(cx);
+        shell
+            .schema()
+            .map(|screen| screen.read(cx).text_unsaved(cx))
+    });
+    assert_eq!(unsaved, Some(false));
+}
+
 #[test]
 fn typed_text_past_the_limit_is_let_go_with_a_word() {
     let mut typed = Typed::default();

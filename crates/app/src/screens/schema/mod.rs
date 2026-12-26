@@ -893,7 +893,10 @@ impl SchemaScreen {
         self.session.update(cx, |s, cx| {
             s.edit_then(vec![edit], cx, move |cx| {
                 screen
-                    .update(cx, |screen, _| screen.typed.applied(&table.name, text))
+                    .update(cx, |screen, cx| {
+                        let shown = screen.text.read(cx).value().to_string();
+                        screen.typed.applied(&table.name, text, &shown);
+                    })
                     .ok();
             });
         });
