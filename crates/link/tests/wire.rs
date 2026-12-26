@@ -755,13 +755,12 @@ fn password_cases(out: &mut String) {
         start_case(case, RUNTIME, &words, false, out);
     }
     start_case("password without a value", RUNTIME, &["-P"], false, out);
-    start_case(
-        "password, runtime not local",
-        "bin/tool",
-        &["-P", "x"],
-        false,
-        out,
-    );
+    for (case, program) in [
+        ("password, runtime not local", "bin/kubectl"),
+        ("password, a start script", "bin/mpro"),
+    ] {
+        start_case(case, program, &["-P", "x"], false, out);
+    }
 }
 
 fn database_cases(out: &mut String) {
