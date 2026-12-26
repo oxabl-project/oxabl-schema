@@ -11,6 +11,7 @@
 - **Scripts turn FIND triggers off** with `DISABLE TRIGGERS FOR DUMP`, as well as the write triggers.
 - **A filter that no index answers is read under the limits of a scan** also when another condition of the same filter uses an index. Before, such a page could read a whole index range with no limit.
 - **Stop, a new sort or filter, and a slow page ask the OpenEdge runtime to end** before it is killed, and a cancelled page that finishes within two seconds keeps the runtime. A client that is killed in the middle of a read can bring a served database down.
+- **Every password of a local OpenEdge command stays out of the list of processes**, also with two databases and with a start script such as `mpro`. A password with a line break is refused with a reason.
 - Simulate shows what each script printed, and writes test rows that suit the new type of a field.
 
 ## 0.1.1

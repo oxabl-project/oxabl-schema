@@ -100,7 +100,7 @@ For the scratch database of a [simulation](migrations.md), the app starts the sa
 
 Never type a password into a connection. Put it in an environment variable and give the name of the variable under **Password from variable**, such as `OE_PASSWORD`. The app reads the variable when it connects. The password is never saved, logged or shown in a message. The dialog refuses a password in that field.
 
-When OpenEdge runs on this computer, the app gives the password to it in a parameter file (`-pf`) that only your user may read, and removes the file once the session has started. So the list of processes does not show it. In a container, the command that the dialog builds does the same inside the container. A **Command** that you type yourself, for example over SSH, puts `{env:NAME}` in its words as they are: there, the list of processes of the machine that runs the command shows the password.
+When OpenEdge runs on this computer, also when a script of yours starts it, the app gives each password to it in a parameter file (`-pf`) that only your user may read, and removes the file once the session has started. So the list of processes does not show it. A password with a line break cannot go that way, and the app refuses it. In a container, the command that the dialog builds does the same inside the container. A **Command** that you type yourself over SSH or Docker puts `{env:NAME}` in its words as they are: there, the list of processes of the machine that runs the command shows the password.
 
 ## Read-only or develop
 
