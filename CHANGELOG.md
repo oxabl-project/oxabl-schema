@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A plan that you ask for with new renames keeps the renames that its version holds, and **Save** keeps both. Before, the new answers replaced the held ones, and a rename that the version held could turn into a drop and an add.
 - **The export of data that the offline section drops runs again after the clients stop**, as the copies do, in the steps, the README, Simulate and Apply. A value written between the first run and the offline load is in the file. A run that stops leaves the file of the run before. Before, the file held the data as of the first run.
 - An export into the folder of an earlier export also stops at a script that you changed when the new export would write a file of the same name. Before, it replaced the file with no word.
 - An import that brings a character that the code page of the project lacks says so in the notes of the import: the first such character, where it is and the code page. Before, the first word was an error at the export.
