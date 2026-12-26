@@ -429,3 +429,39 @@ fn text_that_was_typed_stays_for_its_table_and_a_close_asks(cx: &mut TestAppCont
     });
     assert!(!project_is_open(&ui, cx));
 }
+
+fn index_flags(ui: &Ui, cx: &mut TestAppContext, name: &str) -> (bool, bool) {
+    cx.update(|cx| {
+        let session = ui.session.read(cx);
+        let table = session.table.as_ref();
+        let index = table.and_then(|t| t.indexes.iter().find(|i| i.name == name));
+        index.map_or((false, false), |i| (i.unique, i.inactive))
+    })
+}
+
+#[gpui_kit::test]
+fn two_quick_index_switches_both_count(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    click_label(&ui, cx, "Indexes");
+    ui.wait(cx, "the flags", |window, _| {
+        window.try_find("index-unique").is_some()
+    });
+    let name = cx.update(|cx| {
+        let session = ui.session.read(cx);
+        let table = session.table.as_ref();
+        let index = table.and_then(|t| t.indexes.iter().find(|i| !i.primary && !i.word));
+        index.map(|i| i.name.clone()).unwrap_or_default()
+    });
+    ui.act(cx, |window, cx| {
+        let path = window.find_by_label(&name).path().to_vec();
+        window.click(path.last().cloned().unwrap_or_else(|| panic!("an id")), cx);
+    });
+    let (unique, inactive) = index_flags(&ui, cx, &name);
+    ui.act(cx, |window, cx| {
+        window.click("index-unique", cx);
+        window.click("index-inactive", cx);
+    });
+    ui.settle(cx);
+    assert_eq!(index_flags(&ui, cx, &name), (!unique, !inactive));
+}

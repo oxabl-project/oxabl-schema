@@ -16,7 +16,7 @@ use oxabl_schema_api::{Edit, IndexFieldView, IndexView, TableView};
 
 use super::df;
 use crate::actions::{CellDown, CellFirst, CellLast, CellNext, CellPrevious, CellUp, GRID};
-use crate::session::Session;
+use crate::session::{Session, SessionEvent};
 use crate::theme::Look;
 use crate::widgets::{caption, icon_button, quiet};
 
@@ -31,6 +31,8 @@ pub struct IndexPanel {
     add: Entity<SelectState<Vec<SharedString>>>,
     /// The choices of `add`, to know when to set them again.
     choices: Vec<SharedString>,
+    /// The last change sent and the table it was made on, until the table comes back.
+    sent: Option<(Rc<TableView>, IndexView)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -64,6 +66,11 @@ impl IndexPanel {
                 },
             ),
             cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.subscribe(&session, |this, _, event: &SessionEvent, _| {
+                if matches!(event, SessionEvent::Failed(_)) {
+                    this.sent = None;
+                }
+            }),
         ];
         IndexPanel {
             session,
@@ -71,6 +78,7 @@ impl IndexPanel {
             selected: None,
             add,
             choices: Vec::new(),
+            sent: None,
             _subscriptions: subscriptions,
         }
     }
@@ -125,11 +133,22 @@ impl IndexPanel {
         let Some((table, at)) = self.current(cx) else {
             return;
         };
-        let mut index = table.indexes[at].clone();
+        let sent = self.sent.take();
+        let mut index = match sent {
+            Some((from, sent))
+                if Rc::ptr_eq(&from, &table) && sent.name == table.indexes[at].name =>
+            {
+                sent
+            }
+            _ => table.indexes[at].clone(),
+        };
+        let before = index.clone();
         f(&mut index);
-        if index == table.indexes[at] || index.fields.is_empty() {
+        if index == before || index.fields.is_empty() {
+            self.sent = Some((table, before));
             return;
         }
+        self.sent = Some((table.clone(), index.clone()));
         let edits = vec![
             Edit::Remove {
                 object: df::index(&table.name, &index.name),
