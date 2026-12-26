@@ -75,15 +75,16 @@ const NUMBER_FUNCTIONS: &str = concat!(
 const DATE_FUNCTIONS: &str = concat!(
     "FUNCTION yearOk RETURNS LOGICAL (INPUT pcText AS CHARACTER, INPUT pcOrder AS CHARACTER):\n",
     "  DEFINE VARIABLE cDay AS CHARACTER NO-UNDO.\n",
+    "  DEFINE VARIABLE cYear AS CHARACTER NO-UNDO.\n",
     "  cDay = ENTRY(1, TRIM(pcText), \" \").\n",
     "  IF INDEX(cDay, \"T\") > 0 THEN\n",
     "    cDay = SUBSTRING(cDay, 1, INDEX(cDay, \"T\") - 1).\n",
     "  cDay = REPLACE(REPLACE(cDay, \"-\", \"/\"), \".\", \"/\").\n",
-    "  IF NUM-ENTRIES(cDay, \"/\") = 1 THEN\n",
-    "    RETURN LENGTH(cDay) = 8.\n",
-    "  IF NUM-ENTRIES(cDay, \"/\") <> 3 THEN\n",
-    "    RETURN FALSE.\n",
-    "  RETURN LENGTH(ENTRY(IF pcOrder BEGINS \"y\" THEN 1 ELSE 3, cDay, \"/\")) >= 4.\n",
+    "  IF NUM-ENTRIES(cDay, \"/\") = 3 THEN\n",
+    "    cYear = ENTRY(IF pcOrder BEGINS \"y\" THEN 1 ELSE 3, cDay, \"/\").\n",
+    "  ELSE IF LENGTH(cDay) = 8 THEN\n",
+    "    cYear = cDay.\n",
+    "  RETURN LENGTH(cYear) >= 4 AND TRIM(cYear, \"0123456789\") = \"\".\n",
     "END FUNCTION.\n"
 );
 
@@ -197,7 +198,7 @@ impl Copy<'_> {
                 "placesOf({read}, SESSION:NUMERIC-DECIMAL-POINT) = 0 AND groupsOk({read}, SESSION:NUMERIC-SEPARATOR, SESSION:NUMERIC-DECIMAL-POINT)"
             )),
             (Some(TextForm::Dates), SchemaType::Date) => Some(format!(
-                "NUM-ENTRIES(TRIM({read}), \" \") = 1 AND yearOk({read}, cDateFormat)"
+                "NUM-ENTRIES(TRIM({read}), \" \") = 1 AND INDEX({read}, \"T\") = 0 AND INDEX({read}, \":\") = 0 AND yearOk({read}, cDateFormat)"
             )),
             (Some(TextForm::Dates), _) => Some(format!("yearOk({read}, cDateFormat)")),
             _ => None,
