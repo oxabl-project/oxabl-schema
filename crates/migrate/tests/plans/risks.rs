@@ -52,6 +52,7 @@ fn a_decimal_field_warns_of_fewer_places_also_when_it_gets_narrower() {
         0,
         "a field with no DECIMALS has none"
     );
+    assert_eq!(decimals("", "  DECIMALS 0\n"), 0);
     let wide = "  MAX-WIDTH 30\n  DECIMALS 4\n";
     let narrow = "  MAX-WIDTH 20\n  DECIMALS 2\n";
     assert_eq!(decimals(wide, narrow), 1);

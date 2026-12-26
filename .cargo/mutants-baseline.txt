@@ -424,3 +424,7 @@ crates/migrate/src/sections.rs: replace prove -> Result<(), Vec<String>> with Ok
 
 # migrate: the limit of 100,000 steps needs a schema of that many scripts and moves.
 crates/migrate/src/steps.rs: replace < with <= in Steps<'_>::push
+
+# migrate: a copy always comes with an offline section, which drops the old field, so a plan with no
+# offline section has no copy to run again.
+crates/migrate/src/steps.rs: replace == with != in steps
