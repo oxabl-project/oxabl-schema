@@ -12,6 +12,8 @@
 - **A filter that no index answers is read under the limits of a scan** also when another condition of the same filter uses an index. Before, such a page could read a whole index range with no limit.
 - **Stop, a new sort or filter, and a slow page ask the OpenEdge runtime to end** before it is killed, and a cancelled page that finishes within two seconds keeps the runtime. A client that is killed in the middle of a read can bring a served database down.
 - **Every password of a local OpenEdge command stays out of the list of processes**, also with two databases and with a start script such as `mpro`. A password with a line break is refused with a reason.
+- **An index build or an area move on a local database opens the database again** also when its folder has a space or a comma. A connection with a password leaves the step to you, with the `proutil` line, as a remote one does. Before, the step failed after `proutil` had worked.
+- **A search in the word index of an array field** names the element and shows its text, not `?`.
 - Simulate shows what each script printed, and writes test rows that suit the new type of a field.
 
 ## 0.1.1

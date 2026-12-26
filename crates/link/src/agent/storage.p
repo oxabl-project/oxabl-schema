@@ -40,6 +40,22 @@ FUNCTION storageWords RETURNS CHARACTER (INPUT pcKind AS CHARACTER, INPUT pcTabl
     RETURN "tablemove " + shellWord(pcTable) + " " + shellWord(pcArea).
 END FUNCTION.
 
+/* The words that connect the database again after proutil: its name in quotes and the
+   other parameters of the session. ? when they cannot be rebuilt: the session does not
+   keep its password, and a name with a quote would end the quotes. */
+FUNCTION reconnectWords RETURNS CHARACTER (INPUT pcName AS CHARACTER, INPUT pcParams AS CHARACTER):
+    DEFINE VARIABLE cRest AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE i     AS INTEGER   NO-UNDO.
+
+    IF pcName = ? OR pcParams = ? OR INDEX(pcName, CHR(34)) > 0 THEN RETURN ?.
+    DO i = 1 TO NUM-ENTRIES(pcParams):
+        IF TRIM(ENTRY(i, pcParams)) = "-P" OR TRIM(ENTRY(i, pcParams)) BEGINS "-P " THEN RETURN ?.
+    END.
+    cRest = REPLACE(pcParams, "-db " + pcName, "").
+    IF cRest = pcParams THEN RETURN ?.
+    RETURN "-db " + CHR(34) + pcName + CHR(34) + " " + REPLACE(TRIM(cRest, ","), ",", " ").
+END FUNCTION.
+
 /* Adds an area to the scratch database, so that a move has its target. */
 PROCEDURE addArea:
     DEFINE INPUT PARAMETER pcArea AS CHARACTER NO-UNDO.
@@ -72,6 +88,7 @@ PROCEDURE doStorage:
     DEFINE VARIABLE cOut     AS CHARACTER NO-UNDO.
     DEFINE VARIABLE cText    AS CHARACTER NO-UNDO.
     DEFINE VARIABLE cDir     AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE cConnect AS CHARACTER NO-UNDO.
     DEFINE VARIABLE lSingle  AS LOGICAL   NO-UNDO.
     DEFINE VARIABLE lRemote  AS LOGICAL   NO-UNDO.
 
@@ -95,17 +112,18 @@ PROCEDURE doStorage:
            cDlc = REPLACE(OS-GETENV("DLC"), "~\", "/")
            lSingle = LOOKUP("-1", cParams) > 0
            lRemote = INDEX(cParams, "-H ") > 0 OR INDEX(cParams, "-S ") > 0
+           cConnect = reconnectWords(PDBNAME(1), cParams)
            cWords = storageWords(pcKind, pcTable, pcIndex, pcArea, NOT lSingle).
     cTool = (IF cDlc = ? THEN "" ELSE cDlc) + "/bin/" + (IF OPSYS = "WIN32" THEN "proutil.bat" ELSE "proutil").
     FILE-INFO:FILE-NAME = cTool.
-    IF lRemote OR cDlc = ? OR FILE-INFO:FULL-PATHNAME = ? OR NOT shellSafe(cDb + cDlc + SESSION:TEMP-DIRECTORY) THEN DO:
+    IF lRemote OR cConnect = ? OR cDlc = ? OR FILE-INFO:FULL-PATHNAME = ?
+       OR NOT shellSafe(cDb + cDlc + SESSION:TEMP-DIRECTORY) THEN DO:
         RUN sendLine("OK" + gcTab + "person" + gcTab + toWire("proutil " + shellWord(cDb) + " -C " + cWords)).
         RETURN.
     END.
     ASSIGN cOut = tempFile(".txt")
            cDir = RIGHT-TRIM(REPLACE(SESSION:TEMP-DIRECTORY, "~\", "/"), "/").
     IF pcKind = "MOVE" AND gcScratch <> "" THEN RUN addArea(pcArea).
-    cParams = DBPARAM(1).
     /* proutil waits for every session that the database had when it started,
        this one included, so this one leaves for the time of the step. */
     DISCONNECT VALUE(LDBNAME(1)) NO-ERROR.
@@ -117,7 +135,7 @@ PROCEDURE doStorage:
         OS-COMMAND SILENT VALUE("cd " + shellWord(cDir) + " && " + shellWord(cTool) + " "
                                 + shellWord(cDb) + " -C " + cWords + " > " + shellWord(cOut)
                                 + " 2>&1 < /dev/null").
-    CONNECT VALUE(REPLACE(cParams, ",", " ")) NO-ERROR.
+    CONNECT VALUE(cConnect) NO-ERROR.
     cText = fileText(cOut, 0).
     OS-DELETE VALUE(cOut).
     IF NUM-DBS < 1 THEN DO:
