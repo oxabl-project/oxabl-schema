@@ -317,7 +317,9 @@ fn a_read_open_refuses_a_damaged_file_and_leaves_it_as_it_is() {
     let whole = open(&path).must("the project opens");
     assert_eq!(whole.head(), Some(VersionId(1)));
     drop(whole);
-    assert!(ReadShelf::default().open(&path).is_ok());
+    let store = ReadShelf::default().open(&path).must("the project");
+    assert!(ReadShelf::default().discard(&path, store).is_err());
+    assert!(path.exists());
 }
 
 fn tear(path: &Path) -> Vec<u8> {

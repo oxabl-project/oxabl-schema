@@ -424,6 +424,7 @@ fn a_copy_of_text_names_the_format_that_it_reads() {
     assert!(abl.contains("INITIAL \"mdy\""), "{abl}");
     assert!(title.contains("month, day, year"), "{title}");
     assert!(title.contains("fewer than four digits"), "{title}");
+    assert!(title.contains("stops at a date with a time"), "{title}");
     let (_, title) = risk("datetime");
     assert!(title.contains("fewer than four digits"), "{title}");
     assert!(!title.contains("with a time"), "{title}");

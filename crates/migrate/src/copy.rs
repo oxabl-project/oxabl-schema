@@ -70,7 +70,8 @@ const NUMBER_FUNCTIONS: &str = concat!(
     "END FUNCTION.\n"
 );
 
-/// Whether a date in text has a year of four digits, where the order of the session puts it.
+/// Whether a date in text has a year of four digits, where the order of the session puts it. Eight
+/// digits with nothing between them always do.
 const DATE_FUNCTIONS: &str = concat!(
     "FUNCTION yearOk RETURNS LOGICAL (INPUT pcText AS CHARACTER, INPUT pcOrder AS CHARACTER):\n",
     "  DEFINE VARIABLE cDay AS CHARACTER NO-UNDO.\n",
@@ -78,6 +79,8 @@ const DATE_FUNCTIONS: &str = concat!(
     "  IF INDEX(cDay, \"T\") > 0 THEN\n",
     "    cDay = SUBSTRING(cDay, 1, INDEX(cDay, \"T\") - 1).\n",
     "  cDay = REPLACE(REPLACE(cDay, \"-\", \"/\"), \".\", \"/\").\n",
+    "  IF NUM-ENTRIES(cDay, \"/\") = 1 THEN\n",
+    "    RETURN LENGTH(cDay) = 8.\n",
     "  IF NUM-ENTRIES(cDay, \"/\") <> 3 THEN\n",
     "    RETURN FALSE.\n",
     "  RETURN LENGTH(ENTRY(IF pcOrder BEGINS \"y\" THEN 1 ELSE 3, cDay, \"/\")) >= 4.\n",
