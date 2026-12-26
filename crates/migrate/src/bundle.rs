@@ -5,6 +5,7 @@ use oxabl_schema_api::{
     VersionRef,
 };
 
+use crate::script::is_export;
 use crate::{BundleFile, storage};
 
 pub(crate) fn section_file(kind: SectionKind) -> &'static str {
@@ -106,6 +107,10 @@ fn step_line(
             SectionKind::Offline if stopped => load(*section),
             SectionKind::Offline => format!("Stop the clients. {}", load(*section)),
         },
+        StepAction::Script { name } if again && is_export(name) => format!(
+            "Run `{}` again. It writes the rows as they are now, and replaces the file of the first run only when it ends.",
+            script_path(scripts, name)
+        ),
         StepAction::Script { name } if again => format!(
             "Run `{}` again. It copies only the rows that changed since the first run.",
             script_path(scripts, name)
@@ -143,14 +148,22 @@ fn readme(migration: &Migration, scripts: &[BundleFile]) -> String {
     let mut deployed = false;
     let mut stopped = false;
     let mut ran = BTreeSet::new();
-    for step in &migration.steps {
+    for (at, step) in migration.steps.iter().enumerate() {
         let again =
             matches!(&step.action, StepAction::Script { name } if !ran.insert(name.as_str()));
         if !deployed && (again || after_deploy(step, &migration.scripts)) {
             steps.push("Deploy the new programs.".to_string());
             deployed = true;
         }
-        if again && !stopped {
+        let online = migration.steps[at..].iter().any(|later| {
+            matches!(
+                &later.action,
+                StepAction::Load {
+                    section: SectionKind::PostDeploy
+                }
+            )
+        });
+        if again && !stopped && !online {
             steps.push("Stop the clients.".to_string());
             stopped = true;
         }

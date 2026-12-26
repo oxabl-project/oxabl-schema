@@ -550,7 +550,7 @@ impl DatabaseSide {
         let outcome = self.with_link(events, |link| match planned.action {
             Action::Load(df) => link.load(df, cancel).map(|()| Ran::Passed),
             Action::Script(abl) => {
-                let placed = exports.place(abl, version);
+                let placed = exports.place(abl, version, planned.repeat);
                 link.run(&placed, cancel).map(ran)
             }
             Action::Activate { table, index } => {

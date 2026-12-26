@@ -248,3 +248,39 @@ fn an_import_says_when_it_changes_the_code_page_and_a_delta_never_does() {
     );
     assert_eq!(page(), "cpstream=UTF-8");
 }
+
+/// The note of an import of `df` over a new project of ISO8859-1.
+fn note_of(name: &str, df: &str, mode: oxabl_schema_api::ImportMode) -> Option<String> {
+    let directory = folder(name);
+    let app = project(&directory, b"plain");
+    let file = directory.join("more.df");
+    std::fs::write(&file, df).must();
+    let import = Command::ImportDf {
+        path: text(&file),
+        mode,
+    };
+    let Reply::Project(Some(project)) = app.call(import).must() else {
+        panic!("a project")
+    };
+    project.not_kept
+}
+
+#[test]
+fn an_import_names_the_first_character_that_the_code_page_of_the_project_lacks() {
+    use oxabl_schema_api::ImportMode;
+    let end = ".\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
+    let delta = format!("UPDATE TABLE \"Item\"\n  LABEL \"Price \u{20ac}\"\n\n{end}");
+    let note = note_of("lacks-delta", &delta, ImportMode::Ask).must();
+    for word in ["\u{20ac} (U+20AC)", "Item", "ISO8859-1"] {
+        assert!(note.contains(word), "{note}");
+    }
+    let field = "ADD TABLE \"Item\"\n  AREA \"Data\"\n  DUMP-NAME \"item\"\n\n\
+        ADD FIELD \"Price\" OF \"Item\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  LABEL \"\u{20ac}\"\n\n";
+    let note = note_of("lacks-add", &format!("{field}{end}"), ImportMode::Add).must();
+    assert!(
+        note.contains("Item.Price") && note.contains("ISO8859-1"),
+        "{note}"
+    );
+    let plain = format!("UPDATE TABLE \"Item\"\n  LABEL \"cafe\"\n\n{end}");
+    assert_eq!(note_of("lacks-none", &plain, ImportMode::Ask), None);
+}

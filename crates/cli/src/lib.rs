@@ -66,8 +66,8 @@ Usage:
 A and B are .df files, or with --project P: draft, head, empty, a version number or a tag.
 OP is =, begins, contains, > or <, or unknown with no value. Give --where up to 8 times.
 --force replaces a working copy that has changes. --json prints JSON.
---add puts the objects of a .df file in the working copy. --replace makes it equal to the file.
-One of them is needed when the file would remove objects.
+--add puts the objects of a .df file in the working copy and removes nothing. --replace makes it
+equal to the file. One of them is needed when the file would remove a table, a field or an index.
 Exit codes: 0 done, 1 check found a problem or migrate cannot make a change, 2 error.
 On Windows, oxabl-schema opens the window and oxabl-schema-cli runs the commands.";
 

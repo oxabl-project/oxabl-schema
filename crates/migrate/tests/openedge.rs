@@ -1010,11 +1010,13 @@ fn typed(kind: &str, extent: &str, index: &str) -> String {
         "integer" | "int64" => "->,>>>,>>>,>>9",
         "decimal" => "->>,>>9.99",
         "date" => "99/99/99",
+        "datetime" => "99/99/9999 HH:MM:SS.SSS",
+        "datetime-tz" => "99/99/9999 HH:MM:SS.SSS+HH:MM",
         _ => "x(12)",
     };
     let initial = match kind {
         "character" => "\"\"",
-        "date" => "?",
+        "date" | "datetime" | "datetime-tz" => "?",
         _ => "\"0\"",
     };
     let extent = if kind == "decimal" {
@@ -1214,6 +1216,39 @@ fn a_copy_of_text_to_a_date_reads_the_format_at_its_top() {
     settled(result);
 }
 
+fn year_by_order(place: &Place) -> Result<(), String> {
+    let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = \"0\".\n";
+    let (mut link, mut migration) = started(place, "years", ("character", "date"), rows)?;
+    for script in &mut migration.scripts {
+        script.abl = script.abl.replace("INITIAL \"mdy\"", "INITIAL \"ymd\"");
+    }
+    for (value, copies) in [
+        ("30/01/02", false),
+        ("2030/01/02", true),
+        ("01/02/2030", false),
+    ] {
+        set_amt(link.as_mut(), 1, value)?;
+        let (passed, output) = copy_of(link.as_mut(), &migration)?;
+        needs(
+            passed,
+            copies,
+            &format!("{value} in the year-first format"),
+            &output,
+        )?;
+    }
+    Ok(())
+}
+
+/// The year of a text date has four digits where the date order of the script puts it.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_copy_of_text_to_a_date_looks_for_the_year_where_the_order_puts_it() {
+    let place = place();
+    let result = year_by_order(&place);
+    place.remove("years");
+    settled(result);
+}
+
 fn duplicates(place: &Place) -> Result<(), String> {
     let (from, to) = (typed("character", "", ""), typed("character", "", "UNIQUE"));
     let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = \"a\".\nCREATE Item. ASSIGN Item.Num = 2 Item.Amt = \"a\".\n";
@@ -1258,6 +1293,60 @@ fn lossy_copy(place: &Place) -> Result<(), String> {
     }
 }
 
+fn export_again(place: &Place) -> Result<(), String> {
+    let (from, to) = (typed("decimal", "", ""), typed("integer", "", ""));
+    let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = 2.5.\n";
+    let (mut link, migration) = with_rows(place, "again", (&from, &to), rows)?;
+    let steps: Vec<&str> = migration.steps.iter().map(|s| s.name.as_str()).collect();
+    let (first, again) = ("Run export-item-amt", "Run export-item-amt again");
+    let offline = "Load the offline section";
+    let at = |name: &str| steps.iter().position(|step| *step == name);
+    if !(at(first) < at(again) && at(again) < at(offline) && at(again).is_some()) {
+        return Err(format!("the export does not run again: {steps:?}"));
+    }
+    let file = format!("{}/Item-Amt.d", place.folder("again"));
+    let (passed, output) = tried(link.as_mut(), &migration, "export-item-amt")?;
+    needs(passed, true, "the first export", &output)?;
+    ran(
+        link.as_mut(),
+        "FIND Item WHERE Item.Num = 1 EXCLUSIVE-LOCK. Item.Amt = 3.5.\nCREATE Item. ASSIGN Item.Num = 2 Item.Amt = 4.5.\n",
+    )?;
+    place.shell(&format!("mkdir {file}.new"))?;
+    let (passed, output) = tried(link.as_mut(), &migration, "export-item-amt")?;
+    needs(
+        passed,
+        false,
+        "an export that cannot open its new file",
+        &output,
+    )?;
+    let kept = place.shell(&format!("cat {file}"))?;
+    if !kept.contains("2.5") || kept.contains("3.5") {
+        return Err(format!("the file of the first run is not kept: {kept:?}"));
+    }
+    place.shell(&format!("rmdir {file}.new"))?;
+    let (passed, output) = tried(link.as_mut(), &migration, "export-item-amt")?;
+    needs(passed, true, "the export again", &output)?;
+    let written = place.shell(&format!("cat {file}"))?;
+    if !(written.contains("3.5") && written.contains("4.5")) || written.contains("2.5") {
+        return Err(format!(
+            "the values written in between are not there: {written:?}"
+        ));
+    }
+    place.shell(&format!("test ! -e {file}.new"))?;
+    Ok(())
+}
+
+/// The export of data that the offline section drops runs again after the clients stop. A value
+/// written between the two runs is in the file, and a run that stops leaves the first file.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn an_export_runs_again_and_keeps_the_first_file_when_it_stops() {
+    let place = place();
+    let result = export_again(&place);
+    place.remove("again");
+    settled(result);
+}
+
 /// A copy that keeps less than the old field holds is data loss, and the
 /// export of the old values runs.
 #[test]
@@ -1277,7 +1366,7 @@ struct Fit {
     copies: &'static [(&'static str, &'static str)],
 }
 
-const FITS: [Fit; 4] = [
+const FITS: [Fit; 6] = [
     Fit {
         to: "integer",
         stops: &[
@@ -1310,8 +1399,30 @@ const FITS: [Fit; 4] = [
     },
     Fit {
         to: "date",
-        stops: &["12/31/2026 10:00", "13/31/2026"],
+        stops: &[
+            "12/31/2026 10:00",
+            "13/31/2026",
+            "01/01/30",
+            "1/2/3",
+            "12/31/076",
+        ],
         copies: &[("12/31/2026", "DATE(12, 31, 2026)")],
+    },
+    Fit {
+        to: "datetime",
+        stops: &["01/01/30 10:00:00.000", "1/2/3 10:00:00.000"],
+        copies: &[(
+            "12/31/2026 10:00:00.000",
+            "DATETIME(12, 31, 2026, 10, 0, 0, 0)",
+        )],
+    },
+    Fit {
+        to: "datetime-tz",
+        stops: &["01/01/30 10:00:00.000+01:00", "1/2/3 10:00:00.000+01:00"],
+        copies: &[(
+            "12/31/2026 10:00:00.000+00:00",
+            "DATETIME-TZ(12, 31, 2026, 10, 0, 0, 0, 0)",
+        )],
     },
 ];
 

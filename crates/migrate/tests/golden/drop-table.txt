@@ -10,8 +10,9 @@ From the newest version to the working copy.
 1. Back up the database.
 2. Run `before/01-export-note.p`.
 3. Deploy the new programs.
-4. Load `3-post-deploy.df` with the Data Dictionary.
-5. Recompile the programs.
+4. Run `before/01-export-note.p` again. It writes the rows as they are now, and replaces the file of the first run only when it ends.
+5. Load `3-post-deploy.df` with the Data Dictionary.
+6. Recompile the programs.
 
 `up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
 
@@ -36,7 +37,7 @@ From the newest version to the working copy.
     {
       "name": "export-note",
       "phase": "before",
-      "abl": "/* Writes the rows of Note to note.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Note.\n\nOUTPUT STREAM sOut TO VALUE(\"note.d\").\nFOR EACH Note NO-LOCK:\n  EXPORT STREAM sOut Note.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"note.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
+      "abl": "/* Writes the rows of Note to note.d before the table is dropped. Optional. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\nDEFINE VARIABLE cFile AS CHARACTER NO-UNDO.\n\ncFile = \"note.d\".\nDISABLE TRIGGERS FOR DUMP OF Note.\n\nOUTPUT STREAM sOut TO VALUE(cFile + \".new\").\nFOR EACH Note NO-LOCK:\n  EXPORT STREAM sOut Note.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nOS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\nIF OS-ERROR <> 0 THEN DO:\n  OS-DELETE VALUE(cFile).\n  OS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\nEND.\nIF OS-ERROR <> 0 THEN\n  RETURN ERROR \"The file \" + cFile + \" could not be replaced. The new one is in \" + cFile + \".new.\".\nMESSAGE \"Done:\" iRows \"rows written to\" cFile.\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
       "generated": true
     }
   ],
@@ -57,6 +58,13 @@ From the newest version to the working copy.
   "steps": [
     {
       "name": "Run export-note",
+      "action": {
+        "action": "script",
+        "name": "export-note"
+      }
+    },
+    {
+      "name": "Run export-note again",
       "action": {
         "action": "script",
         "name": "export-note"
@@ -104,7 +112,7 @@ DROP TABLE "Note"
 
 
 === before/01-export-note.p ===
-/* Writes the rows of Note to note.d before the table is dropped. Optional. */
+/* Writes the rows of Note to note.d before the table is dropped. Optional. Safe to run again. */
 BLOCK-LEVEL ON ERROR UNDO, THROW.
 
 DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
@@ -117,10 +125,12 @@ SESSION:DATE-FORMAT = "mdy".
 
 DEFINE VARIABLE iRows AS INT64 NO-UNDO.
 DEFINE STREAM sOut.
+DEFINE VARIABLE cFile AS CHARACTER NO-UNDO.
 
+cFile = "note.d".
 DISABLE TRIGGERS FOR DUMP OF Note.
 
-OUTPUT STREAM sOut TO VALUE("note.d").
+OUTPUT STREAM sOut TO VALUE(cFile + ".new").
 FOR EACH Note NO-LOCK:
   EXPORT STREAM sOut Note.
   iRows = iRows + 1.
@@ -128,7 +138,14 @@ FOR EACH Note NO-LOCK:
     MESSAGE "Rows written:" iRows.
 END.
 OUTPUT STREAM sOut CLOSE.
-MESSAGE "Done:" iRows "rows written to" "note.d".
+OS-RENAME VALUE(cFile + ".new") VALUE(cFile).
+IF OS-ERROR <> 0 THEN DO:
+  OS-DELETE VALUE(cFile).
+  OS-RENAME VALUE(cFile + ".new") VALUE(cFile).
+END.
+IF OS-ERROR <> 0 THEN
+  RETURN ERROR "The file " + cFile + " could not be replaced. The new one is in " + cFile + ".new.".
+MESSAGE "Done:" iRows "rows written to" cFile.
 FINALLY:
   SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
   SESSION:DATE-FORMAT = cDates.

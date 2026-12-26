@@ -63,8 +63,9 @@ fn refuse_link(world: &dyn World, folder: &Path, path: &Path) -> Result<(), Fail
     Ok(())
 }
 
-/// The files of an earlier export that the new one does not write. A file
-/// that someone changed stops the export, because its text is nowhere else.
+/// The files of an earlier export that the new one does not write. A file that someone changed
+/// stops the export, because its text is nowhere else, and so does a file that the new export
+/// would replace.
 fn stale(
     world: &dyn World,
     folder: &Path,
@@ -72,22 +73,29 @@ fn stale(
 ) -> Result<Vec<PathBuf>, Failure> {
     let mut stale = Vec::new();
     for (path, bytes) in earlier(world, folder)? {
-        if files.iter().any(|(new, _)| *new == path) {
+        let replaced = files.iter().any(|(new, _)| *new == path);
+        if replaced && path.as_os_str() == MANIFEST {
             continue;
         }
-        refuse_link(world, folder, &path)?;
+        if !replaced {
+            refuse_link(world, folder, &path)?;
+        }
         let full = folder.join(&path);
         let kind = world.kind(&full).map_err(storage)?;
         if kind == PathKind::Missing {
             continue;
         }
         if kind != PathKind::File || world.read(&full).map_err(storage)? != bytes {
-            return Err(another_folder(
-                &full,
-                "is not in the new export, and it was changed.",
-            ));
+            let why = if replaced {
+                "is in the new export, and it was changed."
+            } else {
+                "is not in the new export, and it was changed."
+            };
+            return Err(another_folder(&full, why));
         }
-        stale.push(full);
+        if !replaced {
+            stale.push(full);
+        }
     }
     Ok(stale)
 }

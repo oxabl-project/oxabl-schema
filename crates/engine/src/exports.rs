@@ -98,21 +98,22 @@ impl Exports {
         abl
     }
 
-    /// `abl` with its export written into the folder of `version`, never over a file.
-    /// A script that does not export the way the app writes it stays as it is.
-    pub fn place(&self, abl: &str, version: VersionId) -> String {
-        const OPEN: &str = "OUTPUT STREAM sOut TO VALUE(";
+    /// `abl` with its export written into the folder of `version`. The first run never writes over
+    /// a file; a repeat run replaces the file of the run before. A script that does not export the
+    /// way the app writes it stays as it is.
+    pub fn place(&self, abl: &str, version: VersionId, repeat: bool) -> String {
+        const NAMED: &str = "cFile = ";
         const THROWS: &str = "BLOCK-LEVEL ON ERROR UNDO, THROW.";
         if !abl.lines().any(|line| line == THROWS) {
             return abl.to_string();
         }
-        let mut opens = abl.lines().filter(|line| line.starts_with(OPEN));
-        let (Some(line), None) = (opens.next(), opens.next()) else {
+        let mut names = abl.lines().filter(|line| line.starts_with(NAMED));
+        let (Some(line), None) = (names.next(), names.next()) else {
             return abl.to_string();
         };
         let Some(file) = line
-            .strip_prefix(OPEN)
-            .and_then(|rest| rest.strip_suffix(")."))
+            .strip_prefix(NAMED)
+            .and_then(|rest| rest.strip_suffix('.'))
         else {
             return abl.to_string();
         };
@@ -126,16 +127,17 @@ impl Exports {
             return abl.to_string();
         }
         let path = format!("cOxsFolder + \"/\" + {file}");
-        let check = format!(
-            "FILE-INFO:FILE-NAME = {path}.\n\
-             IF FILE-INFO:FULL-PATHNAME <> ? THEN\n\
-             \x20 UNDO, THROW NEW Progress.Lang.AppError({path} + \" is there already. Nothing was written.\", 550).\n"
-        );
-        let opened = format!("{}{check}{OPEN}{path}).", self.setup(version));
-        abl.replace(line, &opened).replace(
-            &format!("\"rows written to\" {file}."),
-            &format!("\"rows written to\" {path}."),
-        )
+        let check = if repeat {
+            String::new()
+        } else {
+            format!(
+                "FILE-INFO:FILE-NAME = {path}.\n\
+                 IF FILE-INFO:FULL-PATHNAME <> ? THEN\n\
+                 \x20 UNDO, THROW NEW Progress.Lang.AppError({path} + \" is there already. Nothing was written.\", 550).\n"
+            )
+        };
+        let named = format!("{}{check}{NAMED}{path}.", self.setup(version));
+        abl.replace(line, &named)
     }
 }
 

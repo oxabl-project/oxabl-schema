@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use oxabl_schema_api::{
     ASK_RUN_SCRIPTS, Access, AppliedMigration, Event, Failure, FailureKind, Migration,
-    MigrationScript, RenameHint, Reply, ScriptPhase, SimulationStep, VersionId, VersionRef,
+    MigrationScript, ObjectName, RenameHint, Reply, ScriptPhase, SimulationStep, VersionId,
+    VersionRef,
 };
 use oxabl_schema_image::Image;
 use oxabl_schema_link::is_object_name;
@@ -62,6 +63,22 @@ pub const SIMULATED_TABLES_MAX: usize = 200;
 /// The rows that a simulation makes in each table that changes.
 pub const SIMULATED_ROWS: u32 = 3;
 
+/// The renames that a person answered, and those that the version holds for objects that they do
+/// not name.
+fn with_stored(answered: &[RenameHint], stored: &[RenameHint]) -> Vec<RenameHint> {
+    let same = |a: &ObjectName, b: &ObjectName| (a.kind, &a.table) == (b.kind, &b.table);
+    let clash = |new: &RenameHint, held: &RenameHint| {
+        let in_table = same(&new.object, &held.object);
+        in_table
+            && (new.object.name.eq_ignore_ascii_case(&held.object.name)
+                || new.new_name.eq_ignore_ascii_case(&held.new_name))
+    };
+    let kept = stored
+        .iter()
+        .filter(|held| answered.iter().all(|new| !clash(new, held)));
+    answered.iter().chain(kept).cloned().collect()
+}
+
 impl SchemaSide {
     pub fn plan(&mut self, from: &VersionRef, to: &VersionRef, renames: &[RenameHint]) -> Answer {
         let from_image = self.resolve(from)?;
@@ -70,11 +87,7 @@ impl SchemaSide {
             VersionRef::Version(id) => self.stored(*id)?,
             _ => StoredMigration::default(),
         };
-        let renames = if renames.is_empty() {
-            stored.renames.as_slice()
-        } else {
-            renames
-        };
+        let renames = with_stored(renames, &stored.renames);
         let migration = plan(
             Side {
                 name: from,
@@ -84,7 +97,7 @@ impl SchemaSide {
                 name: to,
                 image: &to_image,
             },
-            renames,
+            &renames,
             &stored.scripts,
         );
         Ok(Reply::Migration(Box::new(digested(migration)?)))

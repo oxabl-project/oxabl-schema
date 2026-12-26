@@ -1,10 +1,10 @@
-use oxabl_schema::{DfEdit, ObjectRef};
+use oxabl_schema::{DfEdit, ObjectRef, Table};
 use oxabl_schema_api::{
     Edit, Event, Failure, FailureKind, ImportMode, ObjectKind, ObjectName, Origin, Reply,
 };
 use oxabl_schema_image::{Image, ObjectKey, not_kept_sentence};
 
-use crate::codepage::Decoded;
+use crate::codepage::{Decoded, first_unwritable};
 use crate::schema::{Answer, Miss, SchemaSide};
 
 /// What the loads of schemas did not keep, as sentences.
@@ -35,49 +35,154 @@ pub fn read_as(image: Image, file: &Decoded) -> Image {
 /// The most names that the refusal of an import lists.
 const REMOVED_NAMES_MAX: usize = 3;
 
-/// Fails when `image` lacks an object of `draft`, and names what would go.
-fn refuse_removal(draft: &Image, image: &Image) -> Result<(), Failure> {
-    let mut gone: Vec<&ObjectKey> = (draft.objects().map(|object| object.key()))
-        .filter(|key| image.object(key).is_none())
+/// What an import would remove from the working copy.
+#[derive(Default)]
+struct Removed {
+    tables: Vec<String>,
+    sequences: Vec<String>,
+    fields: Vec<String>,
+    indexes: Vec<String>,
+}
+
+impl Removed {
+    fn of(draft: &Image, image: &Image) -> Removed {
+        let mut removed = Removed::default();
+        for object in draft.objects() {
+            let key = object.key();
+            let Some(kept) = image.object(key) else {
+                match key {
+                    ObjectKey::Table(name) => removed.tables.push(
+                        draft
+                            .table(name)
+                            .map_or_else(|| name.clone(), |table| table.display_name),
+                    ),
+                    ObjectKey::Sequence(name) => removed.sequences.push(name.clone()),
+                };
+                continue;
+            };
+            if let ObjectKey::Table(name) = key
+                && kept.digest() != object.digest()
+                && let (Some(was), Some(is)) = (draft.table(name), image.table(name))
+            {
+                removed.parts_of(&was, &is);
+            }
+        }
+        removed
+    }
+
+    fn parts_of(&mut self, was: &Table, is: &Table) {
+        let owned = |part: &str| format!("{}.{part}", was.display_name);
+        self.fields.extend(
+            (was.fields.iter())
+                .filter(|field| is.fields.iter().all(|other| other.name != field.name))
+                .map(|field| owned(&field.display_name)),
+        );
+        self.indexes.extend(
+            (was.indexes.iter())
+                .filter(|index| is.indexes.iter().all(|other| other.name != index.name))
+                .map(|index| owned(&index.display_name)),
+        );
+    }
+
+    fn names(&self) -> Vec<&String> {
+        let all = (self.tables.iter())
+            .chain(&self.sequences)
+            .chain(&self.fields)
+            .chain(&self.indexes);
+        all.collect()
+    }
+
+    fn what(&self) -> String {
+        let count = |list: &[String], one: &str, many: &str| {
+            (!list.is_empty()).then(|| {
+                format!(
+                    "{} {}",
+                    list.len(),
+                    if list.len() == 1 { one } else { many }
+                )
+            })
+        };
+        let mut parts: Vec<String> = [
+            count(&self.tables, "table", "tables"),
+            count(&self.sequences, "sequence", "sequences"),
+            count(&self.fields, "field", "fields"),
+            count(&self.indexes, "index", "indexes"),
+        ]
+        .into_iter()
+        .flatten()
         .collect();
-    gone.sort_by_key(|key| !key.is_table());
-    if gone.is_empty() {
+        match parts.pop() {
+            Some(last) if parts.is_empty() => last,
+            Some(last) => format!("{} and {last}", parts.join(", ")),
+            None => String::new(),
+        }
+    }
+}
+
+/// Fails when `image` lacks an object, a field or an index of `draft`, and names what would go.
+fn refuse_removal(draft: &Image, image: &Image) -> Result<(), Failure> {
+    let removed = Removed::of(draft, image);
+    let all = removed.names();
+    if all.is_empty() {
         return Ok(());
     }
-    let tables = gone.iter().filter(|key| key.is_table()).count();
-    let sequences = gone.len() - tables;
-    let shown = |key: &ObjectKey| match key {
-        ObjectKey::Table(name) => draft
-            .table(name)
-            .map_or_else(|| name.clone(), |table| table.display_name),
-        ObjectKey::Sequence(name) => name.clone(),
-    };
-    let mut names: Vec<String> = gone
+    let mut names: Vec<String> = all
         .iter()
         .take(REMOVED_NAMES_MAX)
-        .map(|key| shown(key))
+        .map(|n| (*n).clone())
         .collect();
-    if gone.len() > REMOVED_NAMES_MAX {
-        names.push(format!("{} more", gone.len() - REMOVED_NAMES_MAX));
+    if all.len() > REMOVED_NAMES_MAX {
+        names.push(format!("{} more", all.len() - REMOVED_NAMES_MAX));
     }
-    let count =
-        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let what = match (tables, sequences) {
-        (_, 0) => count(tables, "table", "tables"),
-        (0, _) => count(sequences, "sequence", "sequences"),
-        _ => format!(
-            "{} and {}",
-            count(tables, "table", "tables"),
-            count(sequences, "sequence", "sequences")
-        ),
-    };
     Err(Failure::new(
         FailureKind::Removes,
         format!(
-            "The file would remove {what} from the working copy: {}.",
+            "The file would remove {} from the working copy: {}.",
+            removed.what(),
             names.join(", ")
         ),
     ))
+}
+
+/// The place that a line of an object text belongs to: `Table`, `Table.field` or `Table.index`.
+fn place_of(text: &str, c: char) -> String {
+    let mut header = "";
+    for line in text.lines() {
+        if line.starts_with("ADD ") {
+            header = line;
+        }
+        if line.contains(c) {
+            break;
+        }
+    }
+    let names: Vec<&str> = header.split('"').skip(1).step_by(2).collect();
+    match names.as_slice() {
+        [name, table, ..] => format!("{table}.{name}"),
+        [name] => (*name).to_string(),
+        [] => String::new(),
+    }
+}
+
+/// Says which character of an object that an import changed the code page of the project lacks.
+fn unwritable_note(draft: &Image, image: &Image) -> Option<String> {
+    let codepage = image.codepage()?;
+    for object in image.objects() {
+        let same = draft
+            .object(object.key())
+            .is_some_and(|before| before.digest() == object.digest());
+        if same {
+            continue;
+        }
+        if let Some(c) = first_unwritable(object.text(), codepage) {
+            return Some(format!(
+                "The character {} in {} is not in the code page {codepage} of the project. \
+                 An export or an apply fails until it is gone.",
+                oxabl_schema_link::describe(c),
+                place_of(object.text(), c)
+            ));
+        }
+    }
+    None
 }
 
 /// Says that an import gives the working copy another code page.
@@ -249,8 +354,11 @@ impl SchemaSide {
         let file = self.read_file(path)?;
         let text = &file.text;
         let read = |base: &Image| {
-            base.apply_df(text)
-                .map_err(|error| invalid(error.to_string()))
+            let loaded = match mode {
+                ImportMode::Replace => base.apply_df(text),
+                ImportMode::Ask | ImportMode::Add => base.add_df(text),
+            };
+            loaded.map_err(|error| invalid(error.to_string()))
         };
         let alone = read(&Image::default())?;
         let delta = alone.is_delta || mode == ImportMode::Add;
@@ -275,7 +383,7 @@ impl SchemaSide {
             let replaced = self.replace_draft(image.clone(), origin, events);
             replaced.map(|()| note.join().ok().flatten())
         })?;
-        let note = joined([file.guessed, moved, note]);
+        let note = joined([file.guessed, moved, unwritable_note(&draft, &image), note]);
         self.notes.loaded = if delta {
             note.or(self.notes.loaded.take())
         } else {

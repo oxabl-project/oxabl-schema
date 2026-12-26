@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -388,7 +389,7 @@ fn run_migration(steps: &mut Steps, link: &mut dyn Link, run: &Run, cancel: &Can
         steps.version = Some(leg.version);
         for planned in planned(&leg.migration) {
             let done = steps.noted(&planned.name, || {
-                match run_action(link, planned.action, leg.version, cancel) {
+                match run_action(link, &planned, leg.version, cancel) {
                     Ok(Ended::Passed(note)) => Ok(((), note)),
                     Ok(Ended::Stopped(message)) | Err(message) => Err(message),
                 }
@@ -412,7 +413,7 @@ pub(crate) enum Ended {
 /// Runs one step on a link.
 pub(crate) fn run_action(
     link: &mut dyn Link,
-    action: Action<'_>,
+    planned: &Planned<'_>,
     version: VersionId,
     cancel: &Cancel,
 ) -> Result<Ended, String> {
@@ -421,9 +422,12 @@ pub(crate) fn run_action(
         Ok(Storage::ForPerson(line)) => Ok(Ended::Stopped(for_person(&line))),
         Err(error) => Err(link_failure(&error).message),
     };
-    match action {
+    match planned.action {
         Action::Load(df) => load_df(link, df, cancel).map(|()| Ended::Passed(None)),
-        Action::Script(abl) => match link.run(&Exports::Simulate.place(abl, version), cancel) {
+        Action::Script(abl) => match link.run(
+            &Exports::Simulate.place(abl, version, planned.repeat),
+            cancel,
+        ) {
             Ok(run) if run.passed => {
                 let output = run.output.trim();
                 Ok(Ended::Passed(
@@ -479,6 +483,8 @@ pub(crate) struct Planned<'m> {
     pub action: Action<'m>,
     /// A script that the app wrote to be safe to run again.
     pub again: bool,
+    /// A script that an earlier step ran already.
+    pub repeat: bool,
 }
 
 /// What the first line of a script that the app wrote says when it may run twice.
@@ -486,11 +492,13 @@ const SAFE_AGAIN: &str = "Safe to run again.";
 
 /// The steps of a migration in the order of [`Migration::steps`].
 pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
+    let mut ran = BTreeSet::new();
     migration
         .steps
         .iter()
         .filter_map(|step| {
             let mut again = false;
+            let mut repeat = false;
             let action = match &step.action {
                 StepAction::Load { section } => {
                     let found = migration.sections.iter().find(|s| s.kind == *section)?;
@@ -500,6 +508,7 @@ pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
                     let found = migration.scripts.iter().find(|s| &s.name == name)?;
                     let head = found.abl.lines().next().unwrap_or_default();
                     again = found.generated && head.contains(SAFE_AGAIN);
+                    repeat = !ran.insert(name.as_str());
                     Action::Script(&found.abl)
                 }
                 StepAction::ActivateIndex { table, index } => Action::Activate { table, index },
@@ -514,6 +523,7 @@ pub(crate) fn planned(migration: &Migration) -> Vec<Planned<'_>> {
                 name: step.name.clone(),
                 action,
                 again,
+                repeat,
             })
         })
         .collect()

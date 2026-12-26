@@ -13,7 +13,7 @@ Here you start a project, open one again, or bring a newer `.df` file into it. A
 
 The app makes the project next to the file, with the same name and the ending `.oxs`. If that file is already there, the app asks. **Open and load** opens the project and puts the new file in its working copy, so you see what changed. **Only open** leaves the working copy as it is.
 
-The app keeps the code page that the file names, so a file that you export later has the same code page. A file that names none is read as UTF-8 or, when it is not UTF-8, as 1252, and the app says so. A delta never changes the code page of the project.
+The app keeps the code page that the file names, so a file that you export later has the same code page. A file that names none is read as UTF-8 or, when it is not UTF-8, as 1252, and the app says so. A delta never changes the code page of the project. When an import brings a character that the code page of the project lacks, such as the euro sign in `ISO8859-1`, the import works and the app names the first such character, where it is and the code page.
 
 You can also drop a `.df` file on the start screen, or start the app with the file: `oxabl-schema schema.df`.
 
@@ -35,7 +35,7 @@ Only one window can have a project open. Another window, or a command in a termi
 
 With a project open, drop a `.df` file on the window, or choose **New project from a .df file** in the command palette. The file goes into the working copy:
 
-- A whole schema replaces the working copy. When it would remove a table or a sequence, the app names them and asks: **Add** keeps them and puts the objects of the file beside them, **Replace** removes them. A file with only `ADD` statements for one table is such a file, so the question protects the other tables.
+- A whole schema replaces the working copy. When it would remove a table, a sequence, or a field or an index of a table that both have, the app names them and asks. **Add** removes nothing: the objects of the file go beside the others, and a table that both have keeps the fields, indexes and triggers that the file does not name (what the file names wins, and a primary index that it names is the only one). **Replace** makes the working copy equal to the file. A file with only `ADD` statements for one table is such a file, so the question protects the other tables.
 - A file that holds only changes is applied over the working copy. That is a file with `UPDATE`, `DROP` or `RENAME` statements, or with `ADD FIELD` for a table that it does not define.
 
 Nothing is lost: `Ctrl+Z` brings the old working copy back. See [Edit](edit.md).

@@ -653,8 +653,8 @@ const EDIT_TOOLS: [Tool; 17] = [
                 "import_df",
                 "Import a .df file",
                 "Replaces the working copy by a full .df file, or applies a delta .df file to it. \
-                 A full file that would remove tables or sequences of the working copy fails and \
-                 names them: send mode add or replace to choose. The answer has not_kept when \
+                 A full file that would remove tables, sequences, fields or indexes of the working \
+                 copy fails and names them: send mode add or replace to choose. The answer has not_kept when \
                  something was not kept.",
             ),
             &[
@@ -662,7 +662,8 @@ const EDIT_TOOLS: [Tool; 17] = [
                 optional(
                     "mode",
                     Kind::Text,
-                    "add: put the objects of the file in the working copy and keep the others. \
+                    "add: put the objects of the file in the working copy, remove nothing, and \
+                     keep the fields and indexes of a table that the file does not name. \
                      replace: make the working copy equal to the file.",
                 ),
             ],

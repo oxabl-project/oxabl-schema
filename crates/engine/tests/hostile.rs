@@ -1404,22 +1404,26 @@ fn two_versions_that_export_the_same_file_write_to_two_folders() {
         .iter()
         .filter(|abl| abl.contains("oxabl-schema/exports/"))
         .collect();
-    assert_eq!(exports.len(), 2, "{exports:?}");
+    assert_eq!(exports.len(), 4, "{exports:?}");
     let folder = |abl: &str| {
         let line = abl.lines().find(|l| l.contains("cOxsPath = ")).must();
         line.to_string()
     };
-    assert_ne!(folder(exports[0]), folder(exports[1]));
+    assert_eq!(folder(exports[0]), folder(exports[1]));
+    assert_eq!(folder(exports[2]), folder(exports[3]));
+    assert_ne!(folder(exports[0]), folder(exports[2]));
     assert!(
         folder(exports[0]).ends_with("/v3\"."),
         "{}",
         folder(exports[0])
     );
     assert!(
-        folder(exports[1]).ends_with("/v5\"."),
+        folder(exports[2]).ends_with("/v5\"."),
         "{}",
-        folder(exports[1])
+        folder(exports[2])
     );
+    assert!(exports[0].contains("is there already"), "{}", exports[0]);
+    assert!(!exports[1].contains("is there already"), "{}", exports[1]);
 }
 
 /// Makes `Note` of `Item` mandatory, so that a script fills the rows that are there.

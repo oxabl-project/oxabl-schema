@@ -173,7 +173,7 @@ fn an_export_takes_the_dump_name_only_when_it_is_a_plain_file_name() {
     let migration = planned(&from, "", &[]);
     for (name, _, file) in cases {
         let abl = script(&migration, &format!("export-{}", name.to_lowercase()));
-        let line = format!("OUTPUT STREAM sOut TO VALUE(\"{file}\").");
+        let line = format!("cFile = \"{file}\".");
         assert!(abl.contains(&line), "{name}: {abl}");
     }
 }
@@ -192,7 +192,7 @@ fn an_export_of_a_field_is_keyed_by_the_primary_index_in_a_plain_file() {
     let to = from.replace(&field("T", "a_b$c", CHARACTER, 30, ""), "");
     let migration = planned(&from, &to, &[]);
     let abl = script(&migration, "export-t-a-b-c");
-    assert!(abl.contains("TO VALUE(\"T-a_b_c.d\")."), "{abl}");
+    assert!(abl.contains("cFile = \"T-a_b_c.d\"."), "{abl}");
     assert!(abl.contains("EXPORT STREAM sOut T.Id T.a_b$c."), "{abl}");
 }
 
@@ -292,6 +292,40 @@ fn a_copy_runs_again_as_the_first_step_after_the_clients_stop() {
     assert!(at("Stop the clients.") < at("Run `during/01-copy-t-f.p` again."));
     assert!(at("again.") < at("Load `4-offline.df`"));
     assert_eq!(readme.matches("Stop the clients.").count(), 1, "{readme}");
+}
+
+/// A table that the post-deploy section drops has its export run again as the last step before
+/// that load, with the clients still running.
+#[test]
+fn the_export_of_a_table_that_is_dropped_online_runs_again_before_the_post_deploy_load() {
+    let from = [
+        table("Gone", ""),
+        field("Gone", "f", CHARACTER, 10, ""),
+        table("T", ""),
+        field("T", "f", CHARACTER, 10, ""),
+    ]
+    .concat();
+    let to = [table("T", ""), field("T", "f", CHARACTER, 10, "")].concat();
+    let migration = planned(&from, &to, &[]);
+    let names: Vec<&str> = migration.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Run export-gone",
+            "Run export-gone again",
+            "Load the post-deploy section"
+        ]
+    );
+    let readme = &bundle(&migration)[0].text;
+    let at = |text: &str| {
+        readme
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {readme}"))
+    };
+    assert!(at("Run `before/01-export-gone.p`.") < at("Deploy the new programs."));
+    assert!(at("Deploy the new programs.") < at("Run `before/01-export-gone.p` again."));
+    assert!(at("again.") < at("Load `3-post-deploy.df`"));
+    assert!(!readme.contains("Stop the clients"), "{readme}");
 }
 
 #[test]
@@ -406,4 +440,11 @@ fn a_copy_of_text_stops_at_a_value_that_the_new_type_would_change() {
     let one_word = |abl: &str| abl.contains("NUM-ENTRIES(TRIM(");
     assert!(one_word(&copy("date")));
     assert!(!one_word(&copy("datetime")));
+    // The year of a date, where the date order of the script puts it, has four digits.
+    for kind in ["date", "datetime", "datetime-tz"] {
+        let abl = copy(kind);
+        assert!(abl.contains(", cDateFormat)"), "{kind}: {abl}");
+        assert!(abl.contains("FUNCTION yearOk"), "{kind}: {abl}");
+    }
+    assert!(!copy(INTEGER).contains("yearOk"));
 }

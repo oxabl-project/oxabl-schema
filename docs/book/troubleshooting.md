@@ -25,7 +25,7 @@ VK_ICD_FILENAMES=/nonexistent oxabl-schema
 
 The file names its code page in its last lines, the trailer. When the app says that a file has no trailer, the dump was probably cut short: compare it with the original before you commit. If that is wrong or missing, text with accents can look wrong. Fix the end of the file, or dump it again from the Data Dictionary with the right code page.
 
-A character that the code page lacks, such as the euro sign in `ISO8859-1`, is refused by name when the app writes or loads the text. Take the character out, or move the project to UTF-8.
+A character that the code page lacks, such as the euro sign in `ISO8859-1`, is named when you import it, and refused by name when the app writes or loads the text. Take the character out, or move the project to UTF-8.
 
 ## The connection fails
 

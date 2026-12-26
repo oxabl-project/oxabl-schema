@@ -339,6 +339,60 @@ fn export_twice_fails(client: &Client, version: VersionId) {
 
 #[test]
 #[ignore = "needs an OpenEdge runtime"]
+fn the_export_of_a_dropped_field_runs_again_into_the_same_file() {
+    let mut place = place();
+    place.folder = format!("{}-again", place.folder);
+    let client = shop_on_openedge(&place, SCHEMA.to_string());
+    let run = Command::RunScript {
+        abl: DATA.into(),
+        confirm: "openedge".into(),
+    };
+    call(&client, run);
+    let size = second_version(&client);
+    assert!(apply(&client, size).passed);
+    let remove = Command::Edit {
+        edits: vec![Edit::Remove {
+            object: ObjectName {
+                kind: ObjectKind::Field,
+                table: Some("Item".into()),
+                name: "Size".into(),
+            },
+        }],
+    };
+    call(&client, remove);
+    let commit_drop = Command::Commit {
+        message: "No size".into(),
+        tag: None,
+    };
+    let Reply::Committed(dropped) = call(&client, commit_drop) else {
+        panic!("a version")
+    };
+    let applied = apply(&client, dropped);
+    assert!(applied.passed, "{applied:?}");
+    let exports: Vec<_> = (applied.steps.iter())
+        .filter(|step| step.name.contains("export"))
+        .collect();
+    assert_eq!(exports.len(), 2, "{applied:?}");
+    let files: Vec<String> = (exports.iter())
+        .map(|step| path_in(step.message.as_deref().unwrap_or_default()))
+        .collect();
+    assert_eq!(files[0], files[1], "{files:?}");
+    let file = &files[0];
+    place.shell(&format!(
+        "test $(wc -l < '{file}') = 20 && ! test -e '{file}.new'"
+    ));
+    let run = file
+        .rsplit_once('/')
+        .and_then(|(folder, _)| folder.rsplit_once('/'))
+        .map(|(run, _)| run.to_string())
+        .unwrap_or_default();
+    drop(client);
+    place.shell(&format!("rm -r '{run}'"));
+    place.stop();
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
 fn the_rows_of_a_dropped_table_stay_in_a_folder_of_the_person() {
     let mut place = place();
     place.folder = format!("{}-export", place.folder);

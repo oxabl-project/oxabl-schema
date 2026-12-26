@@ -723,13 +723,13 @@ Migration {
         MigrationScript {
             name: "export-vacation",
             phase: Before,
-            abl: "/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Vacation.\n\nOUTPUT STREAM sOut TO VALUE(\"vacation.d\").\nFOR EACH Vacation NO-LOCK:\n  EXPORT STREAM sOut Vacation.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"vacation.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
+            abl: "/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\nDEFINE VARIABLE cFile AS CHARACTER NO-UNDO.\n\ncFile = \"vacation.d\".\nDISABLE TRIGGERS FOR DUMP OF Vacation.\n\nOUTPUT STREAM sOut TO VALUE(cFile + \".new\").\nFOR EACH Vacation NO-LOCK:\n  EXPORT STREAM sOut Vacation.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nOS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\nIF OS-ERROR <> 0 THEN DO:\n  OS-DELETE VALUE(cFile).\n  OS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\nEND.\nIF OS-ERROR <> 0 THEN\n  RETURN ERROR \"The file \" + cFile + \" could not be replaced. The new one is in \" + cFile + \".new.\".\nMESSAGE \"Done:\" iRows \"rows written to\" cFile.\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
             generated: true,
         },
         MigrationScript {
             name: "export-order-terms",
             phase: Before,
-            abl: "/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Order.\n\nOUTPUT STREAM sOut TO VALUE(\"Order-Terms.d\").\nFOR EACH Order NO-LOCK:\n  EXPORT STREAM sOut Order.Ordernum Order.Terms.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Order-Terms.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
+            abl: "/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\nDEFINE VARIABLE cFile AS CHARACTER NO-UNDO.\n\ncFile = \"Order-Terms.d\".\nDISABLE TRIGGERS FOR DUMP OF Order.\n\nOUTPUT STREAM sOut TO VALUE(cFile + \".new\").\nFOR EACH Order NO-LOCK:\n  EXPORT STREAM sOut Order.Ordernum Order.Terms.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nOS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\nIF OS-ERROR <> 0 THEN DO:\n  OS-DELETE VALUE(cFile).\n  OS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\nEND.\nIF OS-ERROR <> 0 THEN\n  RETURN ERROR \"The file \" + cFile + \" could not be replaced. The new one is in \" + cFile + \".new.\".\nMESSAGE \"Done:\" iRows \"rows written to\" cFile.\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
             generated: true,
         },
         MigrationScript {
@@ -834,9 +834,21 @@ Migration {
             },
         },
         MigrationStep {
+            name: "Run export-vacation again",
+            action: Script {
+                name: "export-vacation",
+            },
+        },
+        MigrationStep {
             name: "Load the post-deploy section",
             action: Load {
                 section: PostDeploy,
+            },
+        },
+        MigrationStep {
+            name: "Run export-order-terms again",
+            action: Script {
+                name: "export-order-terms",
             },
         },
         MigrationStep {
@@ -846,7 +858,7 @@ Migration {
             },
         },
     ],
-    digest: "01dc059de59165f0a2f2efd83488e844137a9843c69cbd0f14766fdb4b63c3b7",
+    digest: "12c516c408066e21aecb5c94cf25045c3a32d243e724835ee1325468919512dc",
 }
 --- files of version 2 ---
 === out/two/README.md ===
@@ -1090,9 +1102,12 @@ From the newest version to the working copy.
 4. Load `1-pre-deploy.df` with the Data Dictionary. The clients can keep running.
 5. Run `during/01-fill-item-itemname.p`.
 6. Deploy the new programs.
-7. Load `3-post-deploy.df` with the Data Dictionary.
-8. Stop the clients. Load `4-offline.df` with the Data Dictionary.
-9. Recompile the programs.
+7. Run `before/01-export-vacation.p` again. It writes the rows as they are now, and replaces the file of the first run only when it ends.
+8. Load `3-post-deploy.df` with the Data Dictionary.
+9. Stop the clients.
+10. Run `before/02-export-order-terms.p` again. It writes the rows as they are now, and replaces the file of the first run only when it ends.
+11. Load `4-offline.df` with the Data Dictionary.
+12. Recompile the programs.
 
 `up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
 
@@ -1127,13 +1142,13 @@ From the newest version to the working copy.
     {
       "name": "export-vacation",
       "phase": "before",
-      "abl": "/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Vacation.\n\nOUTPUT STREAM sOut TO VALUE(\"vacation.d\").\nFOR EACH Vacation NO-LOCK:\n  EXPORT STREAM sOut Vacation.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"vacation.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
+      "abl": "/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\nDEFINE VARIABLE cFile AS CHARACTER NO-UNDO.\n\ncFile = \"vacation.d\".\nDISABLE TRIGGERS FOR DUMP OF Vacation.\n\nOUTPUT STREAM sOut TO VALUE(cFile + \".new\").\nFOR EACH Vacation NO-LOCK:\n  EXPORT STREAM sOut Vacation.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nOS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\nIF OS-ERROR <> 0 THEN DO:\n  OS-DELETE VALUE(cFile).\n  OS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\nEND.\nIF OS-ERROR <> 0 THEN\n  RETURN ERROR \"The file \" + cFile + \" could not be replaced. The new one is in \" + cFile + \".new.\".\nMESSAGE \"Done:\" iRows \"rows written to\" cFile.\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
       "generated": true
     },
     {
       "name": "export-order-terms",
       "phase": "before",
-      "abl": "/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Order.\n\nOUTPUT STREAM sOut TO VALUE(\"Order-Terms.d\").\nFOR EACH Order NO-LOCK:\n  EXPORT STREAM sOut Order.Ordernum Order.Terms.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Order-Terms.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
+      "abl": "/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\nDEFINE VARIABLE cFile AS CHARACTER NO-UNDO.\n\ncFile = \"Order-Terms.d\".\nDISABLE TRIGGERS FOR DUMP OF Order.\n\nOUTPUT STREAM sOut TO VALUE(cFile + \".new\").\nFOR EACH Order NO-LOCK:\n  EXPORT STREAM sOut Order.Ordernum Order.Terms.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nOS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\nIF OS-ERROR <> 0 THEN DO:\n  OS-DELETE VALUE(cFile).\n  OS-RENAME VALUE(cFile + \".new\") VALUE(cFile).\nEND.\nIF OS-ERROR <> 0 THEN\n  RETURN ERROR \"The file \" + cFile + \" could not be replaced. The new one is in \" + cFile + \".new.\".\nMESSAGE \"Done:\" iRows \"rows written to\" cFile.\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
       "generated": true
     },
     {
@@ -1234,10 +1249,24 @@ From the newest version to the working copy.
       }
     },
     {
+      "name": "Run export-vacation again",
+      "action": {
+        "action": "script",
+        "name": "export-vacation"
+      }
+    },
+    {
       "name": "Load the post-deploy section",
       "action": {
         "action": "load",
         "section": "post_deploy"
+      }
+    },
+    {
+      "name": "Run export-order-terms again",
+      "action": {
+        "action": "script",
+        "name": "export-order-terms"
       }
     },
     {
@@ -1374,7 +1403,7 @@ cpstream=ISO8859-15
 0000000033
 
 === out/plan/before/01-export-vacation.p ===
-/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. */
+/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. Safe to run again. */
 BLOCK-LEVEL ON ERROR UNDO, THROW.
 
 DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
@@ -1387,10 +1416,12 @@ SESSION:DATE-FORMAT = "mdy".
 
 DEFINE VARIABLE iRows AS INT64 NO-UNDO.
 DEFINE STREAM sOut.
+DEFINE VARIABLE cFile AS CHARACTER NO-UNDO.
 
+cFile = "vacation.d".
 DISABLE TRIGGERS FOR DUMP OF Vacation.
 
-OUTPUT STREAM sOut TO VALUE("vacation.d").
+OUTPUT STREAM sOut TO VALUE(cFile + ".new").
 FOR EACH Vacation NO-LOCK:
   EXPORT STREAM sOut Vacation.
   iRows = iRows + 1.
@@ -1398,14 +1429,21 @@ FOR EACH Vacation NO-LOCK:
     MESSAGE "Rows written:" iRows.
 END.
 OUTPUT STREAM sOut CLOSE.
-MESSAGE "Done:" iRows "rows written to" "vacation.d".
+OS-RENAME VALUE(cFile + ".new") VALUE(cFile).
+IF OS-ERROR <> 0 THEN DO:
+  OS-DELETE VALUE(cFile).
+  OS-RENAME VALUE(cFile + ".new") VALUE(cFile).
+END.
+IF OS-ERROR <> 0 THEN
+  RETURN ERROR "The file " + cFile + " could not be replaced. The new one is in " + cFile + ".new.".
+MESSAGE "Done:" iRows "rows written to" cFile.
 FINALLY:
   SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
   SESSION:DATE-FORMAT = cDates.
 END FINALLY.
 
 === out/plan/before/02-export-order-terms.p ===
-/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */
+/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. Safe to run again. */
 BLOCK-LEVEL ON ERROR UNDO, THROW.
 
 DEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.
@@ -1418,10 +1456,12 @@ SESSION:DATE-FORMAT = "mdy".
 
 DEFINE VARIABLE iRows AS INT64 NO-UNDO.
 DEFINE STREAM sOut.
+DEFINE VARIABLE cFile AS CHARACTER NO-UNDO.
 
+cFile = "Order-Terms.d".
 DISABLE TRIGGERS FOR DUMP OF Order.
 
-OUTPUT STREAM sOut TO VALUE("Order-Terms.d").
+OUTPUT STREAM sOut TO VALUE(cFile + ".new").
 FOR EACH Order NO-LOCK:
   EXPORT STREAM sOut Order.Ordernum Order.Terms.
   iRows = iRows + 1.
@@ -1429,7 +1469,14 @@ FOR EACH Order NO-LOCK:
     MESSAGE "Rows written:" iRows.
 END.
 OUTPUT STREAM sOut CLOSE.
-MESSAGE "Done:" iRows "rows written to" "Order-Terms.d".
+OS-RENAME VALUE(cFile + ".new") VALUE(cFile).
+IF OS-ERROR <> 0 THEN DO:
+  OS-DELETE VALUE(cFile).
+  OS-RENAME VALUE(cFile + ".new") VALUE(cFile).
+END.
+IF OS-ERROR <> 0 THEN
+  RETURN ERROR "The file " + cFile + " could not be replaced. The new one is in " + cFile + ".new.".
+MESSAGE "Done:" iRows "rows written to" cFile.
 FINALLY:
   SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
   SESSION:DATE-FORMAT = cDates.
