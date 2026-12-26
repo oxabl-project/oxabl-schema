@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Add never removes anything.** A table that the file and the working copy both have keeps the fields, indexes and triggers that the file does not name. Before, the file's table replaced it, and its other fields went with no word. A question about a whole file (**Ask**) also counts the fields and indexes that it would remove, and names them, as `Alpha.Keep`.
 - An assistant without the **Programs** switch cannot apply a migration that adds or changes a trigger program. Before, it could make the database run a file that it had written.
 - An export into the folder of an earlier export removes the scripts that are no longer part of the migration. It stops at one that you changed, and at a link that leads out of the folder. Before, old scripts stayed beside the new ones.
 - An assistant reads a schema with many sequences and a table with many fields in pages. An answer that is still too large is an error, not a result.

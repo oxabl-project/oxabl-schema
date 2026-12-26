@@ -270,7 +270,8 @@ pub enum ImportMode {
     Ask,
     /// Replaces the working copy by the file.
     Replace,
-    /// Adds the objects of the file to the working copy and keeps the others.
+    /// Adds the objects of the file to the working copy and removes nothing: a table that both
+    /// have keeps the fields, indexes and triggers that the file does not name.
     Add,
 }
 

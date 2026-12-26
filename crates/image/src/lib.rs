@@ -3,6 +3,7 @@
 //! An [`Image`] holds one object for each table and each sequence. Two images
 //! share the objects that are equal.
 
+mod add;
 mod attribute;
 mod canonical;
 mod compare;
