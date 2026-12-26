@@ -406,4 +406,11 @@ fn a_copy_of_text_stops_at_a_value_that_the_new_type_would_change() {
     let one_word = |abl: &str| abl.contains("NUM-ENTRIES(TRIM(");
     assert!(one_word(&copy("date")));
     assert!(!one_word(&copy("datetime")));
+    // The year of a date, where the date order of the script puts it, has four digits.
+    for kind in ["date", "datetime", "datetime-tz"] {
+        let abl = copy(kind);
+        assert!(abl.contains(", cDateFormat)"), "{kind}: {abl}");
+        assert!(abl.contains("FUNCTION yearOk"), "{kind}: {abl}");
+    }
+    assert!(!copy(INTEGER).contains("yearOk"));
 }

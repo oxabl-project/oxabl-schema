@@ -1010,11 +1010,13 @@ fn typed(kind: &str, extent: &str, index: &str) -> String {
         "integer" | "int64" => "->,>>>,>>>,>>9",
         "decimal" => "->>,>>9.99",
         "date" => "99/99/99",
+        "datetime" => "99/99/9999 HH:MM:SS.SSS",
+        "datetime-tz" => "99/99/9999 HH:MM:SS.SSS+HH:MM",
         _ => "x(12)",
     };
     let initial = match kind {
         "character" => "\"\"",
-        "date" => "?",
+        "date" | "datetime" | "datetime-tz" => "?",
         _ => "\"0\"",
     };
     let extent = if kind == "decimal" {
@@ -1214,6 +1216,39 @@ fn a_copy_of_text_to_a_date_reads_the_format_at_its_top() {
     settled(result);
 }
 
+fn year_by_order(place: &Place) -> Result<(), String> {
+    let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = \"0\".\n";
+    let (mut link, mut migration) = started(place, "years", ("character", "date"), rows)?;
+    for script in &mut migration.scripts {
+        script.abl = script.abl.replace("INITIAL \"mdy\"", "INITIAL \"ymd\"");
+    }
+    for (value, copies) in [
+        ("30/01/02", false),
+        ("2030/01/02", true),
+        ("01/02/2030", false),
+    ] {
+        set_amt(link.as_mut(), 1, value)?;
+        let (passed, output) = copy_of(link.as_mut(), &migration)?;
+        needs(
+            passed,
+            copies,
+            &format!("{value} in the year-first format"),
+            &output,
+        )?;
+    }
+    Ok(())
+}
+
+/// The year of a text date has four digits where the date order of the script puts it.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_copy_of_text_to_a_date_looks_for_the_year_where_the_order_puts_it() {
+    let place = place();
+    let result = year_by_order(&place);
+    place.remove("years");
+    settled(result);
+}
+
 fn duplicates(place: &Place) -> Result<(), String> {
     let (from, to) = (typed("character", "", ""), typed("character", "", "UNIQUE"));
     let rows = "CREATE Item. ASSIGN Item.Num = 1 Item.Amt = \"a\".\nCREATE Item. ASSIGN Item.Num = 2 Item.Amt = \"a\".\n";
@@ -1277,7 +1312,7 @@ struct Fit {
     copies: &'static [(&'static str, &'static str)],
 }
 
-const FITS: [Fit; 4] = [
+const FITS: [Fit; 6] = [
     Fit {
         to: "integer",
         stops: &[
@@ -1310,8 +1345,30 @@ const FITS: [Fit; 4] = [
     },
     Fit {
         to: "date",
-        stops: &["12/31/2026 10:00", "13/31/2026"],
+        stops: &[
+            "12/31/2026 10:00",
+            "13/31/2026",
+            "01/01/30",
+            "1/2/3",
+            "12/31/076",
+        ],
         copies: &[("12/31/2026", "DATE(12, 31, 2026)")],
+    },
+    Fit {
+        to: "datetime",
+        stops: &["01/01/30 10:00:00.000", "1/2/3 10:00:00.000"],
+        copies: &[(
+            "12/31/2026 10:00:00.000",
+            "DATETIME(12, 31, 2026, 10, 0, 0, 0)",
+        )],
+    },
+    Fit {
+        to: "datetime-tz",
+        stops: &["01/01/30 10:00:00.000+01:00", "1/2/3 10:00:00.000+01:00"],
+        copies: &[(
+            "12/31/2026 10:00:00.000+00:00",
+            "DATETIME-TZ(12, 31, 2026, 10, 0, 0, 0, 0)",
+        )],
     },
 ];
 

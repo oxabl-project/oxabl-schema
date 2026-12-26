@@ -70,6 +70,20 @@ const NUMBER_FUNCTIONS: &str = concat!(
     "END FUNCTION.\n"
 );
 
+/// Whether a date in text has a year of four digits, where the order of the session puts it.
+const DATE_FUNCTIONS: &str = concat!(
+    "FUNCTION yearOk RETURNS LOGICAL (INPUT pcText AS CHARACTER, INPUT pcOrder AS CHARACTER):\n",
+    "  DEFINE VARIABLE cDay AS CHARACTER NO-UNDO.\n",
+    "  cDay = ENTRY(1, TRIM(pcText), \" \").\n",
+    "  IF INDEX(cDay, \"T\") > 0 THEN\n",
+    "    cDay = SUBSTRING(cDay, 1, INDEX(cDay, \"T\") - 1).\n",
+    "  cDay = REPLACE(REPLACE(cDay, \"-\", \"/\"), \".\", \"/\").\n",
+    "  IF NUM-ENTRIES(cDay, \"/\") <> 3 THEN\n",
+    "    RETURN FALSE.\n",
+    "  RETURN LENGTH(ENTRY(IF pcOrder BEGINS \"y\" THEN 1 ELSE 3, cDay, \"/\")) >= 4.\n",
+    "END FUNCTION.\n"
+);
+
 fn variable_type(data_type: &SchemaType) -> Option<&'static str> {
     Some(match data_type {
         SchemaType::Character => "CHARACTER",
@@ -169,7 +183,8 @@ impl Copy<'_> {
     /// A logical expression that says whether the text `read` has no more than
     /// the new type keeps, for the conversions that ABL does with no error: a
     /// fraction that an integer rounds, places beyond the field, a group of
-    /// digits that is not a group of thousands, a time that a date drops.
+    /// digits that is not a group of thousands, a time that a date drops, a year of fewer than four
+    /// digits, which the session reads in its own century.
     fn fits(&self, read: &str) -> Option<String> {
         match (text_form(self.from, self.to), &self.to.data_type) {
             (Some(TextForm::Numbers), SchemaType::Decimal) => Some(format!(
@@ -178,9 +193,10 @@ impl Copy<'_> {
             (Some(TextForm::Numbers), _) => Some(format!(
                 "placesOf({read}, SESSION:NUMERIC-DECIMAL-POINT) = 0 AND groupsOk({read}, SESSION:NUMERIC-SEPARATOR, SESSION:NUMERIC-DECIMAL-POINT)"
             )),
-            (Some(TextForm::Dates), SchemaType::Date) => {
-                Some(format!("NUM-ENTRIES(TRIM({read}), \" \") = 1"))
-            }
+            (Some(TextForm::Dates), SchemaType::Date) => Some(format!(
+                "NUM-ENTRIES(TRIM({read}), \" \") = 1 AND yearOk({read}, cDateFormat)"
+            )),
+            (Some(TextForm::Dates), _) => Some(format!("yearOk({read}, cDateFormat)")),
             _ => None,
         }
     }
@@ -196,8 +212,10 @@ impl Copy<'_> {
                 string(temp.text())
             ));
         }
-        if text_form(self.from, self.to) == Some(TextForm::Numbers) {
-            out.push_str(NUMBER_FUNCTIONS);
+        match text_form(self.from, self.to) {
+            Some(TextForm::Numbers) => out.push_str(NUMBER_FUNCTIONS),
+            Some(TextForm::Dates) => out.push_str(DATE_FUNCTIONS),
+            None => {}
         }
         out.push('\n');
         out

@@ -1,6 +1,6 @@
 use oxabl_schema::{
-    AttrChange, AttrClass, Field, FieldDiff, IndexDiff, ObjectChange, SchemaDiff, SequenceDiff,
-    TableDiff,
+    AttrChange, AttrClass, Field, FieldDiff, IndexDiff, ObjectChange, SchemaDiff, SchemaType,
+    SequenceDiff, TableDiff,
 };
 use oxabl_schema_api::RiskLevel::{Caution, DataLoss, Safe};
 use oxabl_schema_api::{ObjectKind, ObjectName, Risk, RiskLevel};
@@ -612,8 +612,11 @@ fn copy_risk(
         Some(TextForm::Numbers) => {
             " The script reads numbers as 1,234.5, with a line at its top to change that, and stops at a number that it would change, such as 1.5 for an integer."
         }
+        Some(TextForm::Dates) if to.data_type == SchemaType::Date => {
+            " The script reads dates as month, day, year, with a line at its top to change that, and stops at a date with a time and at a year of fewer than four digits."
+        }
         Some(TextForm::Dates) => {
-            " The script reads dates as month, day, year, with a line at its top to change that, and stops at a date with a time."
+            " The script reads dates as month, day, year, with a line at its top to change that, and stops at a year of fewer than four digits."
         }
         None => "",
     };

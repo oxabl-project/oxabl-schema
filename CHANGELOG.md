@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A copy of text to a date, a datetime or a datetime-tz stops at a year of fewer than four digits**, where the date order of the script puts the year. Before, `01/01/30` became 2030 with no word. The risk says so.
 - **Add never removes anything.** A table that the file and the working copy both have keeps the fields, indexes and triggers that the file does not name. Before, the file's table replaced it, and its other fields went with no word. A question about a whole file (**Ask**) also counts the fields and indexes that it would remove, and names them, as `Alpha.Keep`.
 - An assistant without the **Programs** switch cannot apply a migration that adds or changes a trigger program. Before, it could make the database run a file that it had written.
 - An export into the folder of an earlier export removes the scripts that are no longer part of the migration. It stops at one that you changed, and at a link that leads out of the folder. Before, old scripts stayed beside the new ones.
