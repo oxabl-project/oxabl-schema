@@ -373,6 +373,13 @@ impl Shell {
                 .is_some_and(|e| e.eq_ignore_ascii_case("df"));
         let words = ("Open with the scripts not saved?", "Stay", "Open");
         let again = path.to_path_buf();
+        if replaces && let Some(schema) = self.typing(cx) {
+            let words = ("Open with the text not applied?", "Stay", "Open");
+            Self::ask_text_then(schema, words, window, cx, move |shell, window, cx| {
+                shell.open_path(&again, window, cx);
+            });
+            return;
+        }
         if let Some(screen) = self.losing(|m| replaces && m.unsaved(), cx) {
             Self::ask_scripts_then(screen, words, window, cx, move |shell, window, cx| {
                 shell.open_path(&again, window, cx);
@@ -454,6 +461,11 @@ impl Shell {
 
     fn prompt_new_from_database(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let words = ("Start with the scripts not saved?", "Stay", "Start");
+        if let Some(schema) = self.typing(cx) {
+            let words = ("Start with the text not applied?", "Stay", "Start");
+            Self::ask_text_then(schema, words, window, cx, Self::prompt_new_from_database);
+            return;
+        }
         if let Some(screen) = self.losing(MigrationScreen::unsaved, cx) {
             let again = Self::prompt_new_from_database;
             Self::ask_scripts_then(screen, words, window, cx, again);
@@ -659,6 +671,11 @@ impl Shell {
             );
             return true;
         }
+        if let Some(schema) = self.typing(cx) {
+            let words = ("Quit with the text not applied?", "Keep open", "Quit");
+            Self::ask_text_then(schema, words, window, cx, Self::quit);
+            return true;
+        }
         let words = ("Quit with the scripts not saved?", "Keep open", "Quit");
         if let Some(screen) = self.losing(MigrationScreen::unsaved, cx) {
             Self::ask_scripts_then(screen, words, window, cx, Self::quit);
@@ -717,6 +734,11 @@ impl Shell {
 
     /// Closes the project, after a question when its working copy could not be saved.
     fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(schema) = self.typing(cx) {
+            let words = ("Close with the text not applied?", "Keep open", "Close");
+            Self::ask_text_then(schema, words, window, cx, Self::close_project);
+            return;
+        }
         let words = ("Close with the scripts not saved?", "Keep open", "Close");
         if let Some(screen) = self.losing(MigrationScreen::unsaved, cx) {
             Self::ask_scripts_then(screen, words, window, cx, Self::close_project);
@@ -744,6 +766,27 @@ impl Shell {
     ) -> Option<Entity<MigrationScreen>> {
         let screen = self.screens.migration.clone();
         screen.filter(|m| lost(m.read(cx)))
+    }
+
+    /// The Schema screen, when text was typed on its Text tab and not applied.
+    fn typing(&self, cx: &App) -> Option<Entity<SchemaScreen>> {
+        let screen = self.screens.schema.clone();
+        screen.filter(|s| s.read(cx).text_unsaved(cx))
+    }
+
+    /// Asks about the text of `schema` that is not applied; `again` runs after the answer.
+    fn ask_text_then(
+        schema: Entity<SchemaScreen>,
+        words: (&'static str, &'static str, &'static str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        again: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let shell = cx.entity().downgrade();
+        let then = move |window: &mut Window, cx: &mut App| {
+            shell.update(cx, |shell, cx| again(shell, window, cx)).ok();
+        };
+        crate::screens::schema::draft::ask_text_unsaved(window, cx, schema, words, then);
     }
 
     /// Asks about the edited scripts of `screen` that are not saved; `again` runs after the

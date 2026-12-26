@@ -371,3 +371,61 @@ fn the_change_in_view_stays_the_one_that_discard_names(cx: &mut TestAppContext) 
     assert_eq!(label_of(&ui, cx, "Name"), "Name");
     assert_eq!(label_of(&ui, cx, "Address"), "Address changed");
 }
+
+fn click_label(ui: &Ui, cx: &mut TestAppContext, text: &str) {
+    ui.act(cx, |window, cx| {
+        let path = window.find_by_label(text).path().to_vec();
+        window.click(path.last().cloned().unwrap_or_else(|| panic!("an id")), cx);
+    });
+}
+
+fn project_is_open(ui: &Ui, cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| ui.session.read(cx).project.is_some())
+}
+
+#[gpui_kit::test]
+fn text_that_was_typed_stays_for_its_table_and_a_close_asks(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    click_label(&ui, cx, "Text");
+    ui.wait(cx, "the editor", |window, _| {
+        window.try_find_by_label("Text of the table").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        window
+            .within("gpui_component::input::editor::Editor")
+            .within("gpui_component::input::input::Input")
+            .click("input-state", cx);
+        window.input("-- typed ", cx);
+    });
+    ui.wait(cx, "Apply", |window, _| {
+        window.try_find("text-apply").is_some()
+    });
+    click_label(&ui, cx, "Employee");
+    let session = ui.session.clone();
+    ui.wait(cx, "Employee", move |_, cx| {
+        let session = session.read(cx);
+        session.table.as_ref().is_some_and(|t| t.name == "Employee")
+    });
+    ui.wait(cx, "Employee text", |window, _| {
+        window.try_find("text-apply").is_none()
+    });
+    click_label(&ui, cx, "Customer");
+    ui.wait(cx, "the text again", |window, _| {
+        window.try_find("text-apply").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        window.dispatch_action(Box::new(oxabl_schema_app::actions::CloseProject), cx);
+    });
+    ui.wait(cx, "the question", |window, _| {
+        window.try_find("text-leave").is_some()
+    });
+    assert!(project_is_open(&ui, cx));
+    ui.act(cx, |window, cx| window.click("text-leave", cx));
+    ui.settle(cx);
+    ui.wait(cx, "the project to close", |_, cx| {
+        let _ = cx;
+        true
+    });
+    assert!(!project_is_open(&ui, cx));
+}

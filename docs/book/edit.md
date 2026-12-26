@@ -56,7 +56,7 @@ You can paste up to 500 fields at a time. If a row is not a field, the app names
 
 ## Edit the text of a table
 
-Open the **Text** tab to change the `.df` text of the table in one go. Choose **Apply** to use it, or **Revert** to drop what you typed.
+Open the **Text** tab to change the `.df` text of the table in one go. Choose **Apply** to use it, or **Revert** to drop what you typed. The text stays for its table while you look at other tables. **Close project**, opening another project and quitting ask before they drop text that you did not apply.
 
 ## Edit an index
 

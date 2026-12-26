@@ -1,6 +1,7 @@
 //! The schema: the list of objects, the table with its tabs, and the inspector.
 
 mod df;
+pub mod draft;
 pub mod grid;
 pub mod indexes;
 pub mod inspector;
@@ -115,6 +116,8 @@ pub struct SchemaScreen {
     crowded: bool,
     /// Whether the editor of the Text tab still shows an older table.
     text_stale: bool,
+    /// What was typed in the editor, and for other tables.
+    typed: draft::Typed,
     /// Whether the table takes the focus when it arrives.
     focus_on_load: bool,
     _subscriptions: Vec<Subscription>,
@@ -188,6 +191,7 @@ impl SchemaScreen {
             pending: None,
             crowded: false,
             text_stale: false,
+            typed: draft::Typed::default(),
             focus_on_load: false,
             _subscriptions: subscriptions,
         }
@@ -224,6 +228,26 @@ impl SchemaScreen {
     }
 
     fn session_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self
+            .session
+            .read(cx)
+            .project
+            .as_ref()
+            .map(|p| p.path.clone());
+        if project != self.typed.project {
+            let lost = self.typed.project.is_some() && self.text_unsaved(cx);
+            self.typed.project = project;
+            self.typed.drafts.clear();
+            self.typed.of = None;
+            if lost {
+                self.session.update(cx, |s, cx| {
+                    s.announce(
+                        "Another project opened. The text that you typed was not applied.",
+                        cx,
+                    );
+                });
+            }
+        }
         let session = self.session.read(cx);
         let table = session.table.clone();
         let selected = session.selected.clone();
@@ -835,6 +859,7 @@ impl SchemaScreen {
         if text == table.df {
             return;
         }
+        self.typed.base.clone_from(&text);
         let object = ObjectName {
             kind: ObjectKind::Table,
             table: None,
@@ -1197,17 +1222,61 @@ impl SchemaScreen {
             .into_any_element()
     }
 
-    /// Puts the text of the table in the editor, which it does only while the tab shows.
+    /// Puts the text of the table in the editor, which it does only while the tab shows. Text
+    /// that was typed and not applied stays, for its table.
     fn sync_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab != TableTab::Text || !self.text_stale {
             return;
         }
         self.text_stale = false;
-        if let Some(table) = self.text_source.clone() {
-            let df = table.df.clone();
-            self.text
-                .update(cx, |text, cx| text.set_value(df, window, cx));
+        let Some(table) = self.text_source.clone() else {
+            return;
+        };
+        let typed = self.text.read(cx).value().to_string();
+        if self.typed.of.as_deref() == Some(table.name.as_str()) {
+            if typed == self.typed.base {
+                self.show_text(&table.df, window, cx);
+            }
+            return;
         }
+        if let Some(old) = self.typed.of.take() {
+            if typed != self.typed.base && self.typed.drafts.len() < draft::DRAFTS_MAX {
+                self.typed.drafts.insert(old, typed);
+            }
+        }
+        let shown = self
+            .typed
+            .drafts
+            .remove(&table.name)
+            .unwrap_or_else(|| table.df.clone());
+        self.show_text(&shown, window, cx);
+        self.typed.base.clone_from(&table.df);
+        self.typed.of = Some(table.name.clone());
+    }
+
+    /// Replaces the text in the editor, as the base of what counts as typed.
+    fn show_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.typed.base = text.to_string();
+        self.text.update(cx, |editor, cx| {
+            editor.set_value(text.to_string(), window, cx)
+        });
+    }
+
+    /// Whether text was typed and not applied, in the editor or for another table.
+    #[must_use]
+    pub fn text_unsaved(&self, cx: &App) -> bool {
+        let typed =
+            self.typed.of.is_some() && self.text.read(cx).value() != self.typed.base.as_str();
+        typed || !self.typed.drafts.is_empty()
+    }
+
+    /// Lets go of the text that was typed and not applied.
+    pub fn forget_text(&mut self, cx: &mut Context<Self>) {
+        self.typed.drafts.clear();
+        self.typed.base = self.text.read(cx).value().to_string();
+        self.text_stale = true;
+        self.typed.of = None;
+        cx.notify();
     }
 
     fn text_tab(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1243,9 +1312,7 @@ impl SchemaScreen {
                                 .small()
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Some(t) = this.text_source.clone() {
-                                        this.text.update(cx, |text, cx| {
-                                            text.set_value(t.df.clone(), window, cx)
-                                        });
+                                        this.show_text(&t.df, window, cx);
                                     }
                                 })),
                         )
