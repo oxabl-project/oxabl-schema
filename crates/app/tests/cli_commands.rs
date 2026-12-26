@@ -155,7 +155,7 @@ fn a_project_from_the_command_line() {
     assert_eq!(json(&log).as_array().must("versions").len(), 1);
 
     std::fs::write(folder.join("broken.df"), BROKEN).must("the broken .df");
-    let import = run(&folder, &["import", "shop.oxs", "broken.df"]);
+    let import = run(&folder, &["import", "shop.oxs", "broken.df", "--replace"]);
     assert!(text(&import).contains("changed objects"));
     let commit = run(
         &folder,
@@ -502,7 +502,7 @@ fn a_working_copy_with_changes_is_not_replaced_without_force() {
     std::fs::write(folder.join("broken.df"), BROKEN).must("the broken .df");
     let first = run(&folder, &["import", "shop.oxs", &shop()]);
     assert_eq!(first.status.code(), Some(0));
-    let changed = run(&folder, &["import", "shop.oxs", "broken.df"]);
+    let changed = run(&folder, &["import", "shop.oxs", "broken.df", "--replace"]);
     assert_eq!(
         changed.status.code(),
         Some(0),
@@ -531,7 +531,10 @@ fn a_working_copy_with_changes_is_not_replaced_without_force() {
         error.contains("working copy of shop") && error.contains("--force"),
         "{error}"
     );
-    let forced = run(&folder, &["import", "shop.oxs", &shop(), "--force"]);
+    let forced = run(
+        &folder,
+        &["import", "shop.oxs", &shop(), "--force", "--replace"],
+    );
     assert_eq!(
         forced.status.code(),
         Some(0),
@@ -550,7 +553,7 @@ fn serve_with_force_replaces_the_changes_and_names_the_allowed_folders() {
     std::fs::write(folder.join("broken.df"), BROKEN).must("the broken .df");
     std::fs::copy(shop(), folder.join("shop.df")).must("the .df file");
     run(&folder, &["import", "shop.oxs", "shop.df"]);
-    run(&folder, &["import", "shop.oxs", "broken.df"]);
+    run(&folder, &["import", "shop.oxs", "broken.df", "--replace"]);
     std::fs::create_dir_all(folder.join("more")).must("a folder");
     let mut child = Command::new(env!("CARGO_BIN_EXE_oxabl-schema"))
         .args([
@@ -559,6 +562,7 @@ fn serve_with_force_replaces_the_changes_and_names_the_allowed_folders() {
             "--port",
             "0",
             "--force",
+            "--replace",
             "--allow-folder",
             "more",
         ])
