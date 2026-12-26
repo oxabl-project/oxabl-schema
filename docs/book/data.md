@@ -21,7 +21,7 @@ Scroll, or use the arrow keys, `Page Up`, `Page Down`, `Home` and `End`. The app
 
 ## Filter the rows
 
-Choose **Filter the rows** to keep only the rows that match. Each condition has a field, a comparison and a value: `=`, `begins`, `contains`, `>`, `<` or `is unknown`. Choose **Add a condition** for more, up to eight; a row must match every one. **Apply** runs the filter and **Clear** removes it.
+Choose **Filter the rows** to keep only the rows that match. Each condition has a field, a comparison and a value: `=`, `begins`, `contains`, `>`, `<` or `is unknown`. Choose **Add a condition** for more, up to eight; a row must match every one. **Apply** runs the filter and **Clear** removes it. When no row matches, the grid says "No row matches the filter."
 
 `Ctrl+Shift+F` adds a condition from the cell under the cursor: the field equals its value.
 

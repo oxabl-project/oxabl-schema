@@ -86,7 +86,7 @@ If an object was renamed, tell the app on the Changes screen. See [Compare](comp
 
 You can plan a migration between any two schemas. To save it, simulate it or apply it, it must lead to a saved version. It then starts at the version before that one. The first version starts at an empty database.
 
-**Save** keeps your renames and your edited scripts with the version that the migration leads to. The row on **Versions** then has a migration mark. The app plans the migration again each time, from the two versions and what you saved.
+**Save** keeps your renames and your edited scripts with the version that the migration leads to. **Simulate** and **Apply** save new renames first. The row on **Versions** then has a migration mark. The app plans the migration again each time, from the two versions and what you saved.
 
 Edited scripts that are not saved are asked about before anything replaces them: another **From** or **To**, another migration, **Close project**, opening or starting another project, and quitting. Choose **Save** to keep them with the version, or leave them. When an assistant opens another project, the edited scripts are left and the screen says so: they are never saved into the other project.
 
@@ -134,9 +134,11 @@ You can apply a migration to a connection with **Develop** access. A read-only c
 
 1. Connect.
 2. Choose **Apply**.
-3. Type the name of the connection to confirm.
+3. Type the name of the connection to confirm. The question lists the data that the migration may lose.
 
 Before it loads anything, the app reads the schema of the database and compares it with the schema that the migration starts from. If they differ, it stops and lists the first differences. Fix the difference, or plan from the database as it is.
+
+Apply and Simulate run only the plan on the screen. When the plan changed in the meantime, for example because an assistant saved another script, the app shows the new one and runs nothing. An assistant can apply a plan that may lose data only after it read that plan.
 
 A database goes forward only. Apply refuses a version that does not follow the version of the database. To go back, make a new version with the schema you want, read its migration and apply it. Simulate of a version that the database is already at, or past, runs the migration of that version from the version before it.
 
@@ -150,6 +152,6 @@ The app runs the steps in order and keeps a record of each one in the project fi
 - **A dropped table or field** has its rows exported first. The file goes to a folder of its own for each apply and each version, on the computer where the runtime runs: `oxabl-schema/exports/<connection>-<time in UTC>/v<version>` in your data folder (`~/.local/share` on Linux, `%LOCALAPPDATA%` on Windows). Only you can read it. The step says the whole path. The app never writes over a file there. Two applies in the same second get `-2`, `-3` and so on.
 - **An index build or an area move** runs with `proutil` next to the database, online when the database is served. When the app cannot run `proutil` there, for example from a client on another computer or with a connection that has a password, the step is **For you**: it shows the command with **Copy**. Run it where the database is, then choose **I did it**, or **Apply** again. The app reads the database, and goes on only when the schema shows that the step is done.
 - **Index builds, loads, area moves and scripts** have no time limit: they run as long as OpenEdge works on them. **Stop** asks first, and so do quitting the app and closing its window during an apply: it ends OpenEdge in the middle of the step. A load may then be in part in the database, and a database that `proutil` was working on is repaired by OpenEdge when it opens next. Apply again: the app reads the database and goes on where it can.
-- **A database several versions behind** gets the migration of each version in turn. The confirmation says how many versions, and a version in between with no saved migration runs only when its plan has no blocker and loses no data.
+- **A database several versions behind** gets the migration of each version in turn. The confirmation says how many versions, and a version in between with no saved migration runs only when its plan has no blocker and loses no data. When it loses data, apply that version by itself first.
 
 Apply is for development and test databases. For production, export the migration and run it with your own process. See [Safe migrations](safe-migrations.md#run-it-on-production).

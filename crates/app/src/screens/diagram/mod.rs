@@ -51,6 +51,8 @@ pub struct DiagramScreen {
     session: Entity<Session>,
     mode: Mode,
     center: Option<String>,
+    /// The table of the Schema screen that the diagram last saw.
+    seen: Option<String>,
     summary: Option<Rc<SchemaSummary>>,
     revision: Option<u64>,
     relations: Option<Arc<Vec<Relation>>>,
@@ -91,6 +93,7 @@ impl DiagramScreen {
             session,
             mode: Mode::Neighbours,
             center: None,
+            seen: None,
             summary: None,
             revision: None,
             relations: None,
@@ -130,7 +133,14 @@ impl DiagramScreen {
         let session = self.session.read(cx);
         let revision = session.project.as_ref().map(|p| p.revision);
         let summary = session.summary.clone();
-        if let Some(Selected::Table(name)) = &session.selected {
+        let picked = match &session.selected {
+            Some(Selected::Table(name)) if self.seen.as_deref() != Some(name.as_str()) => {
+                Some(name.clone())
+            }
+            _ => None,
+        };
+        if let Some(name) = &picked {
+            self.seen = Some(name.clone());
             if self.center.is_none() {
                 self.center = Some(name.clone());
             }
@@ -146,6 +156,9 @@ impl DiagramScreen {
             self.read_relations(cx);
         } else if new_summary {
             self.relayout(cx);
+        }
+        if let Some(name) = picked.filter(|name| self.center.as_ref() != Some(name)) {
+            self.show_table(&name, cx);
         }
     }
 

@@ -18,8 +18,8 @@ use gpui_kit::{
     base::Root, px, size,
 };
 use oxabl_schema_api::{
-    Access, Command, Connection, ConnectionState, Edit, MigrationScript, Reply, ScriptPhase,
-    VersionId,
+    Access, Command, Connection, ConnectionState, Edit, MigrationScript, ObjectKind, ObjectName,
+    Reply, ScriptPhase, VersionId, VersionRef,
 };
 use oxabl_schema_app::session::Show;
 use oxabl_schema_app::{Options, Shell};
@@ -557,6 +557,7 @@ fn running_apply(ui: &Ui, cx: &mut TestAppContext, from_the_window: bool) -> Opt
             version,
             confirm: "dev".into(),
             script_ran: None,
+            plan: None,
         })
     });
     if from_the_window {
@@ -673,4 +674,150 @@ fn quit_and_close_ask_once_when_a_save_failed_and_an_apply_runs(cx: &mut TestApp
         keep_open(&ui, cx);
     }
     end_apply(&ui, cx, assistant);
+}
+
+fn price() -> ObjectName {
+    ObjectName {
+        kind: ObjectKind::Field,
+        table: Some("Item".into()),
+        name: "Price".into(),
+    }
+}
+
+fn commit(ui: &Ui, edit: Edit) -> VersionId {
+    ui.call(Command::Edit { edits: vec![edit] });
+    let commit = Command::Commit {
+        message: "Price".into(),
+        tag: None,
+    };
+    let Reply::Committed(version) = ui.call(commit) else {
+        panic!("a version")
+    };
+    version
+}
+
+/// Renames Price to Cost, says on Changes that it is the same field, and plans.
+fn plan_an_accepted_rename(ui: &Ui, cx: &mut TestAppContext) -> VersionId {
+    ui.connect(cx, None);
+    let version = commit(
+        ui,
+        Edit::Rename {
+            object: price(),
+            new_name: "Cost".into(),
+        },
+    );
+    ui.act(cx, |window, cx| window.clear_notifications(cx));
+    cx.update(|cx| {
+        let session = ui.shell.read(cx).session().clone();
+        let show = Show::Compare {
+            from: VersionRef::Version(VersionId(1)),
+            to: VersionRef::Version(version),
+        };
+        session.update(cx, |s, cx| s.show(show, cx));
+    });
+    let yes = |window: &Window| {
+        let element = window.elements().into_iter().find(|e| {
+            e.label()
+                .is_some_and(|l| l.starts_with("Same field?") && l.ends_with("Yes"))
+        });
+        element.and_then(|e| e.path().last().cloned())
+    };
+    ui.wait(cx, "the question of the rename", |window, _| {
+        yes(window).is_some()
+    });
+    ui.act(cx, |window, cx| {
+        let id = yes(window).unwrap_or_else(|| panic!("the button"));
+        window.click(id, cx);
+    });
+    ui.wait(cx, "the answer", |window, _| yes(window).is_none());
+    ui.act(cx, |window, cx| window.click("changes-plan", cx));
+    ui.wait(cx, "the plan of the rename", |window, _| {
+        (window.elements().iter())
+            .any(|e| e.label().is_some_and(|l| l.contains("Renamed from Price")))
+            && window
+                .try_find("migration-apply")
+                .is_some_and(|e| e.disabled() != Some(true))
+    });
+    version
+}
+
+/// The fake database as `.df` text and rows.
+fn state(ui: &Ui) -> String {
+    let path = PathBuf::from(&ui.directory).join("state");
+    let files: Vec<PathBuf> = if path.is_dir() {
+        let read = std::fs::read_dir(&path).unwrap_or_else(|e| panic!("the state: {e}"));
+        read.filter_map(|entry| entry.ok().map(|e| e.path()))
+            .collect()
+    } else {
+        vec![path]
+    };
+    files
+        .iter()
+        .map(|file| String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()).into_owned())
+        .collect()
+}
+
+#[gpui_kit::test]
+fn apply_runs_the_rename_that_the_person_accepted(cx: &mut TestAppContext) {
+    let ui = open_named(cx, "rename-apply");
+    let version = plan_an_accepted_rename(&ui, cx);
+    ui.act(cx, |window, _| {
+        assert_ne!(window.find("migration-save").disabled(), Some(true));
+    });
+    ui.apply(cx);
+    ui.summary(cx, "Applied. The database is at this version.");
+    let state = state(&ui);
+    assert!(state.contains("cost=2.50\titemnum=2"), "{state}");
+    let Reply::Migration(kept) = ui.call(Command::Migration { version }) else {
+        panic!("a migration")
+    };
+    assert_eq!(kept.renames.len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_rename_is_kept_by_save(cx: &mut TestAppContext) {
+    let ui = open_named(cx, "rename-save");
+    let version = plan_an_accepted_rename(&ui, cx);
+    ui.act(cx, |window, cx| window.click("migration-save", cx));
+    ui.wait(cx, "Save to end", |window, _| {
+        window.find("migration-save").disabled() == Some(true)
+    });
+    let Reply::Migration(kept) = ui.call(Command::Migration { version }) else {
+        panic!("a migration")
+    };
+    assert_eq!(kept.renames.len(), 1);
+    ui.act(cx, |window, cx| window.click("migration-simulate", cx));
+    ui.summary(cx, "Every step passed.");
+}
+
+#[gpui_kit::test]
+fn the_question_of_apply_names_what_is_lost(cx: &mut TestAppContext) {
+    let ui = open_named(cx, "loss");
+    ui.connect(cx, None);
+    let version = commit(&ui, Edit::Remove { object: price() });
+    ui.act(cx, |window, cx| window.clear_notifications(cx));
+    ui.show(cx, version);
+    ui.act(cx, |window, cx| window.click("migration-apply", cx));
+    ui.wait(cx, "what is lost", |window, _| {
+        Ui::label(window, "apply-losses").starts_with("Data loss: Item.Price")
+    });
+    // An assistant renames in the meantime: the plan that was shown must not run.
+    ui.call(Command::SaveMigration {
+        version,
+        scripts: vec![MigrationScript {
+            name: "extra".into(),
+            phase: ScriptPhase::After,
+            abl: "MESSAGE 1.".into(),
+            generated: false,
+        }],
+        renames: Vec::new(),
+    });
+    ui.act(cx, |window, cx| {
+        window.click("apply-confirm", cx);
+        window.input("dev", cx);
+        window.click("apply-ok", cx);
+    });
+    ui.wait(cx, "the refusal", |window, _| {
+        Ui::label(window, "run-refused").contains("is not the plan that you saw")
+    });
 }

@@ -123,6 +123,7 @@ pub fn plan(
         risks,
         blockers,
         steps,
+        digest: String::new(),
     }
 }
 

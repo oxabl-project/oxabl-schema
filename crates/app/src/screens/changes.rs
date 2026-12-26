@@ -17,12 +17,12 @@ use gpui_kit::{
     uniform_list,
 };
 use oxabl_schema_api::{
-    ChangeKind, Command, ObjectChange, ObjectKind, ObjectName, RenameHint, Reply, SchemaChanges,
-    VersionInfo, VersionRef,
+    ChangeKind, Command, FailureKind, ObjectChange, ObjectKind, ObjectName, RenameHint, Reply,
+    SchemaChanges, VersionInfo, VersionRef,
 };
 use oxabl_schema_engine::RealWorld;
 
-use crate::actions::{CellDown, CellFirst, CellLast, CellUp, GRID};
+use crate::actions::{CellDown, CellFirst, CellLast, CellUp, LIST};
 use crate::session::{Session, Show, failure_parts};
 use crate::theme::Look;
 use crate::widgets::history::HistoryPanel;
@@ -66,6 +66,8 @@ pub struct ChangesScreen {
     changes: Option<Rc<SchemaChanges>>,
     rows: Rc<Vec<Row>>,
     cursor: Option<usize>,
+    /// The object under the cursor, so that a new comparison keeps the cursor on it.
+    pinned: Option<ObjectName>,
     loading: bool,
     failure: Option<String>,
     view: View,
@@ -76,6 +78,8 @@ pub struct ChangesScreen {
     diff_dark: bool,
     versions: Rc<Vec<VersionInfo>>,
     revision: Option<u64>,
+    /// The path of the project that the sides and answers belong to.
+    project: Option<String>,
     request: u64,
     filter: Entity<InputState>,
     filter_text: String,
@@ -122,6 +126,7 @@ impl ChangesScreen {
             changes: None,
             rows: Rc::new(Vec::new()),
             cursor: None,
+            pinned: None,
             loading: false,
             failure: None,
             view: View::Fields,
@@ -131,6 +136,7 @@ impl ChangesScreen {
             diff_dark: cx.theme().is_dark(),
             versions: Rc::new(Vec::new()),
             revision: None,
+            project: None,
             request: 0,
             filter,
             filter_text: String::new(),
@@ -155,6 +161,7 @@ impl ChangesScreen {
             self.renames.clear();
             self.dismissed.clear();
             self.cursor = None;
+            self.pinned = None;
         }
         self.from = from;
         self.to = to;
@@ -187,8 +194,21 @@ impl ChangesScreen {
     }
 
     fn session_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self
+            .session
+            .read(cx)
+            .project
+            .as_ref()
+            .map(|p| p.path.clone());
+        let switched = project != self.project;
+        if switched {
+            if self.project.is_some() {
+                self.forget_project();
+            }
+            self.project = project;
+        }
         let revision = self.session.read(cx).project.as_ref().map(|p| p.revision);
-        if revision == self.revision {
+        if revision == self.revision && !switched {
             return;
         }
         self.revision = revision;
@@ -200,6 +220,17 @@ impl ChangesScreen {
             return;
         }
         self.reload(window, cx);
+    }
+
+    /// Lets go of the sides, renames and answers that belong to the project before.
+    fn forget_project(&mut self) {
+        self.from = VersionRef::Head;
+        self.to = VersionRef::Draft;
+        self.renames.clear();
+        self.dismissed.clear();
+        self.cursor = None;
+        self.pinned = None;
+        self.notice = None;
     }
 
     fn reload(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -228,8 +259,11 @@ impl ChangesScreen {
                         .ok();
                 }
             });
-            session.try_send(command, cx, move |_, reply, cx| {
-                let reply = reply.map_err(|failure| failure.message);
+            session.try_send_stoppable(command, cx, move |_, reply, cx| {
+                let reply = reply.map_err(|failure| match failure.kind {
+                    FailureKind::Cancelled => "Stopped.".to_string(),
+                    _ => failure.message,
+                });
                 this.update(cx, |screen, cx| screen.compared(request, reply, cx))
                     .ok();
             });
@@ -246,10 +280,11 @@ impl ChangesScreen {
             Ok(Reply::Changes(changes)) => {
                 self.rows = Rc::new(rows(&changes, &self.filter_text));
                 self.changes = Some(Rc::new(changes));
-                self.cursor = self
-                    .cursor
-                    .filter(|at| *at < self.rows.len())
-                    .or((!self.rows.is_empty()).then_some(0));
+                self.cursor = match self.pinned.take() {
+                    Some(object) => self.row_of(&object),
+                    None => (!self.rows.is_empty()).then_some(0),
+                };
+                self.pinned = self.cursor.and_then(|at| self.object_at(at));
                 self.diff_top = None;
                 self.sync_diff(cx);
             }
@@ -268,10 +303,23 @@ impl ChangesScreen {
             return;
         }
         self.cursor = Some(at);
+        self.pinned = self.object_at(at);
         self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
         self.sync_diff(cx);
         self.sync_history(cx);
         cx.notify();
+    }
+
+    /// The object that a row shows.
+    fn object_at(&self, at: usize) -> Option<ObjectName> {
+        let row = self.rows.get(at)?;
+        let top = self.changes.as_ref()?.objects.get(row.top)?;
+        let shown = row.member.and_then(|m| top.members.get(m)).unwrap_or(top);
+        Some(shown.object.clone())
+    }
+
+    fn row_of(&self, object: &ObjectName) -> Option<usize> {
+        (0..self.rows.len()).find(|&at| self.object_at(at).as_ref() == Some(object))
     }
 
     fn current(&self) -> Option<(&ObjectChange, Option<&ObjectChange>)> {
@@ -361,13 +409,20 @@ impl ChangesScreen {
 
     /// Gives the object in view back its state in the newest version.
     pub fn discard_current(&mut self, cx: &mut Context<Self>) {
+        let Some(object) = self.cursor.and_then(|at| self.object_at(at)) else {
+            return;
+        };
+        self.discard(object, cx);
+    }
+
+    /// Gives `object` back its state in the newest version, when it is still the one in view.
+    fn discard(&mut self, object: ObjectName, cx: &mut Context<Self>) {
         if self.to != VersionRef::Draft || self.from != VersionRef::Head {
             return;
         }
-        let Some((top, member)) = self.current() else {
+        if self.cursor.and_then(|at| self.object_at(at)).as_ref() != Some(&object) {
             return;
-        };
-        let object = member.unwrap_or(top).object.clone();
+        }
         let command = Command::DiscardChange {
             object,
             renames: self.renames.clone(),
@@ -382,6 +437,7 @@ impl ChangesScreen {
         if let Some(changes) = self.changes.clone() {
             self.rows = Rc::new(rows(&changes, &self.filter_text));
             self.cursor = (!self.rows.is_empty()).then_some(0);
+            self.pinned = self.cursor.and_then(|at| self.object_at(at));
             self.diff_top = None;
             self.sync_diff(cx);
         }
@@ -979,7 +1035,7 @@ impl ChangesScreen {
         div()
             .id("changes-tree")
             .test_support()
-            .key_context(GRID)
+            .key_context(LIST)
             .track_focus(&self.focus)
             .role(Role::Tree)
             .aria_label("Changed objects")
@@ -1017,6 +1073,7 @@ impl ChangesScreen {
         };
         let shown = member.unwrap_or(top);
         let title = format!("{} {}", kind_word(shown.object.kind), shown_name(shown));
+        let title_text = title.clone();
         let can_discard = self.to == VersionRef::Draft && self.from == VersionRef::Head;
         let tab = VIEWS.iter().position(|v| *v == self.view).unwrap_or(0);
         div()
@@ -1045,15 +1102,7 @@ impl ChangesScreen {
                             .child(SharedString::from(title)),
                     )
                     .when(can_discard, |this| {
-                        this.child(
-                            Button::new("change-discard")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Undo2)
-                                .label("Discard")
-                                .tooltip("Put back the old one in the working copy")
-                                .on_click(cx.listener(|this, _, _, cx| this.discard_current(cx))),
-                        )
+                        this.child(self.discard_button(shown.object.clone(), &title_text, cx))
                     }),
             )
             .child(
@@ -1078,6 +1127,24 @@ impl ChangesScreen {
                 View::History => self.history.clone().into_any_element(),
             }))
             .into_any_element()
+    }
+
+    fn discard_button(
+        &self,
+        object: ObjectName,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        Button::new("change-discard")
+            .ghost()
+            .small()
+            .icon(IconName::Undo2)
+            .label("Discard")
+            .accessibility_label(SharedString::from(format!("Discard {title}")))
+            .tooltip("Put back the old one in the working copy")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.discard(object.clone(), cx);
+            }))
     }
 
     fn text_view(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1302,6 +1369,7 @@ impl Render for ChangesScreen {
             .id("changes")
             .test_support()
             .size_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .child(self.header(cx))
@@ -1338,7 +1406,7 @@ impl Render for ChangesScreen {
             .child(
                 div()
                     .flex_1()
-                    .min_h_0()
+                    .min_h(look.grid(80))
                     .flex()
                     .when(narrow, |this| this.flex_col())
                     .child(

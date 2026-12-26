@@ -1,6 +1,7 @@
 //! The schema: the list of objects, the table with its tabs, and the inspector.
 
 mod df;
+pub mod draft;
 pub mod grid;
 pub mod indexes;
 pub mod inspector;
@@ -35,7 +36,7 @@ use self::overview::{Overview, OverviewEvent};
 use crate::actions::{
     AddField, AddIndex, CopyFields, CopyFind, CopyForEach, CopyTableDf, CopyTableJson,
     CopyTempTable, DuplicateTable, GoBack, GoForward, GoOverview, MoveDown, MoveUp, PasteFields,
-    RemoveSelected, RenameSelected, ToggleInspector, TogglePin,
+    RemoveTable, RenameTable, ToggleInspector, TogglePin,
 };
 use crate::session::{Selected, Session};
 use crate::settings::{PINS_MAX, Prefs};
@@ -115,6 +116,8 @@ pub struct SchemaScreen {
     crowded: bool,
     /// Whether the editor of the Text tab still shows an older table.
     text_stale: bool,
+    /// What was typed in the editor, and for other tables.
+    typed: draft::Typed,
     /// Whether the table takes the focus when it arrives.
     focus_on_load: bool,
     _subscriptions: Vec<Subscription>,
@@ -188,6 +191,7 @@ impl SchemaScreen {
             pending: None,
             crowded: false,
             text_stale: false,
+            typed: draft::Typed::default(),
             focus_on_load: false,
             _subscriptions: subscriptions,
         }
@@ -224,6 +228,26 @@ impl SchemaScreen {
     }
 
     fn session_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self
+            .session
+            .read(cx)
+            .project
+            .as_ref()
+            .map(|p| p.path.clone());
+        if project != self.typed.project {
+            let lost = self.typed.project.is_some() && self.text_unsaved(cx);
+            self.typed.project = project;
+            self.typed.drafts.clear();
+            self.typed.of = None;
+            if lost {
+                self.session.update(cx, |s, cx| {
+                    s.announce(
+                        "Another project opened. The text that you typed was not applied.",
+                        cx,
+                    );
+                });
+            }
+        }
         let session = self.session.read(cx);
         let table = session.table.clone();
         let selected = session.selected.clone();
@@ -310,6 +334,7 @@ impl SchemaScreen {
 
     /// Opens an object from the palette.
     pub fn go_to(&mut self, object: &ObjectName, window: &mut Window, cx: &mut Context<Self>) {
+        self.grid.update(cx, |grid, cx| grid.finish_edit(cx));
         let (selected, pending) = match object.kind {
             ObjectKind::Table => (Selected::Table(object.name.clone()), None),
             ObjectKind::Sequence => (Selected::Sequence(object.name.clone()), None),
@@ -438,6 +463,7 @@ impl SchemaScreen {
     }
 
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.grid.update(cx, |grid, cx| grid.finish_edit(cx));
         let mut from = std::mem::take(&mut self.back);
         let mut to = std::mem::take(&mut self.forward);
         self.walk(&mut from, &mut to, window, cx);
@@ -446,6 +472,7 @@ impl SchemaScreen {
     }
 
     pub fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.grid.update(cx, |grid, cx| grid.finish_edit(cx));
         let mut from = std::mem::take(&mut self.forward);
         let mut to = std::mem::take(&mut self.back);
         self.walk(&mut from, &mut to, window, cx);
@@ -526,6 +553,7 @@ impl SchemaScreen {
     }
 
     pub fn go_overview(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.grid.update(cx, |grid, cx| grid.finish_edit(cx));
         self.session.update(cx, |s, cx| s.select(None, cx));
     }
 
@@ -592,16 +620,12 @@ impl SchemaScreen {
                 let count = fields.len();
                 let edits = fields.into_iter().map(|df| Edit::Add { df }).collect();
                 self.tab = TableTab::Fields;
-                self.session.update(cx, |s, cx| {
-                    s.edit(edits, cx);
-                    s.announce(
-                        match count {
-                            1 => "1 field added.".to_string(),
-                            n => format!("{n} fields added."),
-                        },
-                        cx,
-                    );
-                });
+                let text = match count {
+                    1 => "1 field added.".to_string(),
+                    n => format!("{n} fields added."),
+                };
+                self.session
+                    .update(cx, |s, cx| s.edit_announced(edits, text, cx));
             }
             Err(message) => self.session.update(cx, |s, cx| s.fail(message, cx)),
         }
@@ -639,32 +663,74 @@ impl SchemaScreen {
         self.session.update(cx, |s, cx| s.edit(edits, cx));
     }
 
-    /// The object that remove and rename act on: the focused row, or the table.
+    /// The object that remove and rename act on: the row that has the focus.
     fn focused_object(&self, window: &Window, cx: &App) -> Option<ObjectName> {
-        let session = self.session.read(cx);
-        let selected = session.selected.clone()?;
-        let in_objects = self.objects.focus_handle(cx).contains_focused(window, cx);
-        let table = match (&selected, in_objects) {
-            (Selected::Sequence(_), _) | (_, true) => return Some(selected.object()),
-            (Selected::Table(name), false) => name.clone(),
+        let selected = self.session.read(cx).selected.clone()?;
+        if self.objects.focus_handle(cx).contains_focused(window, cx) {
+            return Some(selected.object());
+        }
+        let Selected::Table(table) = selected else {
+            return None;
         };
         match self.tab {
-            TableTab::Fields => self
+            TableTab::Fields if self.grid.focus_handle(cx).contains_focused(window, cx) => self
                 .grid
                 .read(cx)
                 .cursor_field(cx)
                 .map(|f| df::field(&table, &f)),
-            TableTab::Indexes => self
-                .indexes
-                .read(cx)
-                .cursor_index(cx)
-                .map(|i| df::index(&table, &i)),
-            _ => Some(selected.object()),
+            TableTab::Indexes if self.indexes.focus_handle(cx).contains_focused(window, cx) => {
+                (self.indexes.read(cx).cursor_index(cx)).map(|i| df::index(&table, &i))
+            }
+            _ => None,
+        }
+    }
+
+    fn nothing_focused(&self, cx: &mut Context<Self>) {
+        self.session.update(cx, |s, cx| {
+            s.announce("Pick a table, a field or an index.", cx)
+        });
+    }
+
+    /// Removes the table or sequence that a button named, when it is still the one on screen.
+    pub fn remove_named(&mut self, object: ObjectName, cx: &mut Context<Self>) {
+        if self.is_selected(&object, cx) {
+            self.session
+                .update(cx, |s, cx| s.edit(vec![Edit::Remove { object }], cx));
+        }
+    }
+
+    /// Renames the table or sequence that a button named, when it is still the one on screen.
+    pub fn rename_named(
+        &mut self,
+        object: ObjectName,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_selected(&object, cx) {
+            rename_dialog(self.session.clone(), object, window, cx);
+        }
+    }
+
+    fn is_selected(&self, object: &ObjectName, cx: &App) -> bool {
+        let selected = self.session.read(cx).selected.clone();
+        selected.is_some_and(|selected| selected.object() == *object)
+    }
+
+    pub fn remove_table(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(selected @ Selected::Table(_)) = self.session.read(cx).selected.clone() {
+            self.remove_named(selected.object(), cx);
+        }
+    }
+
+    pub fn rename_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(selected @ Selected::Table(_)) = self.session.read(cx).selected.clone() {
+            self.rename_named(selected.object(), window, cx);
         }
     }
 
     pub fn remove_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(object) = self.focused_object(window, cx) else {
+            self.nothing_focused(cx);
             return;
         };
         let fields = match (&object.kind, &object.table) {
@@ -680,10 +746,9 @@ impl SchemaScreen {
                     object: df::field(&table, name),
                 })
                 .collect();
-            self.session.update(cx, |s, cx| {
-                s.edit(edits, cx);
-                s.announce(format!("{count} fields removed."), cx);
-            });
+            let text = format!("{count} fields removed.");
+            self.session
+                .update(cx, |s, cx| s.edit_announced(edits, text, cx));
             return;
         }
         self.session
@@ -722,6 +787,7 @@ impl SchemaScreen {
 
     pub fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(object) = self.focused_object(window, cx) else {
+            self.nothing_focused(cx);
             return;
         };
         if object.kind == ObjectKind::Field {
@@ -792,6 +858,7 @@ impl SchemaScreen {
         if text == table.df {
             return;
         }
+        self.typed.base.clone_from(&text);
         let object = ObjectName {
             kind: ObjectKind::Table,
             table: None,
@@ -967,20 +1034,41 @@ impl SchemaScreen {
                     icon_button("table-add-index", IconName::SortAscending, "Add index")
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(AddIndex), cx)),
                 )
-                .child(
-                    icon_button("table-rename", Icons::Pencil, "Rename")
-                        .on_click(|_, w, cx| w.dispatch_action(Box::new(RenameSelected), cx)),
-                )
-                .child(
-                    icon_button("table-remove", Icons::Trash, "Remove")
-                        .on_click(|_, w, cx| w.dispatch_action(Box::new(RemoveSelected), cx)),
-                )
+                .child(self.rename_button("table-rename", Selected::Table(table.name.clone()), cx))
+                .child(self.remove_button("table-remove", Selected::Table(table.name.clone()), cx))
                 .child(
                     icon_button("table-details", IconName::PanelRight, "Details")
                         .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleInspector), cx)),
                 )
             })
             .child(more_menu(narrow, self.is_pinned(cx)))
+    }
+
+    /// A button for the object it names, whatever has the focus.
+    fn rename_button(
+        &self,
+        id: &'static str,
+        selected: Selected,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let object = selected.object();
+        let label = format!("Rename {} {}", kind_word(object.kind), object.name);
+        icon_button(id, Icons::Pencil, label).on_click(cx.listener(move |this, _, w, cx| {
+            this.rename_named(object.clone(), w, cx);
+        }))
+    }
+
+    fn remove_button(
+        &self,
+        id: &'static str,
+        selected: Selected,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let object = selected.object();
+        let label = format!("Remove {} {}", kind_word(object.kind), object.name);
+        icon_button(id, Icons::Trash, label).on_click(cx.listener(move |this, _, _, cx| {
+            this.remove_named(object.clone(), cx);
+        }))
     }
 
     fn walk_buttons(&self) -> impl IntoElement {
@@ -1133,17 +1221,61 @@ impl SchemaScreen {
             .into_any_element()
     }
 
-    /// Puts the text of the table in the editor, which it does only while the tab shows.
+    /// Puts the text of the table in the editor, which it does only while the tab shows. Text
+    /// that was typed and not applied stays, for its table.
     fn sync_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab != TableTab::Text || !self.text_stale {
             return;
         }
         self.text_stale = false;
-        if let Some(table) = self.text_source.clone() {
-            let df = table.df.clone();
-            self.text
-                .update(cx, |text, cx| text.set_value(df, window, cx));
+        let Some(table) = self.text_source.clone() else {
+            return;
+        };
+        let typed = self.text.read(cx).value().to_string();
+        if self.typed.of.as_deref() == Some(table.name.as_str()) {
+            if typed == self.typed.base {
+                self.show_text(&table.df, window, cx);
+            }
+            return;
         }
+        if let Some(old) = self.typed.of.take() {
+            if typed != self.typed.base && self.typed.drafts.len() < draft::DRAFTS_MAX {
+                self.typed.drafts.insert(old, typed);
+            }
+        }
+        let shown = self
+            .typed
+            .drafts
+            .remove(&table.name)
+            .unwrap_or_else(|| table.df.clone());
+        self.show_text(&shown, window, cx);
+        self.typed.base.clone_from(&table.df);
+        self.typed.of = Some(table.name.clone());
+    }
+
+    /// Replaces the text in the editor, as the base of what counts as typed.
+    fn show_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.typed.base = text.to_string();
+        self.text.update(cx, |editor, cx| {
+            editor.set_value(text.to_string(), window, cx)
+        });
+    }
+
+    /// Whether text was typed and not applied, in the editor or for another table.
+    #[must_use]
+    pub fn text_unsaved(&self, cx: &App) -> bool {
+        let typed =
+            self.typed.of.is_some() && self.text.read(cx).value() != self.typed.base.as_str();
+        typed || !self.typed.drafts.is_empty()
+    }
+
+    /// Lets go of the text that was typed and not applied.
+    pub fn forget_text(&mut self, cx: &mut Context<Self>) {
+        self.typed.drafts.clear();
+        self.typed.base = self.text.read(cx).value().to_string();
+        self.text_stale = true;
+        self.typed.of = None;
+        cx.notify();
     }
 
     fn text_tab(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1179,9 +1311,7 @@ impl SchemaScreen {
                                 .small()
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Some(t) = this.text_source.clone() {
-                                        this.text.update(cx, |text, cx| {
-                                            text.set_value(t.df.clone(), window, cx)
-                                        });
+                                        this.show_text(&t.df, window, cx);
                                     }
                                 })),
                         )
@@ -1255,18 +1385,18 @@ impl SchemaScreen {
                                 .flex_1()
                                 .text_lg()
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .child(SharedString::from(name)),
+                                .child(SharedString::from(name.clone())),
                         )
-                        .child(
-                            icon_button("sequence-rename", Icons::Pencil, "Rename").on_click(
-                                |_, w, cx| w.dispatch_action(Box::new(RenameSelected), cx),
-                            ),
-                        )
-                        .child(
-                            icon_button("sequence-remove", Icons::Trash, "Remove").on_click(
-                                |_, w, cx| w.dispatch_action(Box::new(RemoveSelected), cx),
-                            ),
-                        ),
+                        .child(self.rename_button(
+                            "sequence-rename",
+                            Selected::Sequence(name.clone()),
+                            cx,
+                        ))
+                        .child(self.remove_button(
+                            "sequence-remove",
+                            Selected::Sequence(name.clone()),
+                            cx,
+                        )),
                 )
                 .child(div().max_w(look.grid(120)).child(self.inspector.clone()))
                 .into_any_element(),
@@ -1373,12 +1503,21 @@ fn chosen_caption(chosen: usize, look: &Look) -> impl IntoElement + use<> {
         .child(SharedString::from(format!("{chosen} chosen")))
 }
 
+fn kind_word(kind: ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Table => "table",
+        ObjectKind::Sequence => "sequence",
+        ObjectKind::Field => "field",
+        ObjectKind::Index => "index",
+    }
+}
+
 fn more_menu(narrow: bool, pinned: bool) -> impl IntoElement {
     icon_button("table-more", IconName::Ellipsis, "More").dropdown_menu(move |menu, _, _| {
         let menu = if narrow {
             menu.menu("Add index", Box::new(AddIndex))
-                .menu("Rename", Box::new(RenameSelected))
-                .menu("Remove", Box::new(RemoveSelected))
+                .menu("Rename table", Box::new(RenameTable))
+                .menu("Remove table", Box::new(RemoveTable))
                 .menu("Details", Box::new(ToggleInspector))
                 .separator()
         } else {

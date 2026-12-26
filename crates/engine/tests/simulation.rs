@@ -903,6 +903,7 @@ impl Sim {
             version,
             confirm: "dev".into(),
             script_ran: None,
+            plan: None,
         });
         let record = self.record();
         match answer {
@@ -989,6 +990,7 @@ impl Sim {
                 version,
                 run_scripts: false,
                 scripts: None,
+                plan: None,
             });
             if let Err(failure) = answer {
                 assert_ne!(failure.kind, FailureKind::Invalid, "{failure}");
@@ -1010,6 +1012,7 @@ impl Sim {
             version,
             confirm: "dev".into(),
             script_ran: None,
+            plan: None,
         });
         assert!(
             answer.is_err(),
@@ -1071,6 +1074,7 @@ impl Sim {
             version,
             confirm: "dev".into(),
             script_ran: Some(false),
+            plan: None,
         });
         let Ok(Reply::Simulation(simulation)) = answer else {
             panic!(
@@ -1167,23 +1171,17 @@ fn a_migration_runs_in_a_test_database_then_in_the_database() {
         table: Some("Customer".into()),
         name: "Name".into(),
     };
-    sim.run(Command::Edit {
-        edits: vec![Edit::Set {
-            object,
-            attribute: label,
-        }],
-    })
-    .unwrap();
-    sim.run(Command::Commit {
-        message: "Label".into(),
-        tag: None,
-    })
-    .unwrap();
+    let edit = Edit::Set {
+        object,
+        attribute: label,
+    };
+    commit(&mut sim, edit, "Label");
     let version = VersionId(2);
     let simulate = Command::SimulateMigration {
         version,
         run_scripts: false,
         scripts: None,
+        plan: None,
     };
     let not_connected = sim.run(simulate.clone()).unwrap_err();
     assert_eq!(not_connected.kind, FailureKind::NotConnected);
@@ -1196,6 +1194,7 @@ fn a_migration_runs_in_a_test_database_then_in_the_database() {
         version,
         confirm: confirm.into(),
         script_ran: None,
+        plan: None,
     };
     assert_eq!(
         sim.run(apply("prod")).unwrap_err().kind,
@@ -1239,6 +1238,7 @@ fn the_versions_in_between_run_one_after_the_other() {
         version: VersionId(2),
         confirm: "dev".into(),
         script_ran: None,
+        plan: None,
     };
     sim.run(to_two).must();
     let fax = ObjectName {
@@ -1253,12 +1253,17 @@ fn the_versions_in_between_run_one_after_the_other() {
         version: VersionId(4),
         confirm: confirm.into(),
         script_ran: None,
+        plan: None,
     };
     let unsaved = sim.run(apply("dev")).unwrap_err();
     assert!(
         unsaved
             .message
             .starts_with("Version 3 has no saved migration"),
+        "{unsaved}"
+    );
+    assert!(
+        unsaved.message.contains("apply that version by itself"),
         "{unsaved}"
     );
     let save = Command::SaveMigration {

@@ -85,6 +85,20 @@ fn asked(client: &Client) -> String {
     ran.output
 }
 
+fn apply(client: &Client, version: VersionId) -> bool {
+    let apply = Command::ApplyMigration {
+        version,
+        confirm: "openedge".into(),
+        script_ran: None,
+        plan: None,
+    };
+    let Reply::Simulation(applied) = call(client, apply) else {
+        panic!("a simulation")
+    };
+    println!("{applied:?}");
+    applied.passed
+}
+
 #[test]
 #[ignore = "needs an OpenEdge runtime"]
 fn a_migration_leaves_the_attributes_that_the_schema_did_not_keep_in_the_database() {
@@ -132,16 +146,7 @@ fn a_migration_leaves_the_attributes_that_the_schema_did_not_keep_in_the_databas
         },
     );
     let second = commit(&client, "Add Note");
-    let apply = Command::ApplyMigration {
-        version: second,
-        confirm: "openedge".into(),
-        script_ran: None,
-    };
-    let Reply::Simulation(applied) = call(&client, apply) else {
-        panic!("a simulation")
-    };
-    println!("{applied:?}");
-    assert!(applied.passed);
+    assert!(apply(&client, second));
     assert_ne!(first, second);
 
     let after = asked(&client);

@@ -63,6 +63,12 @@ harness = false
 test = false
 
 [[test]]
+name = "shots_small"
+path = "tests/shots_small.rs"
+harness = false
+test = false
+
+[[test]]
 name = "shots_openedge"
 path = "tests/shots_openedge.rs"
 harness = false

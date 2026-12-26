@@ -114,10 +114,15 @@ fn connect(client: &Client, directory: &str, fault: Option<&str>) {
 }
 
 fn apply(client: &Client, version: u32) -> Simulation {
+    let version = VersionId(version);
+    let Reply::Migration(plan) = call(client, Command::Migration { version }) else {
+        panic!("a migration")
+    };
     let apply = Command::ApplyMigration {
-        version: VersionId(version),
+        version,
         confirm: "dev".into(),
         script_ran: None,
+        plan: Some(plan.digest),
     };
     let Reply::Simulation(simulation) = call(client, apply) else {
         panic!("a simulation")
@@ -256,12 +261,14 @@ fn a_migration_goes_from_a_test_database_to_the_database_through_faults() {
         version: second,
         run_scripts: false,
         scripts: None,
+        plan: None,
     };
     let consent = client.call(asked).err().and_then(|failure| failure.consent);
     let simulated = Command::SimulateMigration {
         version: second,
         run_scripts: true,
         scripts: consent,
+        plan: None,
     };
     let Reply::Simulation(simulation) = call(&client, simulated) else {
         panic!("a simulation")
@@ -298,6 +305,7 @@ fn a_migration_goes_from_a_test_database_to_the_database_through_faults() {
         version: second,
         confirm: "dev".into(),
         script_ran: Some(false),
+        plan: None,
     };
     let Reply::Simulation(finished) = call(&client, again) else {
         panic!("a simulation")
@@ -320,6 +328,7 @@ fn cancel_then_finish(client: &Client, directory: &str) {
         version: third,
         confirm: "dev".into(),
         script_ran: None,
+        plan: None,
     });
     for _ in 0..200 {
         let now = record(client);
@@ -348,6 +357,7 @@ fn cancel_then_finish(client: &Client, directory: &str) {
         version: third,
         confirm: "dev".into(),
         script_ran: None,
+        plan: None,
     });
     assert!(again.is_err());
 }
@@ -618,6 +628,7 @@ fn a_name_in_use_is_refused_and_a_rename_takes_the_apply_records_with_it() {
         version: second,
         confirm: "prod".into(),
         script_ran: None,
+        plan: None,
     };
     assert!(refusal(&client, asked).contains("say whether it ran"));
 
@@ -783,6 +794,7 @@ fn apply_with(version: VersionId, confirm: &str) -> Command {
         version,
         confirm: confirm.into(),
         script_ran: None,
+        plan: None,
     }
 }
 
@@ -804,6 +816,7 @@ fn simulate(client: &Client, version: VersionId) -> Simulation {
             version,
             run_scripts: scripts.is_some(),
             scripts,
+            plan: None,
         })
     };
     let answer = match ask(None) {
@@ -867,6 +880,7 @@ fn the_record_of_the_database_decides_what_runs_next() {
         version: fourth,
         confirm: "dev".into(),
         script_ran: Some(false),
+        plan: None,
     };
     let Reply::Simulation(applied) = call(&client, answered) else {
         panic!("the steps")

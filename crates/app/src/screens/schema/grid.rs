@@ -17,7 +17,7 @@ use oxabl_schema_api::{AttributeEdit, Edit, FieldView, TableView};
 use super::df;
 use crate::actions::{
     CellCancel, CellDown, CellEdit, CellFirst, CellLast, CellLeft, CellNext, CellPrevious,
-    CellRight, CellToggle, CellUp, CopyFields, CursorDown, CursorUp, GRID, MoveDown, MoveUp,
+    CellRight, CellToggle, CellUp, CopyFields, CursorDown, CursorUp, GRID_KEYS, MoveDown, MoveUp,
     SelectAll, SelectDown, SelectUp, ToggleMark,
 };
 use crate::session::{Session, SessionEvent};
@@ -133,6 +133,14 @@ pub struct FieldGrid {
     marked_in: String,
     /// The field that the cursor follows when the table comes back in a new order.
     follow: Option<String>,
+    /// The field that the cursor is on, so that rows that move or go do not move the cursor.
+    named: Option<String>,
+    /// Whether the field of the cursor went from the table.
+    lost: bool,
+    /// A rename of the field under the cursor that was sent, as old and new name.
+    renaming: Option<(String, String)>,
+    /// Whether the cursor followed its field to a new name, which the screen has yet to hear.
+    followed: bool,
     /// The index in the table of the field on each row, in the order of `ORDER`.
     shown: Rc<[usize]>,
     shown_for: Option<Rc<TableView>>,
@@ -188,6 +196,10 @@ impl FieldGrid {
             marked_in: String::new(),
             anchor: None,
             follow: None,
+            named: None,
+            lost: false,
+            renaming: None,
+            followed: false,
             shown: Rc::from(Vec::new()),
             shown_for: None,
             sent: None,
@@ -217,9 +229,40 @@ impl FieldGrid {
         if let Some(table) = table {
             shown.sort_by_key(|&at| table.fields[at].order.unwrap_or(u32::MAX));
         }
+        let kept = match (table, &self.shown_for) {
+            (Some(new), Some(old)) => new.name == old.name,
+            _ => false,
+        };
         self.shown = Rc::from(shown);
         self.shown_for = table.cloned();
         self.sent = None;
+        match table {
+            Some(table) if kept => self.relocate(table),
+            _ => {
+                self.named = None;
+                self.lost = false;
+            }
+        }
+    }
+
+    /// Keeps the cursor on its field when rows move, and takes it away when the field goes.
+    fn relocate(&mut self, table: &TableView) {
+        let Some(mut name) = self.named.clone() else {
+            return;
+        };
+        if let Some((old, new)) = self.renaming.take()
+            && old == name
+            && self.row_of(table, &old).is_none()
+            && self.row_of(table, &new).is_some()
+        {
+            self.followed = true;
+            self.named = Some(new.clone());
+            name = new;
+        }
+        match self.row_of(table, &name) {
+            Some(row) => self.row = row,
+            None => self.lost = true,
+        }
     }
 
     fn field<'a>(&self, table: &'a TableView, row: usize) -> Option<&'a FieldView> {
@@ -235,6 +278,9 @@ impl FieldGrid {
     fn clamp(&mut self, cx: &mut Context<Self>) {
         let table = self.table(cx);
         self.sync(table.as_ref());
+        if std::mem::take(&mut self.followed) {
+            self.moved(cx);
+        }
         let count = table.as_ref().map_or(0, |t| t.fields.len());
         if let Some(table) = &table {
             if let Some(name) = self.follow.take()
@@ -259,12 +305,21 @@ impl FieldGrid {
         if count == 0 {
             self.editing = None;
         }
+        if self.named.is_none() && !self.lost {
+            self.named = table
+                .as_ref()
+                .and_then(|t| self.field(t, self.row))
+                .map(|f| f.name.clone());
+        }
         self.tell_chosen(cx);
     }
 
     /// The field under the cursor.
     #[must_use]
     pub fn cursor_field(&self, cx: &App) -> Option<String> {
+        if self.lost {
+            return None;
+        }
         let table = self.table(cx)?;
         self.field(&table, self.row).map(|f| f.name.clone())
     }
@@ -294,7 +349,9 @@ impl FieldGrid {
     }
 
     fn moved(&mut self, cx: &mut Context<Self>) {
+        self.lost = false;
         let field = self.cursor_field(cx);
+        self.named.clone_from(&field);
         cx.emit(GridEvent::Cursor(field));
         self.tell_chosen(cx);
         cx.notify();
@@ -334,10 +391,7 @@ impl FieldGrid {
             return Vec::new();
         };
         if self.marked.is_empty() {
-            return self
-                .field(&table, self.row)
-                .map(|f| vec![f.name.clone()])
-                .unwrap_or_default();
+            return self.cursor_field(cx).into_iter().collect();
         }
         self.shown
             .iter()
@@ -355,7 +409,7 @@ impl FieldGrid {
 
     fn is_chosen(&self, row: usize, name: &str) -> bool {
         if self.marked.is_empty() {
-            row == self.row
+            row == self.row && !self.lost
         } else {
             self.marked.contains(name)
         }
@@ -556,9 +610,11 @@ impl FieldGrid {
             return;
         }
         self.session.update(cx, |s, cx| {
-            s.edit(edits, cx);
             if fields > 1 {
-                s.announce(format!("{} set on {fields} fields.", column.title()), cx);
+                let text = format!("{} set on {fields} fields.", column.title());
+                s.edit_announced(edits, text, cx);
+            } else {
+                s.edit(edits, cx);
             }
         });
     }
@@ -591,6 +647,9 @@ impl FieldGrid {
                 if !edits.is_empty() {
                     let names = targets.iter().map(|view| view.name.clone()).collect();
                     self.sent = Some((names, column, value.trim().to_string()));
+                    if column == Column::Name && self.named.as_deref() == Some(field.as_str()) {
+                        self.renaming = Some((field.clone(), value.trim().to_string()));
+                    }
                 }
                 (column, targets.len(), edits)
             }
@@ -659,6 +718,13 @@ impl FieldGrid {
         self.commit_and_focus(window, cx);
         self.clear_marks();
         self.step(1, 0, cx);
+    }
+
+    /// Accepts the cell that is being edited, before the table in view changes.
+    pub fn finish_edit(&mut self, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            self.commit(cx);
+        }
     }
 
     fn commit_and_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -811,10 +877,8 @@ impl FieldGrid {
             self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
         }
         let text = if down { "Moved down." } else { "Moved up." };
-        self.session.update(cx, |s, cx| {
-            s.edit(edits, cx);
-            s.announce(text, cx);
-        });
+        self.session
+            .update(cx, |s, cx| s.edit_announced(edits, text.to_string(), cx));
     }
 
     /// Copies the chosen fields as rows of a spreadsheet, which Paste fields reads.
@@ -1145,7 +1209,7 @@ impl Render for FieldGrid {
         let root = div()
             .id("fields")
             .test_support()
-            .key_context(GRID)
+            .key_context(GRID_KEYS)
             .track_focus(&self.focus)
             .role(Role::Grid)
             .aria_label("Fields of the table")

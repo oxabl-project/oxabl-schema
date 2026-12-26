@@ -15,7 +15,7 @@ use oxabl_schema_api::{ChangeKind, SchemaSummary};
 
 use crate::actions::{
     AddSequence, AddTable, CellDown, CellEdit, CellFirst, CellLast, CellNext, CellPrevious, CellUp,
-    GRID, GoOverview,
+    GRID_KEYS, GoOverview,
 };
 use crate::session::{Selected, Session};
 use crate::settings::Prefs;
@@ -379,7 +379,7 @@ impl Render for ObjectList {
                 div()
                     .id("object-list")
                     .test_support()
-                    .key_context(GRID)
+                    .key_context(GRID_KEYS)
                     .track_focus(&self.focus)
                     .role(Role::List)
                     .aria_label("Tables and sequences")

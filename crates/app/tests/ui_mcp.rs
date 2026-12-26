@@ -386,3 +386,35 @@ fn an_assistant_uses_only_the_develop_connections_that_the_person_connected(
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[gpui_kit::test]
+fn a_server_that_is_turned_off_while_it_starts_does_not_come_on(cx: &mut TestAppContext) {
+    let (handle, shell) = open(cx, "off-while-starting", "database");
+    wait_until(cx, handle, "the project", |window| {
+        window.try_find_by_label("Item").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        window.click(SharedString::from("go-settings"), cx);
+    });
+    act(cx, handle, |window, cx| {
+        window.click(SharedString::from("mcp-on"), cx);
+        window.click(SharedString::from("mcp-on"), cx);
+    });
+    let mcp = cx.update(|cx| shell.read(cx).session().read(cx).mcp.clone());
+    let started = Instant::now();
+    while cx.update(|cx| mcp.read(cx).starting) {
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        assert!(started.elapsed() < WAIT, "the start did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    act(cx, handle, |window, cx| window.render_frame(cx));
+    cx.update(|cx| {
+        let mcp = mcp.read(cx);
+        assert!(!mcp.is_on(), "the server is off");
+        assert!(mcp.url.is_none());
+    });
+    act(cx, handle, |window, _| {
+        assert_eq!(label(window, "status-mcp"), "MCP off");
+    });
+}

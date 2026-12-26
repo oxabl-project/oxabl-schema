@@ -114,6 +114,13 @@ const CONFIRM: Param = param(
     "The name of the connected database connection, typed out to confirm.",
 );
 
+const PLAN: Param = optional(
+    "plan",
+    Kind::Text,
+    "The digest of the plan that you read, from the migration tool. Another plan is refused. \
+     Needed to apply a plan that may lose data.",
+);
+
 const fn tool(name: &'static str, title: &'static str, description: &'static str) -> Tool {
     Tool {
         name,
@@ -926,12 +933,13 @@ const DATABASE_TOOLS: [Tool; 12] = [
                 "Runs the migration of a version, each step of the plan in its order, in a \
                  scratch database that the app makes and removes, and reports each step.",
             ),
-            &[VERSION_NUMBER],
+            &[VERSION_NUMBER, PLAN],
             |args| {
                 Ok(Command::SimulateMigration {
                     version: args.version_id("version")?,
                     run_scripts: false,
                     scripts: None,
+                    plan: args.optional_text("plan")?,
                 })
             },
         ),
@@ -949,12 +957,13 @@ const DATABASE_TOOLS: [Tool; 12] = [
                  Develop connection. Simulate it first. It runs to its end even when the client \
                  stops waiting; applied_migrations shows how it ended.",
             ),
-            &[VERSION_NUMBER, CONFIRM],
+            &[VERSION_NUMBER, CONFIRM, PLAN],
             |args| {
                 Ok(Command::ApplyMigration {
                     version: args.version_id("version")?,
                     confirm: args.text("confirm")?,
                     script_ran: None,
+                    plan: args.optional_text("plan")?,
                 })
             },
         ),
@@ -1336,11 +1345,13 @@ fn check_database(call: &Call<'_>, command: &mut Command) -> Option<Result<(), S
             version,
             confirm,
             script_ran,
+            plan,
         } if !call.permissions.programs => {
             *command = Command::ApplyGeneratedMigration {
                 version: *version,
                 confirm: std::mem::take(confirm),
                 script_ran: *script_ran,
+                plan: plan.take(),
             };
             Some(Ok(()))
         }
@@ -1382,6 +1393,14 @@ fn hint(tool: &str, failure: &Failure) -> Option<&'static str> {
         }
         ("apply_migration", FailureKind::Refused) if message.contains("trigger programs") => {
             Some("This needs the programs switch, which the person turns on.")
+        }
+        ("apply_migration" | "simulate_migration", FailureKind::Refused)
+            if message.contains("plan that you saw") || message.contains("may lose data") =>
+        {
+            Some(
+                "Read the migration tool again and tell the person what the plan loses. To keep \
+                 renames, use save_migration with them first. Then give the digest of the plan.",
+            )
         }
         ("table", FailureKind::NotFound) => Some("Use schema_summary or find to see the names."),
         (_, FailureKind::NotFound)

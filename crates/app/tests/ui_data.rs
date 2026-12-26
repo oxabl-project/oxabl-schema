@@ -102,6 +102,16 @@ fn open(
 /// Connects the engine of the window to the fake, as a person would through
 /// the Connect screen.
 fn connect(cx: &mut TestAppContext, shell: &Entity<Shell>, rows: &Path, extra: &[&str]) {
+    connect_as(cx, shell, "dev", rows, extra);
+}
+
+fn connect_as(
+    cx: &mut TestAppContext,
+    shell: &Entity<Shell>,
+    name: &str,
+    rows: &Path,
+    extra: &[&str],
+) {
     let mut words: Vec<String> = vec![
         "--df".into(),
         fixture("shop.df").display().to_string(),
@@ -114,7 +124,7 @@ fn connect(cx: &mut TestAppContext, shell: &Entity<Shell>, rows: &Path, extra: &
     let client = cx.update(|cx| shell.read(cx).session().read(cx).client().clone());
     let save = Command::SaveConnection {
         connection: Connection {
-            name: "dev".into(),
+            name: name.into(),
             command: fake(&words),
             directory: Some(directory),
             runtime_directory: None,
@@ -123,7 +133,7 @@ fn connect(cx: &mut TestAppContext, shell: &Entity<Shell>, rows: &Path, extra: &
         },
     };
     client.call(save).sure();
-    let reply = client.call(Command::Connect { name: "dev".into() }).sure();
+    let reply = client.call(Command::Connect { name: name.into() }).sure();
     assert!(matches!(
         reply,
         Reply::ConnectionState(ConnectionState::Connected { .. })
@@ -406,6 +416,7 @@ fn health_shows_findings_measures_and_fixes(cx: &mut TestAppContext) {
     });
 
     fix_and_undo(cx, handle, &shell, &client);
+    fix_then_edit(cx, handle, &client);
 }
 
 /// The level filter keeps the findings of one level.
@@ -447,20 +458,7 @@ fn fix_and_undo(
                 matches!(e.path().last(), Some(ElementId::NamedInteger(name, _)) if name.as_ref() == "health-fix")
             })
     });
-    let fix = cx.update_window(handle, |_, window, _| {
-        window
-            .elements()
-            .into_iter()
-            .find_map(|e| match e.path().last() {
-                Some(id @ ElementId::NamedInteger(name, _)) if name.as_ref() == "health-fix" => {
-                    Some(id.clone())
-                }
-                _ => None,
-            })
-    });
-    let Some(fix) = fix.sure() else {
-        panic!("the shop schema has a finding with a fix");
-    };
+    let fix = fix_button(cx, handle);
     let session = cx.update(|cx| shell.read(cx).session().clone());
     let before = cx.update(|cx| session.read(cx).project.as_ref().map(|p| p.changed_objects));
     act(cx, handle, |window, cx| window.click(fix, cx));
@@ -473,6 +471,53 @@ fn fix_and_undo(
     let after = session.clone();
     wait_until(cx, handle, "the undo", move |_, cx| {
         after.read(cx).project.as_ref().map(|p| p.changed_objects) == before
+    });
+}
+
+/// The button of the first finding that has a fix.
+fn fix_button(cx: &mut TestAppContext, handle: AnyWindowHandle) -> ElementId {
+    let fix = cx.update_window(handle, |_, window, _| {
+        window
+            .elements()
+            .into_iter()
+            .find_map(|e| match e.path().last() {
+                Some(id @ ElementId::NamedInteger(name, _)) if name.as_ref() == "health-fix" => {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+    });
+    fix.sure()
+        .unwrap_or_else(|| panic!("the shop schema has a finding with a fix"))
+}
+
+/// Fixes the finding again, then edits something else: the note of the fix, and its Undo, go.
+fn fix_then_edit(cx: &mut TestAppContext, handle: AnyWindowHandle, client: &Client) {
+    wait_until(cx, handle, "the finding again", |window, _| {
+        window.elements().into_iter().any(|e| {
+                matches!(e.path().last(), Some(ElementId::NamedInteger(name, _)) if name.as_ref() == "health-fix")
+            })
+    });
+    let fix = fix_button(cx, handle);
+    act(cx, handle, |window, cx| window.click(fix, cx));
+    wait_until(cx, handle, "the fix", |window, _| {
+        window.try_find("health-undo").is_some()
+    });
+    let object = oxabl_schema_api::ObjectName {
+        kind: oxabl_schema_api::ObjectKind::Field,
+        table: Some("Item".into()),
+        name: "Name".into(),
+    };
+    let label = oxabl_schema_api::Edit::Set {
+        object,
+        attribute: oxabl_schema_api::AttributeEdit {
+            keyword: "LABEL".into(),
+            value: Some("Later".into()),
+        },
+    };
+    client.call(Command::Edit { edits: vec![label] }).sure();
+    wait_until(cx, handle, "the note to go", |window, _| {
+        window.try_find("health-undo").is_none()
     });
 }
 
@@ -712,6 +757,29 @@ fn filter_by_a_cell(cx: &mut TestAppContext, handle: AnyWindowHandle) {
     });
     act(cx, handle, |window, _| {
         assert_eq!(column(window, 1), ["Name Anvil"])
+    });
+    no_row_matches(cx, handle);
+}
+
+/// A filter that matches nothing says so, and not that the table is empty.
+fn no_row_matches(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    act(cx, handle, |window, cx| {
+        window.click(("data-filter-value", 0_u64), cx);
+        window.press("ctrl-a", cx);
+        window.input("9.99", cx);
+        window.click("data-filter-apply", cx);
+    });
+    wait_until(cx, handle, "the empty answer", |window, _| {
+        window
+            .try_find_by_label("No row matches the filter.")
+            .is_some()
+    });
+    act(cx, handle, |window, _| {
+        assert!(
+            window
+                .try_find_by_label("This table has no rows.")
+                .is_none()
+        );
     });
 }
 
@@ -995,5 +1063,85 @@ fn the_order_names_the_index_that_a_filter_reads_by(cx: &mut TestAppContext) {
     act(cx, handle, |window, cx| window.click("data-order", cx));
     wait_until(cx, handle, "the index of the filter", |window, _| {
         has_option(window, "Read by Name") && !has_option(window, "Primary index")
+    });
+}
+
+#[gpui_kit::test]
+fn data_drops_the_rows_of_a_database_that_another_connection_replaces(cx: &mut TestAppContext) {
+    let world = MemoryWorld::new();
+    world.put("/work/shop.df", &std::fs::read(fixture("shop.df")).sure());
+    let rows = rows_file("ui-data-first");
+    let other = rows_file("ui-data-other");
+    let text = std::fs::read_to_string(&other)
+        .sure()
+        .replace("Anvil", "Zebra");
+    std::fs::write(&other, text).sure();
+    let (handle, shell) = open(cx, "/work/shop.df", &world);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    connect(cx, &shell, &rows, &[]);
+    act(cx, handle, |window, cx| window.click("go-data", cx));
+    wait_until(cx, handle, "the toolbar", |window, _| {
+        window.try_find("data-table").is_some()
+    });
+    act(cx, handle, |window, cx| window.click("data-table", cx));
+    wait_until(cx, handle, "the tables", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        let item = window.find_by_label_prefix("Item");
+        window.click(item, cx);
+    });
+    wait_until(cx, handle, "the first rows", |window, _| {
+        column(window, 1).iter().any(|c| c == "Name Anvil")
+    });
+    connect_as(cx, &shell, "other", &other, &[]);
+    wait_until(cx, handle, "the rows to go", |window, _| {
+        column(window, 1).is_empty()
+    });
+    act(cx, handle, |window, cx| window.click("data-table", cx));
+    act(cx, handle, |window, cx| {
+        let item = window.find_by_label_prefix("Item");
+        window.click(item, cx);
+    });
+    wait_until(cx, handle, "the rows of the other database", |window, _| {
+        column(window, 1).iter().any(|c| c == "Name Zebra")
+    });
+    act(cx, handle, |window, _| {
+        assert!(!column(window, 1).iter().any(|c| c == "Name Anvil"));
+    });
+}
+
+#[gpui_kit::test]
+fn stop_ends_a_slow_comparison_with_the_database(cx: &mut TestAppContext) {
+    let world = MemoryWorld::new();
+    world.put("/work/shop.df", &std::fs::read(fixture("shop.df")).sure());
+    let rows = rows_file("ui-stop-compare");
+    let (handle, shell) = open(cx, "/work/shop.df", &world);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    connect(cx, &shell, &rows, &["--fault", "slow@DUMP"]);
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    cx.update(|cx| {
+        session.update(cx, |session, cx| {
+            let show = oxabl_schema_app::session::Show::Compare {
+                from: oxabl_schema_api::VersionRef::Database,
+                to: oxabl_schema_api::VersionRef::Draft,
+            };
+            session.show(show, cx);
+        });
+    });
+    wait_until(cx, handle, "the Stop button", |window, _| {
+        window.try_find("stop").is_some()
+    });
+    act(cx, handle, |window, cx| window.click("stop", cx));
+    let watched = session.clone();
+    wait_until(cx, handle, "the comparison to end", move |_, cx| {
+        !watched.read(cx).is_busy()
+    });
+    act(cx, handle, |window, _| {
+        assert!(window.try_find("stop").is_none());
     });
 }

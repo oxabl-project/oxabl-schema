@@ -16,11 +16,6 @@ You can reach everything in the app from the keyboard. `Tab` and `Shift+Tab` mov
 | `Ctrl+S` | Commit. |
 | `Ctrl+Z` | Undo. |
 | `Ctrl+Shift+Z` or `Ctrl+Y` | Redo. |
-| `Ctrl+Shift+T` | Add a table. |
-| `Ctrl+Shift+F` | Add a field. |
-| `Ctrl+Shift+I` | Add an index. |
-| `Ctrl+Shift+Q` | Add a sequence. |
-| `Ctrl+D` | Duplicate the open table. |
 | `Ctrl+F` | Go to the filter box. |
 | `Ctrl+B` | Show or hide the list of tables. |
 | `Ctrl+I` | Show or hide the details panel. |
@@ -45,6 +40,18 @@ You can reach everything in the app from the keyboard. `Tab` and `Shift+Tab` mov
 
 The `?` button in the title bar does what `F1` does.
 
+## On the Schema screen
+
+These keys work only on the Schema screen. They do nothing on other screens, or while the palette or a dialog is open. The palette has an entry for each of them.
+
+| Keys | What they do |
+| --- | --- |
+| `Ctrl+Shift+T` | Add a table. |
+| `Ctrl+Shift+F` | Add a field. |
+| `Ctrl+Shift+I` | Add an index. |
+| `Ctrl+Shift+Q` | Add a sequence. |
+| `Ctrl+D` | Duplicate the open table. |
+
 ## In lists and grids
 
 This works in the field grid, the index list, the table list, the Changes tree, the version list and the steps of a migration.
@@ -57,7 +64,14 @@ This works in the field grid, the index list, the table list, the Changes tree, 
 | `Enter` or `F2` | Edit the cell, accept the edit, or open the row. |
 | `Esc` | Cancel the edit. |
 | `Space` | Switch a yes or no cell, or tick a step of a migration. |
-| `Delete` | Remove the selected row. |
+
+## In the field grid, the index list and the table list
+
+These keys work only here, where the row that has the focus is the one they change. The Changes tree, the version list and the steps of a migration change no object.
+
+| Keys | What they do |
+| --- | --- |
+| `Delete` | Remove the row that has the focus. |
 | `Ctrl+V` | Paste fields from a spreadsheet into the open table. |
 | `Shift+Up` and `Shift+Down` | Choose the fields above or below too. |
 | `Ctrl+Up` and `Ctrl+Down` | Move the cursor and keep the fields you chose. |

@@ -62,7 +62,7 @@ A request that takes too long, such as reading the schema of a very large databa
 - The database is not where the migration starts. The message lists the first differences. Compare with **Database** on the Changes screen, then plan from the database as it is.
 - The database is already at that version.
 - A run stopped in a version. Apply that version, or a later one, to finish it.
-- A version in between has no saved migration, and its plan may lose data. Save a migration for that version first.
+- A version in between has no saved migration, and its plan may lose data. Open that version on **Migration**, read its plan and apply that version by itself first.
 
 See [Migrations](migrations.md).
 

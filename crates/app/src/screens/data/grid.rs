@@ -490,9 +490,16 @@ impl DataScreen {
         .track_scroll(&self.scroll)
         .flex_1();
         let status = if let Some(error) = &self.error {
-            Some(quiet(error.clone(), cx).text_color(look.c(|p| p.problem)))
+            let error = quiet(error.clone(), cx).text_color(look.c(|p| p.problem));
+            Some(error.into_any_element())
         } else if self.pages.loaded() && self.pages.is_empty() {
-            Some(quiet("This table has no rows.", cx))
+            let none = if self.applied.is_empty() {
+                "This table has no rows."
+            } else {
+                "No row matches the filter."
+            };
+            let said = quiet(none, cx).id("data-empty").test_support();
+            Some(said.role(Role::Status).aria_label(none).into_any_element())
         } else {
             None
         };

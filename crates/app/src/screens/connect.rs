@@ -71,6 +71,8 @@ pub struct ConnectForm {
     editing: Option<String>,
     /// The saved connection as it was, whose folders a changed command keeps.
     saved: Option<Connection>,
+    /// Whether the dialog was closed, so that a late answer does not close another one.
+    closed: bool,
 }
 
 fn input(window: &mut Window, cx: &mut App, placeholder: &str, value: &str) -> Entity<InputState> {
@@ -138,6 +140,7 @@ impl ConnectForm {
             cancel: None,
             editing: saved.as_ref().map(|c| c.name.clone()),
             saved,
+            closed: false,
         }
     }
 
@@ -162,7 +165,12 @@ impl ConnectForm {
             return Err("Give the connection a name.".into());
         }
         let mut connection = if self.place == Place::Command {
-            let command = words(&Self::text(&f.command, cx))?;
+            let text = Self::text(&f.command, cx);
+            let kept = (self.saved.as_ref()).filter(|saved| text == join(&saved.command));
+            let command = match kept {
+                Some(saved) => saved.command.clone(),
+                None => words(&text)?,
+            };
             if command.is_empty() {
                 return Err("Type the command that starts OpenEdge.".into());
             }
@@ -299,6 +307,9 @@ impl ConnectForm {
         let handle = window.window_handle();
         let form = cx.entity().downgrade();
         self.keep(connection, cx, move |session, cx| {
+            if form.read_with(cx, |form, _| form.closed).unwrap_or(true) {
+                return;
+            }
             let connecting = name.clone();
             let again = form.clone();
             let cancel = session.send_cancellable(
@@ -307,7 +318,8 @@ impl ConnectForm {
                 move |session, result, cx| {
                     session.connected(&connecting, result.as_ref().err());
                     session.load_connections(cx);
-                    let close = result.is_ok();
+                    let close =
+                        result.is_ok() && !form.read_with(cx, |f, _| f.closed).unwrap_or(true);
                     form.update(cx, |form, cx| form.tested(result, cx)).ok();
                     if close {
                         handle
@@ -382,6 +394,15 @@ impl ConnectForm {
         cx.notify();
     }
 
+    /// The dialog was closed: what runs for it stops, and nothing it started closes a dialog.
+    fn dismissed(&mut self, cx: &mut Context<Self>) {
+        self.closed = true;
+        if let Some(cancel) = self.cancel.take() {
+            cancel.cancel();
+        }
+        cx.notify();
+    }
+
     fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(cancel) = self.cancel.take() {
             cancel.cancel();
@@ -401,7 +422,11 @@ impl ConnectForm {
             }
         };
         let handle = window.window_handle();
+        let form = cx.entity().downgrade();
         self.keep(connection, cx, move |_, cx| {
+            if form.read_with(cx, |form, _| form.closed).unwrap_or(true) {
+                return;
+            }
             handle
                 .update(cx, |_, window, cx| window.close_dialog(cx))
                 .ok();
@@ -462,22 +487,38 @@ fn words(text: &str) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
+/// The words as one line that `words` reads back as the same words.
 fn join(words: &[String]) -> String {
     words
         .iter()
-        .map(|word| {
-            if word.is_empty() || word.contains(char::is_whitespace) || word.contains('"') {
-                if word.contains('\'') {
-                    format!("\"{word}\"")
-                } else {
-                    format!("'{word}'")
-                }
-            } else {
-                word.clone()
-            }
-        })
+        .map(|word| quoted(word))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A word on its own, or in single quotes. A single quote inside goes in double quotes between
+/// two single-quoted parts.
+fn quoted(word: &str) -> String {
+    let plain =
+        !word.is_empty() && !word.contains(|c: char| c.is_whitespace() || c == '"' || c == '\'');
+    if plain {
+        return word.to_string();
+    }
+    let mut text = String::new();
+    for (at, part) in word.split('\'').enumerate() {
+        if at > 0 {
+            text.push_str("\"'\"");
+        }
+        if !part.is_empty() {
+            text.push('\'');
+            text.push_str(part);
+            text.push('\'');
+        }
+    }
+    if word.is_empty() {
+        text.push_str("''");
+    }
+    text
 }
 
 impl ConnectForm {
@@ -834,8 +875,13 @@ pub fn open(
         let running = form.read(cx).test == Test::Running;
         let save = form.clone();
         let connect = form.clone();
+        let cancel = form.clone();
+        let closed = form.clone();
         dialog
             .title(title)
+            .on_close(move |_, _, cx| {
+                closed.update(cx, |f, cx| f.dismissed(cx));
+            })
             .w(look.grid(150))
             .child(form.clone())
             .footer(
@@ -847,7 +893,10 @@ pub fn open(
                         Button::new("connect-cancel")
                             .label("Cancel")
                             .ghost()
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                            .on_click(move |_, window, cx| {
+                                cancel.update(cx, |f, cx| f.dismissed(cx));
+                                window.close_dialog(cx);
+                            }),
                     )
                     .child(
                         Button::new("connect-save")
@@ -869,4 +918,55 @@ pub fn open(
                     ),
             )
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{join, words};
+
+    const ALPHABET: [char; 14] = [
+        'a', 'Z', '1', ' ', '\t', '\n', '"', '\'', '\\', '$', '{', '}', '-', 'é',
+    ];
+    const SEEDS: u64 = 4_000;
+
+    /// A step of a xorshift generator, so that a failure repeats.
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    fn below(state: &mut u64, bound: u64) -> usize {
+        usize::try_from(next(state) % bound).unwrap_or(0)
+    }
+
+    fn command(seed: u64) -> Vec<String> {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let count = below(&mut state, 9);
+        (0..count)
+            .map(|_| {
+                let length = below(&mut state, 13);
+                (0..length)
+                    .map(|_| ALPHABET[below(&mut state, ALPHABET.len() as u64)])
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn words_read_back_what_join_wrote() {
+        for seed in 0..SEEDS {
+            let wanted = command(seed);
+            let line = join(&wanted);
+            assert_eq!(words(&line), Ok(wanted.clone()), "seed {seed}: {line}");
+        }
+    }
+
+    #[test]
+    fn a_script_with_both_kinds_of_quotes_stays() {
+        let script = r#"sh -c 'cat > "$F" && "$DLC/bin/_progres" -b'"#.to_string();
+        let wanted = vec!["docker".to_string(), "exec".to_string(), script];
+        assert_eq!(words(&join(&wanted)), Ok(wanted));
+    }
 }

@@ -19,6 +19,8 @@ gpui_kit::actions!(
         AddIndex,
         RemoveSelected,
         RenameSelected,
+        RemoveTable,
+        RenameTable,
         FocusFilter,
         ToggleObjects,
         ToggleInspector,
@@ -63,8 +65,15 @@ gpui_kit::actions!(
 
 /// The key context of the whole window.
 pub const SHELL: &str = "Shell";
-/// The key context of the field grid and the object list.
+/// The key context of the Schema screen, where the keys that change objects work.
+pub const SCHEMA: &str = "SchemaScreen";
+/// The key context of the field grid, the index list and the table list: the keys that change
+/// objects. They also hold [`LIST`].
 pub const GRID: &str = "SchemaGrid";
+/// The contexts of an element that is both a list and a grid of objects.
+pub const GRID_KEYS: &str = "ListGrid SchemaGrid";
+/// The key context of every list and grid: the keys of navigation.
+pub const LIST: &str = "ListGrid";
 /// The key context of the grid of rows on the Data screen.
 pub const DATA: &str = "DataGrid";
 
@@ -108,6 +117,7 @@ gpui_kit::actions!(
 
 pub fn bind(cx: &mut App) {
     let shell = Some(SHELL);
+    let schema = Some(SCHEMA);
     let grid = Some(GRID);
     cx.bind_keys([
         KeyBinding::new("ctrl-k", OpenPalette, shell),
@@ -117,10 +127,10 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-z", Undo, shell),
         KeyBinding::new("ctrl-shift-z", Redo, shell),
         KeyBinding::new("ctrl-y", Redo, shell),
-        KeyBinding::new("ctrl-shift-t", AddTable, shell),
-        KeyBinding::new("ctrl-shift-f", AddField, shell),
-        KeyBinding::new("ctrl-shift-i", AddIndex, shell),
-        KeyBinding::new("ctrl-shift-q", AddSequence, shell),
+        KeyBinding::new("ctrl-shift-t", AddTable, schema),
+        KeyBinding::new("ctrl-shift-f", AddField, schema),
+        KeyBinding::new("ctrl-shift-i", AddIndex, schema),
+        KeyBinding::new("ctrl-shift-q", AddSequence, schema),
         KeyBinding::new("ctrl-f", FocusFilter, shell),
         KeyBinding::new("ctrl-b", ToggleObjects, shell),
         KeyBinding::new("ctrl-i", ToggleInspector, shell),
@@ -147,19 +157,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("alt-right", GoForward, shell),
         KeyBinding::new("ctrl-shift-p", TogglePin, shell),
         KeyBinding::new("ctrl-v", PasteFields, grid),
-        KeyBinding::new("ctrl-d", DuplicateTable, shell),
-        KeyBinding::new("up", CellUp, grid),
-        KeyBinding::new("down", CellDown, grid),
-        KeyBinding::new("left", CellLeft, grid),
-        KeyBinding::new("right", CellRight, grid),
-        KeyBinding::new("tab", CellNext, grid),
-        KeyBinding::new("shift-tab", CellPrevious, grid),
-        KeyBinding::new("enter", CellEdit, grid),
-        KeyBinding::new("f2", CellEdit, grid),
-        KeyBinding::new("escape", CellCancel, grid),
-        KeyBinding::new("space", CellToggle, grid),
-        KeyBinding::new("home", CellFirst, grid),
-        KeyBinding::new("end", CellLast, grid),
+        KeyBinding::new("ctrl-d", DuplicateTable, schema),
         KeyBinding::new("delete", RemoveSelected, grid),
         KeyBinding::new("shift-up", SelectUp, grid),
         KeyBinding::new("shift-down", SelectDown, grid),
@@ -172,6 +170,25 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-c", CopyFields, grid),
     ]);
     bind_data(cx);
+    bind_lists(cx);
+}
+
+fn bind_lists(cx: &mut App) {
+    let list = Some(LIST);
+    cx.bind_keys([
+        KeyBinding::new("up", CellUp, list),
+        KeyBinding::new("down", CellDown, list),
+        KeyBinding::new("left", CellLeft, list),
+        KeyBinding::new("right", CellRight, list),
+        KeyBinding::new("tab", CellNext, list),
+        KeyBinding::new("shift-tab", CellPrevious, list),
+        KeyBinding::new("enter", CellEdit, list),
+        KeyBinding::new("f2", CellEdit, list),
+        KeyBinding::new("escape", CellCancel, list),
+        KeyBinding::new("space", CellToggle, list),
+        KeyBinding::new("home", CellFirst, list),
+        KeyBinding::new("end", CellLast, list),
+    ]);
 }
 
 fn bind_data(cx: &mut App) {

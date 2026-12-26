@@ -318,12 +318,19 @@ fn served(client: &Client, connection: Connection) -> Result<(), String> {
             name: "served".into(),
         },
     )?;
-    let apply = |version: u32| Command::ApplyMigration {
-        version: VersionId(version),
-        confirm: "served".into(),
-        script_ran: None,
+    let apply = |version: u32| {
+        let version = VersionId(version);
+        let Reply::Migration(plan) = call(client, Command::Migration { version })? else {
+            return Err("no plan".to_string());
+        };
+        Ok(Command::ApplyMigration {
+            version,
+            confirm: "served".into(),
+            script_ran: None,
+            plan: Some(plan.digest),
+        })
     };
-    let first = simulation(call(client, apply(1))?)?;
+    let first = simulation(call(client, apply(1)?)?)?;
     if !first.passed {
         return Err(format!("version 1: {first:?}"));
     }
@@ -342,18 +349,19 @@ fn served(client: &Client, connection: Connection) -> Result<(), String> {
             version: VersionId(2),
             run_scripts: false,
             scripts: None,
+            plan: None,
         },
     )?)?;
     if !simulated.passed && !for_person(&simulated) {
         return Err(format!("the simulation: {simulated:?}"));
     }
-    let applied = simulation(call(client, apply(2))?)?;
+    let applied = simulation(call(client, apply(2)?)?)?;
     if for_person(&applied) {
         println!(
             "  stops for a person: {:?}",
             applied.steps.last().and_then(|s| s.message.clone())
         );
-        let again = simulation(call(client, apply(2))?)?;
+        let again = simulation(call(client, apply(2)?)?)?;
         return stops_again(&again);
     }
     if !applied.passed {

@@ -136,7 +136,7 @@ impl DataScreen {
         cx.notify();
     }
 
-    fn stop_search(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop_search(&mut self, cx: &mut Context<Self>) {
         if let Some(cancel) = self.search.running.take() {
             cancel.cancel();
             self.search.id += 1;

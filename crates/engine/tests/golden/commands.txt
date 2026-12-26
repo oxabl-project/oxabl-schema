@@ -695,6 +695,7 @@ Migration {
             },
         },
     ],
+    digest: "2c0bf8f0855dce385853fef2947b9cafcd10f7450b2b7cccc7506927fc8cc374",
 }
 Migration {
     from: Head,
@@ -845,6 +846,7 @@ Migration {
             },
         },
     ],
+    digest: "01dc059de59165f0a2f2efd83488e844137a9843c69cbd0f14766fdb4b63c3b7",
 }
 --- files of version 2 ---
 === out/two/README.md ===
