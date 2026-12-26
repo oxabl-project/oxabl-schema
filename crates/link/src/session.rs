@@ -133,7 +133,8 @@ impl Session {
                 }
                 _ => {}
             }
-            bytes += frame.fields.iter().map(String::len).sum::<usize>() + frame.kind.len();
+            let texts = frame.fields.iter().chain([&frame.kind]);
+            bytes += texts.map(String::len).sum::<usize>();
             if bytes > bytes_max || frames.len() == FRAMES_MAX {
                 return Err(self.child.lost("The answer of the database is too large"));
             }

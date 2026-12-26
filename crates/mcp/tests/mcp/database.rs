@@ -755,7 +755,7 @@ fn call_and_leave(rig: &Rig, tool: &str, arguments: &Value) {
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
     while !rig.server.running().is_empty() {
-        assert!(started.elapsed().as_secs() < 60, "{tool} never ended");
+        assert!(started.elapsed().as_secs() < 15, "{tool} never ended");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
@@ -806,12 +806,13 @@ fn the_server_stops_at_once_while_a_program_runs() {
         assert!(started.elapsed().as_secs() < 5, "the program never ran");
         std::thread::yield_now();
     }
-    let stopping = std::time::Instant::now();
-    drop(rig);
-    assert!(
-        stopping.elapsed().as_secs() < 10,
-        "the server waited for the program: {:?}",
-        stopping.elapsed()
-    );
+    let (sender, stopped) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        drop(rig);
+        sender.try_send(()).ok();
+    });
+    stopped
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .must("a server that does not wait for the program");
     drop(stream);
 }
