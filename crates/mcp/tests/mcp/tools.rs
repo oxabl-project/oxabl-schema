@@ -1458,3 +1458,34 @@ fn text_that_someone_else_wrote_comes_marked_as_data() {
     let stats = rig.ok("store_stats", &json!({}));
     assert!(stats.get("note").is_none(), "{stats}");
 }
+
+#[test]
+fn an_import_that_would_remove_tables_needs_a_mode() {
+    let rig = shop(ALL);
+    let before = rig.ok("schema_summary", &json!({}));
+    let count = before["result"]["tables"].as_array().must("tables").len();
+    assert!(count > 1);
+    let file = path(&rig.folder, "one.df");
+    std::fs::write(
+        &file,
+        "ADD TABLE \"Only\"\n  AREA \"Data\"\n\n.\nPSC\ncpstream=UTF-8\n.\n0000000000\n",
+    )
+    .must("a file");
+
+    let failure = rig.fails("import_df", &json!({ "path": file }));
+    let message = failure["message"].as_str().must("a message");
+    assert!(message.contains("would remove"), "{message}");
+    assert!(message.contains("mode add or replace"), "{message}");
+    let after = rig.ok("schema_summary", &json!({}));
+    assert_eq!(after, before);
+
+    let wrong = rig.fails("import_df", &json!({ "path": file, "mode": "all" }));
+    assert_eq!(wrong["message"], "mode is add or replace.");
+
+    rig.ok("import_df", &json!({ "path": file, "mode": "add" }));
+    let added = rig.ok("schema_summary", &json!({}));
+    assert_eq!(
+        added["result"]["tables"].as_array().must("tables").len(),
+        count + 1
+    );
+}

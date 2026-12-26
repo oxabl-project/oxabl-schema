@@ -62,6 +62,8 @@
 - **Data after a new connection:** the grid, the filters and the search hits go when you connect to another database or open another project. Before, they showed the rows of the earlier database.
 - **Renames in Apply:** Simulate and Apply run the renames that you accepted, and keep them with the version. Before, Apply could drop the field and its data.
 - **Data loss in Apply:** the question of Apply lists the data that the migration may lose. Apply and Simulate refuse a plan that is not the one you saw. This also holds for an assistant.
+- Compare names a change of `CATEGORY`, `CAN-READ` or `CAN-WRITE`, which a database does not store, above the list. Before, a table changed in a commit and Compare showed nothing.
+- **A `.df` file that would remove tables or sequences of the working copy asks first.** The window offers **Add** and **Replace**, `import` takes `--add` and `--replace`, and the `import_df` tool of the MCP server takes `mode`. Before, a file with only `ADD TABLE` replaced the whole working copy with no question.
 
 ## 0.1.1
 

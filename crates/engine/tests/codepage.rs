@@ -193,7 +193,10 @@ fn an_empty_file_is_refused_and_changes_nothing() {
         let empty = directory.join("empty.df");
         std::fs::write(&empty, bytes).must();
         let refused = app
-            .call(Command::ImportDf { path: text(&empty) })
+            .call(Command::ImportDf {
+                path: text(&empty),
+                mode: oxabl_schema_api::ImportMode::Ask,
+            })
             .err()
             .must();
         assert_eq!(refused.message, "The file is empty.");
@@ -208,8 +211,12 @@ fn an_import_says_when_it_changes_the_code_page_and_a_delta_never_does() {
     let import = |name: &str, df: &str| {
         let file = directory.join(name);
         std::fs::write(&file, df).must();
-        let Reply::Project(Some(project)) =
-            app.call(Command::ImportDf { path: text(&file) }).must()
+        let Reply::Project(Some(project)) = app
+            .call(Command::ImportDf {
+                path: text(&file),
+                mode: oxabl_schema_api::ImportMode::Ask,
+            })
+            .must()
         else {
             panic!("a project")
         };

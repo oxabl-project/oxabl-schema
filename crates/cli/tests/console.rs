@@ -172,7 +172,7 @@ fn the_text_of_a_file_cannot_write_control_characters_to_the_terminal() {
     let project = folder.join("p.oxs").to_string_lossy().into_owned();
     let made = cli(&["import", &project, &plain]);
     assert_eq!(made.status.code(), Some(0), "{made:?}");
-    let changed = cli(&["import", &project, &hostile]);
+    let changed = cli(&["import", &project, &hostile, "--replace"]);
     assert_eq!(changed.status.code(), Some(0), "{changed:?}");
     let message = "one\u{1b}[31m\n   9  2020-01-01 00:00  forged";
     let commit = cli(&["commit", &project, "-m", message]);
@@ -207,4 +207,38 @@ fn a_reader_that_goes_away_is_no_crash() {
         let said = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(!said.contains("panicked"), "{said}");
     }
+}
+
+#[test]
+fn an_import_that_would_remove_objects_needs_add_or_replace() {
+    let folder = folder("import-mode");
+    let first = write(&folder, "first.df", &table(""));
+    let other = write(&folder, "other.df", &table("").replace("Alpha", "Beta"));
+    let project = folder.join("p.oxs").to_string_lossy().into_owned();
+    let made = cli(&["import", &project, &first]);
+    assert_eq!(made.status.code(), Some(0), "{made:?}");
+
+    let asked = cli(&["import", &project, &other]);
+    assert_eq!(asked.status.code(), Some(2), "{asked:?}");
+    let message = String::from_utf8_lossy(&asked.stderr);
+    assert!(message.contains("remove 1 table"), "{message}");
+    assert!(message.contains("Alpha"), "{message}");
+    assert!(message.contains("--add or --replace"), "{message}");
+    let both = cli(&["import", &project, &other, "--add", "--replace"]);
+    assert_eq!(both.status.code(), Some(2), "{both:?}");
+    let wrong = cli(&["summary", &other, "--add"]);
+    assert_eq!(wrong.status.code(), Some(2), "{wrong:?}");
+
+    let added = cli(&["import", &project, &other, "--add"]);
+    assert_eq!(added.status.code(), Some(0), "{added:?}");
+    assert!(
+        String::from_utf8_lossy(&added.stdout).contains("2 tables"),
+        "{added:?}"
+    );
+    let replaced = cli(&["import", &project, &other, "--replace", "--force"]);
+    assert_eq!(replaced.status.code(), Some(0), "{replaced:?}");
+    assert!(
+        String::from_utf8_lossy(&replaced.stdout).contains("1 table"),
+        "{replaced:?}"
+    );
 }

@@ -14,7 +14,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, Context, Entity, ExternalPaths, FocusHandle, Focusable,
     PathPromptOptions, Role, SharedString, StyleRefinement, Subscription, Window, div, px,
 };
-use oxabl_schema_api::{Command, ConnectionState, VersionRef};
+use oxabl_schema_api::{Command, ConnectionState, ImportMode, VersionRef};
 use oxabl_schema_engine::Client;
 
 use crate::Options;
@@ -208,6 +208,15 @@ impl Shell {
             }
             SessionEvent::Exists { path, df } => {
                 ask_existing(window, cx, self.session.clone(), path.clone(), df.clone());
+            }
+            SessionEvent::Removes { path, message } => {
+                ask_removes(
+                    window,
+                    cx,
+                    self.session.clone(),
+                    path.clone(),
+                    message.clone(),
+                );
             }
             SessionEvent::FailedRetry(failure, command) => {
                 let (summary, _) = failure_parts(&failure.message);
@@ -407,9 +416,7 @@ impl Shell {
         self.session
             .update(cx, |session, cx| match (is_df, has_project) {
                 (true, true) => {
-                    session.send(Command::ImportDf { path: text }, cx, |s, _, cx| {
-                        s.refresh(cx)
-                    });
+                    session.import_df(text, ImportMode::Ask, cx);
                 }
                 (true, false) => {
                     let project = path.with_extension("oxs").to_string_lossy().into_owned();
@@ -1728,6 +1735,56 @@ fn ask_existing(
                 });
                 true
             })
+    });
+}
+
+/// Asks whether a `.df` file that would remove objects is added to the working copy or replaces it.
+fn ask_removes(
+    window: &mut Window,
+    cx: &mut App,
+    session: Entity<Session>,
+    path: String,
+    message: String,
+) {
+    let text = SharedString::from(message);
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let look = *Look::global(cx);
+        let (to_add, to_replace) = (session.clone(), session.clone());
+        let (add_path, replace_path) = (path.clone(), path.clone());
+        let add = Button::new("import-add").label("Add").on_click(
+            move |_, window: &mut Window, cx: &mut App| {
+                to_add.update(cx, |session, cx| {
+                    session.import_df(add_path.clone(), ImportMode::Add, cx);
+                });
+                window.close_dialog(cx);
+            },
+        );
+        let replace = Button::new("import-replace")
+            .label("Replace")
+            .danger()
+            .on_click(move |_, window: &mut Window, cx: &mut App| {
+                to_replace.update(cx, |session, cx| {
+                    session.import_df(replace_path.clone(), ImportMode::Replace, cx);
+                });
+                window.close_dialog(cx);
+            });
+        dialog
+            .title("Add or replace?")
+            .w(look.grid(120))
+            .child(
+                div()
+                    .id("import-text")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .text_sm()
+                    .child(text.clone()),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| b.label("Cancel").ghost()))
+                    .child(add)
+                    .child(replace),
+            )
     });
 }
 

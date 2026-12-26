@@ -54,9 +54,13 @@ pub enum Command {
         object: crate::ObjectName,
         renames: Vec<RenameHint>,
     },
-    /// Replaces the working copy by a `.df` file, or applies a delta file.
+    /// Replaces the working copy by a `.df` file, or applies a delta file. A file that would
+    /// remove objects of the working copy fails with [`FailureKind::Removes`] unless `mode`
+    /// says what to do.
     ImportDf {
         path: String,
+        #[serde(default)]
+        mode: ImportMode,
     },
     /// Replaces the working copy by the schema of the database.
     ImportDatabase,
@@ -257,6 +261,19 @@ pub enum Reply {
     StoreStats(StoreStats),
 }
 
+/// What an import does with the objects that the working copy has and the file has not.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportMode {
+    /// Replaces the working copy, and fails when that would remove an object.
+    #[default]
+    Ask,
+    /// Replaces the working copy by the file.
+    Replace,
+    /// Adds the objects of the file to the working copy and keeps the others.
+    Add,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind {
@@ -269,6 +286,8 @@ pub enum FailureKind {
     Refused,
     /// A file is where a new project would go.
     Exists,
+    /// An import would remove objects of the working copy. The message names them.
+    Removes,
     Storage,
     Database,
     Cancelled,

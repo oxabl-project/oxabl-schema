@@ -26,7 +26,7 @@ use oxabl_schema::{
 };
 
 pub use attribute::attribute_text;
-pub use compare::Compared;
+pub use compare::{Compared, NotStored, not_stored_sentence};
 pub use edit::EditProblem;
 pub use kept::{NAMES_SHOWN_MAX, NotKept, not_kept_sentence};
 pub use object::{Digest, Object, ObjectKey};

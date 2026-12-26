@@ -9,7 +9,7 @@ mod review;
 mod schema;
 mod version;
 
-pub use command::{Command, Event, Failure, FailureKind, Reply};
+pub use command::{Command, Event, Failure, FailureKind, ImportMode, Reply};
 pub use database::{
     Access, Activity, AreaSize, ColumnValue, Connection, ConnectionState, DatabaseFacts, FilterOp,
     IndexActivity, LockWait, PageDirection, Row, RowFilter, RowPage, RowQuery, ScriptRun,

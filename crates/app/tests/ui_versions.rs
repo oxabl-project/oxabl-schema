@@ -656,6 +656,7 @@ fn the_migration_screen_shows_the_steps_of_the_engine_in_their_order(cx: &mut Te
     let ui = open_with(cx, &files, "Item");
     ui.send(Command::ImportDf {
         path: "/work/to.df".into(),
+        mode: oxabl_schema_api::ImportMode::Ask,
     });
     ui.commit(cx, "Index, move and LOB");
     let Reply::Migration(migration) = ui.send(Command::Migration {
@@ -1130,4 +1131,58 @@ fn a_df_file_opened_again_goes_into_the_project_that_it_made(cx: &mut TestAppCon
 fn a_df_file_opened_again_can_only_open_its_project(cx: &mut TestAppContext) {
     let ui = open_the_df_again(cx, "existing-open");
     assert_eq!(changed_objects(&ui, cx), 0);
+}
+
+const ONE_TABLE: &str = "ADD TABLE \"Lonely\"\n  AREA \"Data\"\n\n\
+    ADD FIELD \"Id\" OF \"Lonely\" AS integer\n  FORMAT \">>9\"\n  INITIAL 0\n\n";
+
+fn table_count(ui: &Ui, cx: &mut TestAppContext) -> u32 {
+    let session = ui.session(cx);
+    cx.update(|cx| {
+        session
+            .read(cx)
+            .project
+            .as_ref()
+            .map_or(0, |p| p.table_count)
+    })
+}
+
+/// Opens a file with one table on a window whose project has many, and answers the question with
+/// `button`. Gives the number of tables of the project before and after.
+fn import_a_small_file(cx: &mut TestAppContext, button: &'static str) -> (u32, u32) {
+    let files = [("/work/sp2k.df", SP2K), ("/work/one.df", ONE_TABLE)];
+    let ui = open_with(cx, &files, "Customer");
+    let before = table_count(&ui, cx);
+    let shell = ui.shell.clone();
+    ui.act(cx, move |window, cx| {
+        let path = std::path::Path::new("/work/one.df");
+        shell.update(cx, |shell, cx| shell.open_path(path, window, cx));
+    });
+    ui.wait(cx, "the question", |window, _| {
+        Ui::label_of(window, "import-text").contains("would remove")
+    });
+    assert_eq!(
+        table_count(&ui, cx),
+        before,
+        "nothing changed before the answer"
+    );
+    ui.act(cx, |window, cx| window.click(button, cx));
+    ui.wait(cx, "the dialog to close", |window, _| {
+        window.try_find("import-text").is_none()
+    });
+    ui.settle(cx);
+    (before, table_count(&ui, cx))
+}
+
+#[gpui_kit::test]
+fn a_df_file_that_would_remove_tables_can_be_added(cx: &mut TestAppContext) {
+    let (before, after) = import_a_small_file(cx, "import-add");
+    assert_eq!(after, before + 1);
+}
+
+#[gpui_kit::test]
+fn a_df_file_that_would_remove_tables_can_replace_them(cx: &mut TestAppContext) {
+    let (before, after) = import_a_small_file(cx, "import-replace");
+    assert!(before > 20);
+    assert_eq!(after, 1);
 }

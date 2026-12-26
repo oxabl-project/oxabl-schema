@@ -439,6 +439,7 @@ fn a_step_for_a_person_counts_only_when_the_schema_shows_it() {
     let client = start_with(&from, Some(&case("lob-area.df")));
     let import = Command::ImportDf {
         path: "next.df".into(),
+        mode: oxabl_schema_api::ImportMode::Ask,
     };
     call(&client, import);
     let moved = commit(&client, "Photo in Notes");
@@ -758,6 +759,7 @@ fn openedge_client(place: &Place, first: &[u8], next: &[u8], database: &str) -> 
 fn next_version(client: &Client) -> VersionId {
     let import = Command::ImportDf {
         path: "next.df".into(),
+        mode: oxabl_schema_api::ImportMode::Ask,
     };
     call(client, import);
     commit(client, "The next version")

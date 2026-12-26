@@ -386,6 +386,7 @@ fn kinds_scene(name: &'static str, width: f32, height: f32) -> Scene {
 fn kinds(run: &mut Run, suffix: &str) {
     run.call(Command::ImportDf {
         path: "/work/to.df".into(),
+        mode: oxabl_schema_api::ImportMode::Ask,
     });
     let Reply::Committed(version) = run.call(Command::Commit {
         message: "Index, move and LOB".into(),

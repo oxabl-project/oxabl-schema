@@ -272,7 +272,13 @@ fn one_case(place: &Place, name: &str) -> Result<(), String> {
         },
     )?;
     for file in ["from.df", "to.df"] {
-        call(&client, Command::ImportDf { path: file.into() })?;
+        call(
+            &client,
+            Command::ImportDf {
+                path: file.into(),
+                mode: oxabl_schema_api::ImportMode::Ask,
+            },
+        )?;
         call(
             &client,
             Command::Commit {

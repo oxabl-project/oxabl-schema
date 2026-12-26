@@ -161,6 +161,10 @@ pub struct SchemaChanges {
     /// difference in it is not among the changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_kept: Option<String>,
+    /// The changes that only a `.df` holds, such as `CATEGORY`: the database does not store
+    /// them, so they are not among the changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_stored: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

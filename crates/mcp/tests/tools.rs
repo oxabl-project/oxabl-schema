@@ -239,6 +239,7 @@ fn a_saved_script_is_generated_only_when_the_app_wrote_its_text() {
         },
         Command::ImportDf {
             path: "next.df".into(),
+            mode: oxabl_schema_api::ImportMode::Ask,
         },
         Command::Commit {
             message: "next".into(),

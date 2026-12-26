@@ -7,7 +7,7 @@ use oxabl_schema::{
 use oxabl_schema_api::{
     AttributeChange, ChangeKind, ObjectChange, ObjectKind, ObjectName, RenameHint, SchemaChanges,
 };
-use oxabl_schema_image::{Compared, Image, ObjectKey};
+use oxabl_schema_image::{Compared, Image, ObjectKey, not_stored_sentence};
 
 use crate::hints::rename_hints;
 use crate::names::fold;
@@ -74,6 +74,7 @@ pub(crate) fn changes(from: &Image, to: &Image, renames: &[RenameHint]) -> Schem
         problems: compared.diff.hint_problems,
         likely_renames: likely,
         not_kept: None,
+        not_stored: not_stored_sentence(&compared.not_stored),
     }
 }
 

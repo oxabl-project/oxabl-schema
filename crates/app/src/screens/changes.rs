@@ -1389,7 +1389,13 @@ impl Render for ChangesScreen {
             .children(
                 self.changes
                     .as_ref()
-                    .and_then(|c| c.not_kept.clone())
+                    .and_then(|c| {
+                        let notes: Vec<&str> = [c.not_kept.as_deref(), c.not_stored.as_deref()]
+                            .into_iter()
+                            .flatten()
+                            .collect();
+                        (!notes.is_empty()).then(|| notes.join(" "))
+                    })
                     .map(|text| {
                         div()
                             .id("changes-not-kept")

@@ -11,9 +11,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use oxabl_schema_api::{
-    ChangeKind, Command, Failure, FilterOp, Finding, FindingLevel, ObjectChange, ObjectKind,
-    ObjectName, Reply, Risk, RowFilter, RowPage, RowQuery, SchemaChanges, SchemaSummary,
-    VersionInfo, VersionRef,
+    ChangeKind, Command, Failure, FailureKind, FilterOp, Finding, FindingLevel, ImportMode,
+    ObjectChange, ObjectKind, ObjectName, Reply, Risk, RowFilter, RowPage, RowQuery, SchemaChanges,
+    SchemaSummary, VersionInfo, VersionRef,
 };
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, RealWorld};
 use oxabl_schema_link::AblDialer;
@@ -45,7 +45,7 @@ pub const USAGE: &str = "\
 Usage:
   oxabl-schema [FILE]                 Open the window. FILE is a project (.oxs) or a .df file.
   oxabl-schema serve [FILE] [--port N] [--allow edit,database,rows,programs] [--allow-folder DIR]...
-                    [--connection NAME]... [--force]
+                    [--connection NAME]... [--force] [--add | --replace]
                                       Run the MCP server with no window.
   oxabl-schema mcp-stdio [--url URL]  Connect an MCP client that speaks stdio to the app.
   oxabl-schema summary FILE           Count the tables, fields and indexes.
@@ -53,7 +53,7 @@ Usage:
   oxabl-schema migrate A B --out DIR  Write the migration from A to B.
                                       Exit 1 on a change that it cannot make.
   oxabl-schema check FILE             List the findings. Exit 1 on a problem.
-  oxabl-schema import PROJECT DF [--force]
+  oxabl-schema import PROJECT DF [--force] [--add | --replace]
                                       Put a .df file in the working copy of a project.
   oxabl-schema export PROJECT OUT.df [--version V]
   oxabl-schema report FILE OUT.html [--version V] [--findings]
@@ -66,6 +66,8 @@ Usage:
 A and B are .df files, or with --project P: draft, head, empty, a version number or a tag.
 OP is =, begins, contains, > or <, or unknown with no value. Give --where up to 8 times.
 --force replaces a working copy that has changes. --json prints JSON.
+--add puts the objects of a .df file in the working copy. --replace makes it equal to the file.
+One of them is needed when the file would remove objects.
 Exit codes: 0 done, 1 check found a problem or migrate cannot make a change, 2 error.
 On Windows, oxabl-schema opens the window and oxabl-schema-cli runs the commands.";
 
@@ -74,6 +76,7 @@ struct Arguments {
     options: Vec<(String, String)>,
     json: bool,
     force: bool,
+    mode: ImportMode,
 }
 
 /// Reads the arguments after the program name and runs a command.
@@ -127,12 +130,12 @@ fn options_of(command: &str) -> (&'static [&'static str], &'static [&'static str
     match command {
         "serve" => (
             &["--port", "--allow", "--allow-folder", "--connection"],
-            &["--force"],
+            &["--force", "--add", "--replace"],
         ),
         "mcp-stdio" => (&["--url"], &[]),
         "diff" => (&["--project"], &["--json"]),
         "migrate" => (&["--project", "--out"], &["--json"]),
-        "import" => (&[], &["--json", "--force"]),
+        "import" => (&[], &["--json", "--force", "--add", "--replace"]),
         "export" => (&["--version"], &["--json"]),
         "report" => (&["--version"], &["--json", "--findings"]),
         "commit" => (&["-m", "--tag"], &["--json"]),
@@ -142,7 +145,8 @@ fn options_of(command: &str) -> (&'static [&'static str], &'static [&'static str
 }
 
 /// Every option of every command, to tell a wrong place from a wrong word.
-const OPTIONS: [&str; 18] = [
+const OPTIONS: [&str; 20] = [
+    "--add",
     "--allow",
     "--allow-folder",
     "--connection",
@@ -156,6 +160,7 @@ const OPTIONS: [&str; 18] = [
     "--out",
     "--port",
     "--project",
+    "--replace",
     "--tag",
     "--url",
     "--version",
@@ -173,6 +178,7 @@ fn parse(command: &str, raw: &[OsString]) -> Result<Arguments, String> {
         options: Vec::new(),
         json: false,
         force: false,
+        mode: ImportMode::Ask,
     };
     let mut words = raw.iter().map(|word| word.to_string_lossy().into_owned());
     while let Some(word) = words.next() {
@@ -186,6 +192,11 @@ fn parse(command: &str, raw: &[OsString]) -> Result<Arguments, String> {
             match name {
                 "--json" => args.json = true,
                 "--force" => args.force = true,
+                "--add" | "--replace" if args.mode != ImportMode::Ask => {
+                    return Err("Give --add or --replace, not both.".into());
+                }
+                "--add" => args.mode = ImportMode::Add,
+                "--replace" => args.mode = ImportMode::Replace,
                 _ => args.options.push((word, String::new())),
             }
         } else if OPTIONS.contains(&name) {
@@ -248,14 +259,25 @@ fn call(client: &Client, command: Command) -> Result<Reply, String> {
         .map_err(|failure: Failure| failure.message)
 }
 
+/// [`call`] that tells what to add to the command when an import would remove objects.
+fn call_import(client: &Client, command: Command) -> Result<Reply, String> {
+    client.call(command).map_err(|failure: Failure| {
+        if failure.kind == FailureKind::Removes {
+            format!("{} Use --add or --replace.", failure.message)
+        } else {
+            failure.message
+        }
+    })
+}
+
 /// Tells on the error stream what a load did not keep, so that no output of a command changes.
 fn say_not_kept(reply: &Reply) {
-    let note = match reply {
-        Reply::Project(Some(project)) => project.not_kept.as_deref(),
-        Reply::Changes(changes) => changes.not_kept.as_deref(),
-        _ => None,
+    let notes = match reply {
+        Reply::Project(Some(project)) => [project.not_kept.as_deref(), None],
+        Reply::Changes(changes) => [changes.not_kept.as_deref(), changes.not_stored.as_deref()],
+        _ => [None, None],
     };
-    if let Some(note) = note {
+    for note in notes.into_iter().flatten() {
         say(note);
     }
 }
@@ -325,7 +347,7 @@ fn serve(args: &Arguments) -> Result<u8, String> {
     let folders = allowed_folders(args)?;
     let client = real_client(false);
     if let Some(file) = args.positional.first() {
-        open_for_serve(&client, file, args.force)?;
+        open_for_serve(&client, file, args.force, args.mode)?;
     }
     let token_path = token::default_path().ok_or("The configuration directory is not known.")?;
     let secret = token::load_or_create(&token_path)
@@ -444,7 +466,12 @@ fn allowed_folders(args: &Arguments) -> Result<Vec<PathBuf>, String> {
     Ok(folders)
 }
 
-fn open_for_serve(client: &Client, file: &str, force: bool) -> Result<(), String> {
+fn open_for_serve(
+    client: &Client,
+    file: &str,
+    force: bool,
+    mode: ImportMode,
+) -> Result<(), String> {
     let command = if is_df(file) {
         let project = Path::new(file).with_extension("oxs");
         if project.exists() {
@@ -457,6 +484,7 @@ fn open_for_serve(client: &Client, file: &str, force: bool) -> Result<(), String
             refuse_unless_forced(client, force)?;
             Command::ImportDf {
                 path: file.to_string(),
+                mode,
             }
         } else {
             Command::CreateProject {
@@ -469,7 +497,7 @@ fn open_for_serve(client: &Client, file: &str, force: bool) -> Result<(), String
             path: file.to_string(),
         }
     };
-    say_not_kept(&call(client, command)?);
+    say_not_kept(&call_import(client, command)?);
     Ok(())
 }
 
@@ -738,7 +766,11 @@ fn import(args: &Arguments) -> Result<u8, String> {
             },
         )?;
         refuse_unless_forced(&client, args.force)?;
-        call(&client, Command::ImportDf { path: df.clone() })?;
+        let import = Command::ImportDf {
+            path: df.clone(),
+            mode: args.mode,
+        };
+        call_import(&client, import)?;
     } else {
         call(
             &client,
