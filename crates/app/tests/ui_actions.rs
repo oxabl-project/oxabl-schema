@@ -762,3 +762,104 @@ fn every_screen_is_reachable_in_a_small_window_at_the_largest_text(cx: &mut Test
         assert_eq!(ui.screen(cx), screen, "{id} goes to its screen");
     }
 }
+
+/// A part of a kit component, whose containers without a role are not shown to a screen reader.
+fn is_kit_part(id: &ElementId) -> bool {
+    matches!(id, ElementId::Name(name) if name.starts_with("gpui_component::") || name.starts_with("gpui_base::"))
+}
+
+fn assert_named(window: &Window, place: &str) {
+    use gpui_kit::Role;
+    const NAMED: &[Role] = &[
+        Role::Button,
+        Role::CheckBox,
+        Role::TextInput,
+        Role::ListItem,
+        Role::Tab,
+        Role::Cell,
+        Role::Row,
+        Role::ListBoxOption,
+        Role::Switch,
+        Role::TreeItem,
+    ];
+    for element in window.elements() {
+        let focusable = !matches!(element.try_focused(), Ok(None));
+        let kit_container = element.role().is_none() && element.path().iter().any(is_kit_part);
+        let needs =
+            (focusable && !kit_container) || element.role().is_some_and(|r| NAMED.contains(&r));
+        if !needs || !element.visible() {
+            continue;
+        }
+        let own = element.label().is_some_and(|l| !l.trim().is_empty());
+        let id = element
+            .path()
+            .last()
+            .cloned()
+            .unwrap_or_else(|| panic!("an id"));
+        let projected = window.find_all(id).iter().any(|other| {
+            other.path() == element.path() && other.label().is_some_and(|l| !l.trim().is_empty())
+        });
+        assert!(
+            own || projected,
+            "{place}: {:?} has no name",
+            element.path()
+        );
+    }
+}
+
+fn named(ui: &Ui, cx: &mut TestAppContext, place: &str) {
+    ui.act(cx, |window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert_named(window, place);
+    });
+}
+
+#[gpui_kit::test]
+fn every_screen_with_content_and_each_dialog_names_its_controls(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    commit(&ui, cx, "One");
+    ui.call(cx, label("Country", "Two"));
+    ui.call(
+        cx,
+        Command::Edit {
+            edits: vec![Edit::Remove {
+                object: field("Address2"),
+            }],
+        },
+    );
+    ui.settle(cx);
+    for screen in [
+        "changes",
+        "versions",
+        "migration",
+        "diagram",
+        "health",
+        "guide",
+        "settings",
+    ] {
+        ui.go(cx, screen);
+        ui.wait(cx, "a frame", |_, _| true);
+        named(&ui, cx, screen);
+    }
+    ui.go(cx, "changes");
+    ui.wait(cx, "the changes", |window, _| {
+        window.try_find_by_label("Address2, removed").is_some()
+    });
+    click_label(&ui, cx, "Address2, removed");
+    named(&ui, cx, "changes with a field");
+    ui.go(cx, "schema");
+    ui.act(cx, |window, cx| window.press("ctrl-s", cx));
+    ui.wait(cx, "the commit dialog", |window, _| {
+        window.try_find("commit-message").is_some()
+    });
+    named(&ui, cx, "the commit dialog");
+    ui.act(cx, |window, cx| window.press("escape", cx));
+    ui.act(cx, |window, cx| window.click("table-rename", cx));
+    ui.wait(cx, "the rename dialog", |window, _| {
+        window.try_find("rename-input").is_some()
+    });
+    named(&ui, cx, "the rename dialog");
+    ui.act(cx, |window, cx| window.press("escape", cx));
+}
