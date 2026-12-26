@@ -89,6 +89,8 @@ pub struct DataScreen {
     stopped: bool,
     /// The index that the database read the last page by.
     read_by: Option<String>,
+    /// The project and database that the rows come from.
+    source: Option<(String, String, String)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -160,6 +162,7 @@ impl DataScreen {
             partial: false,
             stopped: false,
             read_by: None,
+            source: None,
             _subscriptions: subscriptions,
         };
         screen.sync(window, cx);
@@ -173,7 +176,62 @@ impl DataScreen {
         )
     }
 
+    /// The project and database that the session holds now, when it holds both.
+    fn source_now(&self, cx: &App) -> Option<(String, String, String)> {
+        let session = self.session.read(cx);
+        let project = session.project.as_ref()?;
+        let ConnectionState::Connected { name, facts, .. } = &session.connection else {
+            return None;
+        };
+        Some((
+            project.path.clone(),
+            name.clone(),
+            facts.logical_name.clone(),
+        ))
+    }
+
+    /// Drops the rows, filters and hits that another project or database left.
+    fn forget(&mut self, cx: &mut Context<Self>) {
+        self.stop_search(cx);
+        self.search = Search::default();
+        if let Some((_, cancel)) = self.loading.take() {
+            cancel.cancel();
+        }
+        self.query += 1;
+        self.table = None;
+        self.table_dirty = true;
+        self.view = None;
+        self.index = None;
+        self.hidden.clear();
+        self.columns_open = false;
+        self.pages.clear();
+        self.error = None;
+        self.want_column = None;
+        self.scan = false;
+        self.partial = false;
+        self.stopped = false;
+        self.read_by = None;
+        self.row = 0;
+        self.column = 0;
+        self.show_row = false;
+        self.conditions.clear();
+        self.applied.clear();
+        self.filter_open = false;
+        self.saved_name = None;
+        self.saved_dirty = true;
+        self.order_names = vec![SharedString::from(PRIMARY)];
+        self.order_dirty = true;
+    }
+
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(now) = self.source_now(cx) {
+            if self.source.as_ref() != Some(&now) {
+                if self.source.is_some() {
+                    self.forget(cx);
+                }
+                self.source = Some(now);
+            }
+        }
         let summary = self.session.read(cx).summary.clone();
         let same = match (&summary, &self.summary) {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),

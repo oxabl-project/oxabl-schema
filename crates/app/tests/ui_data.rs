@@ -102,6 +102,16 @@ fn open(
 /// Connects the engine of the window to the fake, as a person would through
 /// the Connect screen.
 fn connect(cx: &mut TestAppContext, shell: &Entity<Shell>, rows: &Path, extra: &[&str]) {
+    connect_as(cx, shell, "dev", rows, extra);
+}
+
+fn connect_as(
+    cx: &mut TestAppContext,
+    shell: &Entity<Shell>,
+    name: &str,
+    rows: &Path,
+    extra: &[&str],
+) {
     let mut words: Vec<String> = vec![
         "--df".into(),
         fixture("shop.df").display().to_string(),
@@ -114,7 +124,7 @@ fn connect(cx: &mut TestAppContext, shell: &Entity<Shell>, rows: &Path, extra: &
     let client = cx.update(|cx| shell.read(cx).session().read(cx).client().clone());
     let save = Command::SaveConnection {
         connection: Connection {
-            name: "dev".into(),
+            name: name.into(),
             command: fake(&words),
             directory: Some(directory),
             runtime_directory: None,
@@ -123,7 +133,7 @@ fn connect(cx: &mut TestAppContext, shell: &Entity<Shell>, rows: &Path, extra: &
         },
     };
     client.call(save).sure();
-    let reply = client.call(Command::Connect { name: "dev".into() }).sure();
+    let reply = client.call(Command::Connect { name: name.into() }).sure();
     assert!(matches!(
         reply,
         Reply::ConnectionState(ConnectionState::Connected { .. })
@@ -995,5 +1005,52 @@ fn the_order_names_the_index_that_a_filter_reads_by(cx: &mut TestAppContext) {
     act(cx, handle, |window, cx| window.click("data-order", cx));
     wait_until(cx, handle, "the index of the filter", |window, _| {
         has_option(window, "Read by Name") && !has_option(window, "Primary index")
+    });
+}
+
+#[gpui_kit::test]
+fn data_drops_the_rows_of_a_database_that_another_connection_replaces(cx: &mut TestAppContext) {
+    let world = MemoryWorld::new();
+    world.put("/work/shop.df", &std::fs::read(fixture("shop.df")).sure());
+    let rows = rows_file("ui-data-first");
+    let other = rows_file("ui-data-other");
+    let text = std::fs::read_to_string(&other)
+        .sure()
+        .replace("Anvil", "Zebra");
+    std::fs::write(&other, text).sure();
+    let (handle, shell) = open(cx, "/work/shop.df", &world);
+    wait_until(cx, handle, "the project", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    connect(cx, &shell, &rows, &[]);
+    act(cx, handle, |window, cx| window.click("go-data", cx));
+    wait_until(cx, handle, "the toolbar", |window, _| {
+        window.try_find("data-table").is_some()
+    });
+    act(cx, handle, |window, cx| window.click("data-table", cx));
+    wait_until(cx, handle, "the tables", |window, _| {
+        window.try_find_by_label("Item").is_some()
+    });
+    act(cx, handle, |window, cx| {
+        let item = window.find_by_label_prefix("Item");
+        window.click(item, cx);
+    });
+    wait_until(cx, handle, "the first rows", |window, _| {
+        column(window, 1).iter().any(|c| c == "Name Anvil")
+    });
+    connect_as(cx, &shell, "other", &other, &[]);
+    wait_until(cx, handle, "the rows to go", |window, _| {
+        column(window, 1).is_empty()
+    });
+    act(cx, handle, |window, cx| window.click("data-table", cx));
+    act(cx, handle, |window, cx| {
+        let item = window.find_by_label_prefix("Item");
+        window.click(item, cx);
+    });
+    wait_until(cx, handle, "the rows of the other database", |window, _| {
+        column(window, 1).iter().any(|c| c == "Name Zebra")
+    });
+    act(cx, handle, |window, _| {
+        assert!(!column(window, 1).iter().any(|c| c == "Name Anvil"));
     });
 }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Data after a new connection:** the grid, the filters and the search hits go when you connect to another database or open another project. Before, they showed the rows of the earlier database.
 - **Renames in Apply:** Simulate and Apply run the renames that you accepted, and keep them with the version. Before, Apply could drop the field and its data.
 - **Data loss in Apply:** the question of Apply lists the data that the migration may lose. Apply and Simulate refuse a plan that is not the one you saw. This also holds for an assistant.
 
