@@ -40,6 +40,8 @@ use crate::widgets::{caption, df_highlight, quiet};
 const NARROW_PX: f32 = 900.0;
 /// The most steps that the checklist remembers as done.
 const DONE_MAX: usize = 1_000;
+/// The most losses that the question of Apply lists.
+const LOSSES_MAX: usize = 8;
 
 /// What the screen shows the migration of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -475,7 +477,19 @@ impl MigrationScreen {
             .unwrap_or_default()
     }
 
-    /// Keeps the edited scripts with the version.
+    /// Whether the person answered renames that the version does not keep yet.
+    fn new_renames(&self) -> bool {
+        let answered =
+            matches!(&self.target, Some(Target::Pair { renames, .. }) if !renames.is_empty());
+        answered && self.is_saved_migration()
+    }
+
+    /// The digest of the plan on screen.
+    fn digest(&self) -> Option<String> {
+        self.migration.as_ref().map(|m| m.digest.clone())
+    }
+
+    /// Keeps the edited scripts and the renames with the version.
     pub fn save(&mut self, cx: &mut Context<Self>) {
         self.save_then(cx, |_| {});
     }
@@ -506,6 +520,7 @@ impl MigrationScreen {
             session.send(command, cx, move |_, _, cx| {
                 this.update(cx, |screen, cx| {
                     screen.dirty &= screen.edits != saved;
+                    screen.renames_kept(version);
                     screen.notice = Some(format!("Saved with version {}.", version.0));
                     cx.notify();
                 })
@@ -513,6 +528,17 @@ impl MigrationScreen {
                 cx.defer(then);
             });
         });
+    }
+
+    /// The version keeps the renames now, so the plan takes them from it.
+    fn renames_kept(&mut self, version: VersionId) {
+        if self.version() != Some(version) || !self.new_renames() {
+            return;
+        }
+        if let Some(Target::Pair { renames, .. }) = &mut self.target {
+            renames.clear();
+        }
+        self.shown = self.target.clone();
     }
 
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -570,32 +596,64 @@ impl MigrationScreen {
 
     /// Runs the migration in a database that the app makes and removes.
     pub fn simulate(&mut self, cx: &mut Context<Self>) {
-        self.simulate_with(None, cx);
+        let plan = self.digest();
+        self.with_renames(cx, move |screen, cx| screen.simulate_with(None, plan, cx));
+    }
+
+    /// Keeps new renames with the version, then does `run`.
+    fn with_renames(
+        &mut self,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        if !self.new_renames() {
+            run(self, cx);
+            return;
+        }
+        let this = cx.entity().downgrade();
+        self.save_then(cx, move |cx| {
+            this.update(cx, run).ok();
+        });
     }
 
     /// Simulates, and lets the scripts that the app did not write run when
     /// the person said so: `consent` names the ones they were shown.
-    fn simulate_with(&mut self, consent: Option<Option<String>>, cx: &mut Context<Self>) {
+    fn simulate_with(
+        &mut self,
+        consent: Option<Option<String>>,
+        plan: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(version) = self.version() {
             let command = Command::SimulateMigration {
                 version,
                 run_scripts: consent.is_some(),
                 scripts: consent.flatten(),
+                plan,
             };
             self.start_run(RunKind::Simulate, command, cx);
         }
     }
 
-    fn apply(&mut self, confirm: String, cx: &mut Context<Self>) {
-        self.apply_with(confirm, None, cx);
+    fn apply(&mut self, confirm: String, plan: Option<String>, cx: &mut Context<Self>) {
+        self.with_renames(cx, move |screen, cx| {
+            screen.apply_with(confirm, None, plan, cx);
+        });
     }
 
-    fn apply_with(&mut self, confirm: String, script_ran: Option<bool>, cx: &mut Context<Self>) {
+    fn apply_with(
+        &mut self,
+        confirm: String,
+        script_ran: Option<bool>,
+        plan: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(version) = self.version() {
             let command = Command::ApplyMigration {
                 version,
                 confirm,
                 script_ran,
+                plan,
             };
             self.start_run(RunKind::Apply, command, cx);
         }
@@ -622,7 +680,7 @@ impl MigrationScreen {
             cx.notify();
             return;
         }
-        self.apply_with(typed, Some(ran), cx);
+        self.apply_with(typed, Some(ran), self.digest(), cx);
     }
 
     /// Whether the connected database stopped in the version on screen.
@@ -895,6 +953,7 @@ impl MigrationScreen {
         let Some(name) = self.develop_connection(cx) else {
             return;
         };
+        let (plan, losses) = (self.digest(), self.losses());
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(name.clone()));
         let first = Cell::new(true);
         let this = cx.entity().downgrade();
@@ -906,6 +965,7 @@ impl MigrationScreen {
             let input_ok = input.clone();
             let this = this.clone();
             let name = name.clone();
+            let plan = plan.clone();
             dialog
                 .title("Apply the migration")
                 .w(look.grid(120))
@@ -917,6 +977,7 @@ impl MigrationScreen {
                         .child(div().text_sm().child(SharedString::from(format!(
                             "This changes the database of {name}. Type its name to go on."
                         ))))
+                        .children(losses_list(&losses, cx))
                         .child(
                             Input::new(&input)
                                 .id("apply-confirm")
@@ -936,10 +997,26 @@ impl MigrationScreen {
                     if typed != name {
                         return false;
                     }
-                    this.update(cx, |screen, cx| screen.apply(typed, cx)).ok();
+                    let plan = plan.clone();
+                    this.update(cx, |screen, cx| screen.apply(typed, plan, cx))
+                        .ok();
                     true
                 })
         });
+    }
+
+    /// What the plan on screen may lose, as "Price: Dropped".
+    fn losses(&self) -> Vec<SharedString> {
+        let risks = self.migration.iter().flat_map(|m| &m.risks);
+        risks
+            .filter(|risk| risk.level == RiskLevel::DataLoss)
+            .map(|risk| {
+                let object = &risk.object;
+                let table = object.table.as_ref().map(|table| format!("{table}."));
+                let table = table.unwrap_or_default();
+                format!("{table}{}: {}", object.name, risk.title).into()
+            })
+            .collect()
     }
 
     /// A prompt for an MCP client about this migration.
@@ -1007,6 +1084,32 @@ impl MigrationScreen {
         }
         cx.notify();
     }
+}
+
+/// The data that an apply may lose, for its question.
+fn losses_list(losses: &[SharedString], cx: &App) -> Option<AnyElement> {
+    let look = *Look::global(cx);
+    if losses.is_empty() {
+        return None;
+    }
+    let mut lines: Vec<SharedString> = losses.iter().take(LOSSES_MAX).cloned().collect();
+    if losses.len() > LOSSES_MAX {
+        lines.push(format!("and {} more", losses.len() - LOSSES_MAX).into());
+    }
+    let label = format!("Data loss: {}", lines.join(", "));
+    let list = div()
+        .id("apply-losses")
+        .test_support()
+        .role(Role::Alert)
+        .aria_label(label)
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(look.grid(1))
+        .text_sm()
+        .child(risk_mark(RiskLevel::DataLoss, cx))
+        .children(lines.into_iter().map(|line| div().child(line)));
+    Some(list.into_any_element())
 }
 
 fn side_text(side: &VersionRef) -> String {
@@ -1224,11 +1327,11 @@ impl MigrationScreen {
                     .small()
                     .label("Save")
                     .tooltip(if saved {
-                        "Keep the scripts with the version"
+                        "Keep the scripts and renames with the version"
                     } else {
                         "Commit first, then pick the version"
                     })
-                    .disabled(!ready || !saved || !self.dirty)
+                    .disabled(!ready || !saved || !(self.dirty || self.new_renames()))
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             )
     }
@@ -1930,7 +2033,8 @@ fn answers(question: Question, cx: &mut Context<MigrationScreen>) -> AnyElement 
                     .label("Run the scripts")
                     .tooltip("They run as programs on this computer")
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.simulate_with(Some(consent.clone()), cx);
+                        let plan = this.digest();
+                        this.simulate_with(Some(consent.clone()), plan, cx);
                     })),
             )
             .into_any_element(),

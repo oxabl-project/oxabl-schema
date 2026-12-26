@@ -83,7 +83,7 @@ If an object was renamed, tell the app on the Changes screen. See [Compare](comp
 
 You can plan a migration between any two schemas. To save it, simulate it or apply it, it must lead to a saved version. It then starts at the version before that one. The first version starts at an empty database.
 
-**Save** keeps your renames and your edited scripts with the version that the migration leads to. The row on **Versions** then has a migration mark. The app plans the migration again each time, from the two versions and what you saved.
+**Save** keeps your renames and your edited scripts with the version that the migration leads to. **Simulate** and **Apply** save new renames first. The row on **Versions** then has a migration mark. The app plans the migration again each time, from the two versions and what you saved.
 
 Edited scripts that are not saved are asked about before anything replaces them: another **From** or **To**, another migration, **Close project**, opening or starting another project, and quitting. Choose **Save** to keep them with the version, or leave them. When an assistant opens another project, the edited scripts are left and the screen says so: they are never saved into the other project.
 
@@ -129,9 +129,11 @@ You can apply a migration to a connection with **Develop** access. A read-only c
 
 1. Connect.
 2. Choose **Apply**.
-3. Type the name of the connection to confirm.
+3. Type the name of the connection to confirm. The question lists the data that the migration may lose.
 
 Before it loads anything, the app reads the schema of the database and compares it with the schema that the migration starts from. If they differ, it stops and lists the first differences. Fix the difference, or plan from the database as it is.
+
+Apply and Simulate run only the plan on the screen. When the plan changed in the meantime, for example because an assistant saved another script, the app shows the new one and runs nothing. An assistant can apply a plan that may lose data only after it read that plan.
 
 A database goes forward only. Apply refuses a version that does not follow the version of the database. To go back, make a new version with the schema you want, read its migration and apply it. Simulate of a version that the database is already at, or past, runs the migration of that version from the version before it.
 

@@ -14,6 +14,7 @@ use oxabl_schema_store::{Shelf, Store, StoreError};
 use crate::catalog::Catalog;
 use crate::connections;
 use crate::find::Finder;
+use crate::migration::Agreed;
 use crate::{DatabaseJob, SchemaJob, Shared, Step, StoreHandle, lock};
 
 /// The most stored images that the engine keeps besides the head.
@@ -211,6 +212,50 @@ impl SchemaSide {
         }
     }
 
+    fn run_migration(&mut self, command: &Command) -> Answer {
+        match command {
+            Command::SimulateMigration {
+                version,
+                run_scripts,
+                scripts,
+                plan,
+            } => self.simulate(
+                *version,
+                run_scripts.then_some(scripts.as_deref()),
+                plan.as_deref(),
+            ),
+            Command::ApplyMigration {
+                version,
+                confirm,
+                script_ran,
+                plan,
+            } => self.apply(
+                *version,
+                confirm,
+                Agreed {
+                    script_ran: *script_ran,
+                    plan: plan.as_deref(),
+                    foreign: true,
+                },
+            ),
+            Command::ApplyGeneratedMigration {
+                version,
+                confirm,
+                script_ran,
+                plan,
+            } => self.apply(
+                *version,
+                confirm,
+                Agreed {
+                    script_ran: *script_ran,
+                    plan: plan.as_deref(),
+                    foreign: false,
+                },
+            ),
+            _ => Err(Failure::new(FailureKind::Invalid, "This command is not ready.").into()),
+        }
+    }
+
     fn review(&mut self, command: &Command, events: &mut Vec<Event>) -> Answer {
         match command {
             Command::PlanMigration { from, to, renames } => self.plan(from, to, renames),
@@ -229,21 +274,6 @@ impl SchemaSide {
                 renames,
                 directory,
             } => self.export_plan(from, to, renames, directory),
-            Command::SimulateMigration {
-                version,
-                run_scripts,
-                scripts,
-            } => self.simulate(*version, run_scripts.then_some(scripts.as_deref())),
-            Command::ApplyMigration {
-                version,
-                confirm,
-                script_ran,
-            } => self.apply(*version, confirm, *script_ran, true),
-            Command::ApplyGeneratedMigration {
-                version,
-                confirm,
-                script_ran,
-            } => self.apply(*version, confirm, *script_ran, false),
             Command::EndApply { version, confirm } => self.end_apply(*version, confirm),
             Command::ReplaceConnection { name, connection } => {
                 connections::replace(&self.shared, name, connection.clone()).map_err(Into::into)
@@ -260,7 +290,7 @@ impl SchemaSide {
                     &saved, applied,
                 )))
             }
-            _ => Err(Failure::new(FailureKind::Invalid, "This command is not ready.").into()),
+            _ => self.run_migration(command),
         }
     }
 

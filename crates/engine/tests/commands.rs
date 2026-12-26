@@ -446,6 +446,7 @@ fn exports(case: &mut Case) {
             version: VersionId(2),
             confirm: "dev".into(),
             script_ran: None,
+            plan: None,
         },
     );
     let many = |count: usize| Command::SaveMigration {

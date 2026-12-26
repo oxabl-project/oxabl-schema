@@ -84,11 +84,19 @@ fn apply_command(version: VersionId) -> Command {
         version,
         confirm: "openedge".into(),
         script_ran: None,
+        plan: None,
     }
 }
 
 fn apply(client: &Client, version: VersionId) -> Simulation {
-    simulation(call(client, apply_command(version)))
+    let Reply::Migration(seen) = call(client, Command::Migration { version }) else {
+        panic!("a migration")
+    };
+    let mut command = apply_command(version);
+    if let Command::ApplyMigration { plan, .. } = &mut command {
+        *plan = Some(seen.digest);
+    }
+    simulation(call(client, command))
 }
 
 /// Simulates `version`, and lets its scripts run as a person does.
@@ -97,12 +105,14 @@ fn simulate_agreed(client: &Client, version: VersionId) -> Simulation {
         version,
         run_scripts: false,
         scripts: None,
+        plan: None,
     };
     let consent = client.call(asked).err().and_then(|failure| failure.consent);
     let agreed = Command::SimulateMigration {
         version,
         run_scripts: true,
         scripts: consent,
+        plan: None,
     };
     simulation(call(client, agreed))
 }
@@ -272,6 +282,7 @@ fn test_rows_fire_no_trigger() {
         version: second,
         run_scripts: false,
         scripts: None,
+        plan: None,
     };
     let simulated = simulation(call(&client, simulate));
     drop(client);

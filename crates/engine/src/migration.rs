@@ -12,8 +12,20 @@ use oxabl_schema_store::StoredMigration;
 
 use crate::catalog::Parsed;
 use crate::connections::{by_connection, world};
+use crate::legs::data_loss;
 use crate::schema::{Answer, Miss, SchemaSide, storage};
 use crate::{DatabaseJob, Leg, Record, Run, StoreHandle, lock};
+
+/// What the person said of an apply.
+#[derive(Clone, Copy)]
+pub struct Agreed<'a> {
+    /// Whether a script that started before the app stopped ran.
+    pub script_ran: Option<bool>,
+    /// The digest of the plan they were shown.
+    pub plan: Option<&'a str>,
+    /// Whether scripts that the app did not write may run.
+    pub foreign: bool,
+}
 
 /// The name of the connection, its project file and its record.
 type Recorded = (String, StoreHandle, Option<AppliedMigration>);
@@ -75,7 +87,7 @@ impl SchemaSide {
             renames,
             &stored.scripts,
         );
-        Ok(Reply::Migration(Box::new(migration)))
+        Ok(Reply::Migration(Box::new(digested(migration)?)))
     }
 
     fn stored(&mut self, version: VersionId) -> Result<StoredMigration, Failure> {
@@ -196,7 +208,7 @@ impl SchemaSide {
 
     pub fn migration(&mut self, version: VersionId) -> Answer {
         let (migration, _, _) = self.version_migration(version)?;
-        Ok(Reply::Migration(Box::new(migration)))
+        Ok(Reply::Migration(Box::new(digested(migration)?)))
     }
 
     pub fn export_migration(&mut self, version: VersionId, directory: &str) -> Answer {
@@ -211,9 +223,10 @@ impl SchemaSide {
         renames: &[RenameHint],
         directory: &str,
     ) -> Answer {
-        let Reply::Migration(migration) = self.plan(from, to, renames)? else {
+        let Reply::Migration(mut migration) = self.plan(from, to, renames)? else {
             return Err(Failure::new(FailureKind::Invalid, "There is no plan.").into());
         };
+        migration.digest.clear();
         Ok(Reply::Files(self.write_bundle(&migration, directory)?))
     }
 
@@ -279,8 +292,13 @@ impl SchemaSide {
 
     /// Simulates `version`. `consent` is `Some` when a person lets the
     /// scripts that the app did not write run: the digest of the ones they
-    /// were shown.
-    pub fn simulate(&mut self, version: VersionId, consent: Option<Option<&str>>) -> Answer {
+    /// were shown. `seen` is the digest of the plan they were shown.
+    pub fn simulate(
+        &mut self,
+        version: VersionId,
+        consent: Option<Option<&str>>,
+        seen: Option<&str>,
+    ) -> Answer {
         if self.shared.connected().is_none() {
             return Err(
                 Failure::new(FailureKind::NotConnected, "Connect to a database first.").into(),
@@ -291,6 +309,7 @@ impl SchemaSide {
         if legs.is_empty() {
             return Err(Failure::new(FailureKind::Invalid, "There is nothing to simulate.").into());
         }
+        same_plan(&legs, seen)?;
         let foreign = self.foreign_scripts(&legs)?;
         if !foreign.is_empty() {
             let digest = scripts_digest(&foreign);
@@ -318,15 +337,8 @@ impl SchemaSide {
         Err(Miss::Step(Box::new(DatabaseJob::Simulate(run))))
     }
 
-    /// Applies `version`. `foreign` is false when a script that the app
-    /// did not write must not run.
-    pub fn apply(
-        &mut self,
-        version: VersionId,
-        confirm: &str,
-        script_ran: Option<bool>,
-        foreign: bool,
-    ) -> Answer {
+    /// Applies `version` as far as the person `agreed`.
+    pub fn apply(&mut self, version: VersionId, confirm: &str, agreed: Agreed<'_>) -> Answer {
         let (connection, store, previous) = self.recorded()?.ok_or_else(|| {
             Failure::new(FailureKind::NotConnected, "Connect to a database first.")
         })?;
@@ -361,7 +373,11 @@ impl SchemaSide {
                 version.0
             )));
         }
-        if !foreign {
+        same_plan(&legs, agreed.plan)?;
+        if agreed.plan.is_none() {
+            keeps_data(&legs)?;
+        }
+        if !agreed.foreign {
             let scripts = self.foreign_scripts(&legs)?;
             if !scripts.is_empty() {
                 let names: Vec<String> = scripts.into_iter().map(|s| s.name).collect();
@@ -388,7 +404,7 @@ impl SchemaSide {
                 store,
                 connection,
                 previous,
-                script_ran,
+                script_ran: agreed.script_ran,
             }),
         });
         Err(Miss::Step(Box::new(DatabaseJob::Apply(run))))
@@ -500,6 +516,54 @@ impl SchemaSide {
         }
         body.push_str("END.\n");
         head + &body
+    }
+}
+
+/// The digest of what a migration does, whatever names its two sides have.
+fn plan_digest(migration: &Migration) -> Result<String, Failure> {
+    let plan = Migration {
+        from: VersionRef::Empty,
+        to: VersionRef::Empty,
+        digest: String::new(),
+        ..migration.clone()
+    };
+    let bytes = serde_json::to_vec(&plan)
+        .map_err(|error| Failure::new(FailureKind::Invalid, error.to_string()))?;
+    Ok(crate::apply::digest_text(&oxabl_schema_image::Digest::of(
+        &bytes,
+    )))
+}
+
+fn digested(mut migration: Migration) -> Result<Migration, Failure> {
+    migration.digest = plan_digest(&migration)?;
+    Ok(migration)
+}
+
+/// Refuses a run whose last migration is not the plan that was `seen`.
+fn same_plan(legs: &[Leg], seen: Option<&str>) -> Result<(), Miss> {
+    let (Some(leg), Some(seen)) = (legs.last(), seen) else {
+        return Ok(());
+    };
+    if plan_digest(&leg.migration)? == seen {
+        return Ok(());
+    }
+    Err(refused(format!(
+        "The migration to version {} is not the plan that you saw. Look at it again. Nothing ran.",
+        leg.version.0
+    )))
+}
+
+/// Refuses a run whose last migration loses data that nobody was shown.
+fn keeps_data(legs: &[Leg]) -> Result<(), Miss> {
+    let Some(leg) = legs.last() else {
+        return Ok(());
+    };
+    match data_loss(&leg.migration) {
+        None => Ok(()),
+        Some(risk) => Err(refused(format!(
+            "The migration to version {} may lose data: {}, {} Read its plan, then apply that plan. Nothing ran.",
+            leg.version.0, risk.object.name, risk.title
+        ))),
     }
 }
 

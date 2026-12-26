@@ -137,16 +137,23 @@ pub enum Command {
         run_scripts: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scripts: Option<String>,
+        /// The [`crate::Migration::digest`] that the person saw: another plan is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<String>,
     },
     /// Loads a migration into the connected database. `confirm` is its name.
     /// When a script started and the app stopped before it ended, the apply
     /// is refused until `script_ran` says whether it ran: `true` goes on
-    /// after it, `false` runs it again.
+    /// after it, `false` runs it again. `plan` is the
+    /// [`crate::Migration::digest`] that the person saw: another plan is
+    /// refused, and so is a plan that loses data when there is none.
     ApplyMigration {
         version: VersionId,
         confirm: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         script_ran: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<String>,
     },
     /// As `ApplyMigration`, but refused before anything runs when a
     /// migration on the way has a script that the app did not write.
@@ -155,6 +162,8 @@ pub enum Command {
         confirm: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         script_ran: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<String>,
     },
     /// Ends a migration that stopped in the connected database, and records
     /// the database at `version` as it is now. Refused, with what differs

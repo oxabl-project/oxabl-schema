@@ -406,6 +406,48 @@ fn a_migration_is_simulated_then_applied_and_a_script_runs_with_the_name_of_the_
     );
 }
 
+#[test]
+fn an_assistant_applies_a_plan_that_loses_data_only_when_it_read_that_plan() {
+    let rig = connected();
+    rig.ok("import_database", &json!({}));
+    let price = json!({ "kind": "field", "table": "Item", "name": "Price" });
+    rig.ok(
+        "edit_schema",
+        &json!({ "edits": [{ "edit": "rename", "object": price, "new_name": "Cost" }] }),
+    );
+    let committed = rig.ok("commit_version", &json!({ "message": "Cost" }));
+    let version = committed["result"].as_u64().must("a version");
+    let shown = rig.ok(
+        "plan_migration",
+        &json!({
+            "from": "1", "to": version.to_string(),
+            "renames": [{ "object": price, "new_name": "Cost" }],
+        }),
+    );
+    let shown = shown["result"]["digest"].as_str().must("a digest");
+    let blind = json!({ "version": version, "confirm": "shop" });
+    let other = json!({ "version": version, "confirm": "shop", "plan": shown });
+    assert!(
+        rig.failure_message("apply_migration", &blind)
+            .contains("may lose data")
+    );
+    assert!(
+        rig.failure_message("apply_migration", &other)
+            .contains("not the plan")
+    );
+    assert!(
+        rig.failure_message("apply_migration", &blind)
+            .contains("save_migration")
+    );
+
+    let saved = rig.ok("migration", &json!({ "version": version }));
+    let read = saved["result"]["digest"].as_str().must("a digest");
+    rig.ok(
+        "apply_migration",
+        &json!({ "version": version, "confirm": "shop", "plan": read }),
+    );
+}
+
 fn permissions(edit: bool, database: bool, rows: bool) -> Permissions {
     Permissions {
         edit,

@@ -1,7 +1,7 @@
 //! A small database in memory: a schema and the rows of its tables.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use oxabl_common::{FileId, Severity};
@@ -261,6 +261,7 @@ impl Database {
         let before = storage::areas(&self.schema);
         self.schema = read.folded;
         self.keep_areas(&before);
+        self.rename_rows(text);
         self.fill_new_fields();
         self.commits += 1;
         Ok(())
@@ -332,12 +333,49 @@ impl Database {
         Ok(())
     }
 
+    /// Rows keep their values under the new name of a table or a field.
+    fn rename_rows(&mut self, text: &str) {
+        for line in text.lines() {
+            let words: Vec<&str> = line.trim().split('"').map(str::trim).collect();
+            match words.as_slice() {
+                ["RENAME TABLE", old, "TO", new, ..] => {
+                    if let Some(rows) = self.records.remove(&old.to_lowercase()) {
+                        self.records.insert(new.to_lowercase(), rows);
+                    }
+                }
+                ["RENAME FIELD", old, "OF", table, "TO", new, ..] => {
+                    let (old, new) = (old.to_lowercase(), new.to_lowercase());
+                    let rows = self.records.entry(table.to_lowercase()).or_default();
+                    for record in rows {
+                        let values = std::mem::take(&mut record.values);
+                        record.values = (values.into_iter())
+                            .map(|(name, value)| match name.strip_prefix(&old) {
+                                Some(rest) if rest.is_empty() || rest.starts_with('[') => {
+                                    (format!("{new}{rest}"), value)
+                                }
+                                _ => (name, value),
+                            })
+                            .collect();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn fill_new_fields(&mut self) {
         for (key, records) in &mut self.records {
             let Some(table) = self.schema.table(key) else {
                 records.clear();
                 continue;
             };
+            let columns: BTreeSet<String> = (table.fields.iter())
+                .flat_map(columns_of)
+                .map(|column| column.to_lowercase())
+                .collect();
+            for record in records.iter_mut() {
+                record.values.retain(|name, _| columns.contains(name));
+            }
             for field in &table.fields {
                 for column in columns_of(field) {
                     for record in records.iter_mut() {

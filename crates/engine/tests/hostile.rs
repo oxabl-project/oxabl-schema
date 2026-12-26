@@ -14,8 +14,9 @@ use std::sync::{Arc, Mutex};
 use common::Must;
 use oxabl_schema_api::{
     Access, AttributeEdit, Command, Connection, ConnectionState, DatabaseFacts, Edit, Failure,
-    FailureKind, MigrationScript, ObjectKind, ObjectName, PageDirection, Reply, RowPage, RowQuery,
-    ScriptPhase, ScriptRun, SearchQuery, SearchResult, Simulation, Telemetry, VersionId,
+    FailureKind, MigrationScript, ObjectKind, ObjectName, PageDirection, RenameHint, Reply,
+    RowPage, RowQuery, ScriptPhase, ScriptRun, SearchQuery, SearchResult, Simulation, Telemetry,
+    VersionId, VersionRef,
 };
 use oxabl_schema_engine::synthetic::MemoryWorld;
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, World};
@@ -191,14 +192,125 @@ fn apply(version: VersionId, script_ran: Option<bool>) -> Command {
         version,
         confirm: "dev".into(),
         script_ran,
+        plan: None,
     }
 }
 
 fn applied(client: &Client, version: VersionId, script_ran: Option<bool>) -> Simulation {
-    let Reply::Simulation(simulation) = call(client, apply(version, script_ran)) else {
+    let Reply::Simulation(simulation) = call(client, agreed(client, version, script_ran)) else {
         panic!("a simulation")
     };
     simulation
+}
+
+/// A version that renames Price to Cost, the hint, and the plan with the hint.
+fn renamed_price(client: &Client) -> (VersionId, Vec<RenameHint>, String) {
+    let price = ObjectName {
+        kind: ObjectKind::Field,
+        table: Some("Item".into()),
+        name: "Price".into(),
+    };
+    let rename = Edit::Rename {
+        object: price.clone(),
+        new_name: "Cost".into(),
+    };
+    call(
+        client,
+        Command::Edit {
+            edits: vec![rename],
+        },
+    );
+    let commit = Command::Commit {
+        message: "Price is Cost".into(),
+        tag: None,
+    };
+    let Reply::Committed(version) = call(client, commit) else {
+        panic!("a version")
+    };
+    let renames = vec![RenameHint {
+        object: price,
+        new_name: "Cost".into(),
+    }];
+    let shown = Command::PlanMigration {
+        from: VersionRef::Version(VersionId(1)),
+        to: VersionRef::Version(version),
+        renames: renames.clone(),
+    };
+    let Reply::Migration(shown) = call(client, shown) else {
+        panic!("a plan")
+    };
+    (version, renames, shown.digest)
+}
+
+#[test]
+fn a_plan_that_nobody_saw_does_not_lose_data() {
+    let directory = folder("hostile-unseen");
+    let df = fixture("shop.df");
+    let client = start(&df);
+    connect(&client, &directory, &df, None);
+    let (version, renames, shown) = renamed_price(&client);
+    let apply = |plan: Option<&str>| Command::ApplyMigration {
+        version,
+        confirm: "dev".into(),
+        script_ran: None,
+        plan: plan.map(str::to_string),
+    };
+    let simulate = Command::SimulateMigration {
+        version,
+        run_scripts: false,
+        scripts: None,
+        plan: Some(shown.clone()),
+    };
+    assert!(
+        refused(&client, apply(None))
+            .message
+            .contains("may lose data: Price")
+    );
+    assert!(
+        refused(&client, apply(Some(&shown)))
+            .message
+            .contains("not the plan that you saw")
+    );
+    assert!(
+        refused(&client, simulate.clone())
+            .message
+            .contains("not the plan that you saw")
+    );
+    assert_eq!(call(&client, Command::Applied), Reply::Applied(Vec::new()));
+
+    let save = |scripts: Vec<MigrationScript>, renames: Vec<RenameHint>| Command::SaveMigration {
+        version,
+        scripts,
+        renames,
+    };
+    call(&client, save(Vec::new(), Vec::new()));
+    assert!(
+        refused(&client, apply(None))
+            .message
+            .contains("may lose data: Price")
+    );
+    call(&client, save(Vec::new(), renames));
+    let Reply::Simulation(passed) = call(&client, simulate) else {
+        panic!("a simulation")
+    };
+    assert!(passed.passed, "{passed:?}");
+    let Reply::Simulation(done) = call(&client, apply(Some(&shown))) else {
+        panic!("an apply")
+    };
+    assert!(done.passed, "{done:?}");
+}
+
+/// Applies the plan that `version` has now, as a person who read it.
+fn agreed(client: &Client, version: VersionId, ran: Option<bool>) -> Command {
+    let Reply::Migration(plan) = call(client, Command::Migration { version }) else {
+        panic!("a migration")
+    };
+    Command::ApplyMigration {
+        version,
+        confirm: "dev".into(),
+        script_ran: ran,
+        plan: Some(plan.digest),
+    }
 }
 
 fn simulate(version: VersionId, run_scripts: bool) -> Command {
@@ -206,6 +318,7 @@ fn simulate(version: VersionId, run_scripts: bool) -> Command {
         version,
         run_scripts,
         scripts: None,
+        plan: None,
     }
 }
 
@@ -311,6 +424,7 @@ fn simulate_asks_before_it_runs_the_scripts_of_a_stranger() {
         version: scripted,
         run_scripts: true,
         scripts: asked.consent,
+        plan: None,
     };
     let Reply::Simulation(simulation) = call(&client, agreed) else {
         panic!("a simulation")
@@ -806,6 +920,7 @@ fn simulate_runs_only_the_scripts_that_the_person_was_shown() {
         version: scripted,
         run_scripts: true,
         scripts: None,
+        plan: None,
     };
     assert_eq!(refused(&client, blind).kind, FailureKind::Refused);
 
@@ -825,6 +940,7 @@ fn simulate_runs_only_the_scripts_that_the_person_was_shown() {
         version: scripted,
         run_scripts: true,
         scripts: Some(consent),
+        plan: None,
     };
     let again = refused(&client, stale);
     assert!(again.message.contains("fill-Size"), "{again}");
@@ -832,6 +948,7 @@ fn simulate_runs_only_the_scripts_that_the_person_was_shown() {
         version: scripted,
         run_scripts: true,
         scripts: again.consent.clone(),
+        plan: None,
     };
     let Reply::Simulation(simulation) = call(&client, shown) else {
         panic!("a simulation")
@@ -856,6 +973,7 @@ fn simulate_runs_only_the_scripts_that_the_person_was_shown() {
         version: scripted,
         run_scripts: true,
         scripts: again.consent,
+        plan: None,
     };
     assert_eq!(refused(&client, earlier).kind, FailureKind::Refused);
 }

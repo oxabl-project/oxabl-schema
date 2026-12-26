@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use oxabl_schema_api::{Failure, FailureKind, RiskLevel, VersionId, VersionRef};
+use oxabl_schema_api::{Failure, FailureKind, Migration, Risk, RiskLevel, VersionId, VersionRef};
 use oxabl_schema_image::Image;
 use oxabl_schema_migrate::{Side, plan};
 
@@ -135,6 +135,11 @@ fn backward(from: Option<VersionId>, to: VersionId) -> Failure {
     )
 }
 
+/// The first risk of losing data in a migration.
+pub fn data_loss(migration: &Migration) -> Option<&Risk> {
+    (migration.risks.iter()).find(|risk| risk.level == RiskLevel::DataLoss)
+}
+
 /// Why the migration of a version must not run. A plan that a person did not
 /// save must not lose data.
 fn gate(leg: &Leg, saved: bool) -> Option<String> {
@@ -142,12 +147,7 @@ fn gate(leg: &Leg, saved: bool) -> Option<String> {
     if let Some(blocker) = leg.migration.blockers.first() {
         return Some(format!("Version {version} cannot run: {blocker}."));
     }
-    let loss = leg
-        .migration
-        .risks
-        .iter()
-        .find(|risk| risk.level == RiskLevel::DataLoss);
-    match loss {
+    match data_loss(&leg.migration) {
         Some(risk) if !saved => Some(format!(
             "Version {version} has no saved migration, and its plan may lose data: {}. Save a migration for version {version} first.",
             risk.title

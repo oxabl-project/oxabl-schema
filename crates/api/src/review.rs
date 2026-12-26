@@ -133,6 +133,9 @@ pub struct Migration {
     /// and every client follow this order.
     #[serde(default)]
     pub steps: Vec<MigrationStep>,
+    /// Names this plan. Simulate and Apply take it, and refuse to run another plan.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
