@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -192,9 +192,13 @@ fn accept(shared: &Shared, listener: &TcpListener, sender: &SyncSender<(u64, Tcp
             continue;
         }
         shared.guests.enter(id, &stream);
-        if sender.try_send((id, stream)).is_err() {
+        // The queue is full while the threads start or are slow to take a connection.
+        if let Err(TrySendError::Full((_, stream)) | TrySendError::Disconnected((_, stream))) =
+            sender.try_send((id, stream))
+        {
             shared.guests.leave(id);
             shared.active.fetch_sub(1, Ordering::AcqRel);
+            refuse(stream, 503);
         }
     }
 }
