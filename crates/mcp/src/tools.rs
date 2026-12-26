@@ -734,7 +734,9 @@ const EDIT_TOOLS: [Tool; 17] = [
                 "save_migration",
                 "Save a migration",
                 "Keeps the migration that leads to a version, with its data scripts. Plan it \
-                 first with plan_migration from the version before.",
+                 first with plan_migration from the version before. Scripts or renames that you \
+                 leave out stay as they are saved. Those that you send replace all the saved \
+                 ones, and an empty list removes them.",
             ),
             &[
                 VERSION_NUMBER,
@@ -1422,7 +1424,8 @@ fn hint(tool: &str, failure: &Failure) -> Option<&'static str> {
         {
             Some(
                 "Read the migration tool again and tell the person what the plan loses. To keep \
-                 renames, use save_migration with them first. Then give the digest of the plan.",
+                 renames, send all of them to save_migration first, with no scripts, which stay. \
+                 Then give the digest of the plan.",
             )
         }
         ("table", FailureKind::NotFound) => Some("Use schema_summary or find to see the names."),
@@ -1777,9 +1780,9 @@ impl Args<'_> {
     }
 
     /// Scripts as a client sends them. Whether the app wrote one is the engine's to say.
-    fn scripts(&self, name: &str) -> Result<Vec<MigrationScript>, String> {
+    fn scripts(&self, name: &str) -> Result<Option<Vec<MigrationScript>>, String> {
         let Some(value) = self.present(name) else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let mut value = value.clone();
         if let Value::Array(items) = &mut value {
@@ -1789,7 +1792,9 @@ impl Args<'_> {
                 }
             }
         }
-        serde_json::from_value(value).map_err(|error| format!("{name} is not valid: {error}."))
+        serde_json::from_value(value)
+            .map(Some)
+            .map_err(|error| format!("{name} is not valid: {error}."))
     }
 
     fn parsed_required<T: DeserializeOwned>(&self, name: &str) -> Result<T, String> {

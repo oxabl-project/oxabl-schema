@@ -58,8 +58,8 @@ fn commit(client: &Client, edit: Edit, renames: Vec<RenameHint>) {
     if !renames.is_empty() {
         let save = Command::SaveMigration {
             version,
-            scripts: Vec::new(),
-            renames,
+            scripts: Some(Vec::new()),
+            renames: Some(renames),
         };
         call(client, save);
     }

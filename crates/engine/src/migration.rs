@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use oxabl_schema_api::{
@@ -64,19 +65,26 @@ pub const SIMULATED_TABLES_MAX: usize = 200;
 pub const SIMULATED_ROWS: u32 = 3;
 
 /// The renames that a person answered, and those that the version holds for objects that they do
-/// not name.
+/// not name. An object has one rename: the first one.
 fn with_stored(answered: &[RenameHint], stored: &[RenameHint]) -> Vec<RenameHint> {
-    let same = |a: &ObjectName, b: &ObjectName| (a.kind, &a.table) == (b.kind, &b.table);
-    let clash = |new: &RenameHint, held: &RenameHint| {
-        let in_table = same(&new.object, &held.object);
-        in_table
-            && (new.object.name.eq_ignore_ascii_case(&held.object.name)
-                || new.new_name.eq_ignore_ascii_case(&held.new_name))
+    let place = |object: &ObjectName| {
+        let table = object.table.as_deref().map(str::to_ascii_lowercase);
+        (object.kind, table)
     };
-    let kept = stored
-        .iter()
-        .filter(|held| answered.iter().all(|new| !clash(new, held)));
-    answered.iter().chain(kept).cloned().collect()
+    let mut from = HashSet::new();
+    let mut to = HashSet::new();
+    let mut all = Vec::with_capacity(answered.len() + stored.len());
+    for hint in answered.iter().chain(stored) {
+        let old = (place(&hint.object), hint.object.name.to_ascii_lowercase());
+        let new = (place(&hint.object), hint.new_name.to_ascii_lowercase());
+        if from.contains(&old) || to.contains(&new) {
+            continue;
+        }
+        from.insert(old);
+        to.insert(new);
+        all.push(hint.clone());
+    }
+    all
 }
 
 impl SchemaSide {
@@ -205,16 +213,19 @@ impl SchemaSide {
     pub fn save_migration(
         &mut self,
         version: VersionId,
-        scripts: &[MigrationScript],
-        renames: &[RenameHint],
+        scripts: Option<&[MigrationScript]>,
+        renames: Option<&[RenameHint]>,
         events: &mut Vec<Event>,
     ) -> Answer {
-        if scripts.len() > SCRIPTS_MAX {
+        if scripts.is_some_and(|scripts| scripts.len() > SCRIPTS_MAX) {
             return Err(Failure::new(FailureKind::Invalid, "There are too many scripts.").into());
         }
+        let held = self.stored(version)?;
+        let renames = with_stored(renames.unwrap_or(&held.renames), &[]);
+        let scripts = scripts.unwrap_or(&held.scripts);
         let stored = StoredMigration {
-            renames: renames.to_vec(),
-            scripts: self.flagged(version, scripts, renames)?,
+            scripts: self.flagged(version, scripts, &renames)?,
+            renames,
         };
         self.work()?
             .store()

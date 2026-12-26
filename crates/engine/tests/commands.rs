@@ -379,8 +379,8 @@ fn migrations(case: &mut Case) {
     ];
     let save = Command::SaveMigration {
         version: VersionId(2),
-        scripts,
-        renames: renames.clone(),
+        scripts: Some(scripts),
+        renames: Some(renames.clone()),
     };
     assert_eq!(case.call(save), Reply::Done);
     let Reply::Migration(migration) = case.call(Command::Migration {
@@ -451,10 +451,12 @@ fn exports(case: &mut Case) {
     );
     let many = |count: usize| Command::SaveMigration {
         version: VersionId(2),
-        scripts: (0..count)
-            .map(|at| script(&format!("s{at}"), ScriptPhase::During))
-            .collect(),
-        renames: Vec::new(),
+        scripts: Some(
+            (0..count)
+                .map(|at| script(&format!("s{at}"), ScriptPhase::During))
+                .collect(),
+        ),
+        renames: Some(Vec::new()),
     };
     assert_eq!(case.call(many(256)), Reply::Done);
     case.refuse("too many scripts", many(257));
@@ -462,8 +464,8 @@ fn exports(case: &mut Case) {
         "scripts of a missing version",
         Command::SaveMigration {
             version: VersionId(9),
-            scripts: Vec::new(),
-            renames: Vec::new(),
+            scripts: Some(Vec::new()),
+            renames: Some(Vec::new()),
         },
     );
 }

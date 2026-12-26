@@ -289,8 +289,8 @@ fn one_case(place: &Place, name: &str) -> Result<(), String> {
     }
     let save = Command::SaveMigration {
         version: VersionId(2),
-        scripts: Vec::new(),
-        renames: renames_of(name),
+        scripts: Some(Vec::new()),
+        renames: Some(renames_of(name)),
     };
     call(&client, save)?;
     let (folder, connection) = place.start(name);

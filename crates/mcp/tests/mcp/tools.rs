@@ -969,6 +969,28 @@ fn exported() -> (Rig, String) {
 }
 
 #[test]
+fn a_save_keeps_the_scripts_and_the_renames_that_it_does_not_name() {
+    let (rig, _) = exported();
+    let own = |rig: &Rig| {
+        let saved = rig.ok("migration", &json!({ "version": 2 }))["result"].clone();
+        let scripts = saved["scripts"].as_array().must("scripts").clone();
+        let own = scripts.iter().filter(|s| s["generated"] == false).count();
+        (own, saved["renames"].clone())
+    };
+    let object = json!({ "kind": "table", "name": "Old" });
+    let renames = json!([{ "object": object, "new_name": "New" }]);
+    rig.ok(
+        "save_migration",
+        &json!({ "version": 2, "renames": renames }),
+    );
+    assert_eq!(own(&rig), (1, renames.clone()));
+    rig.ok("save_migration", &json!({ "version": 2 }));
+    assert_eq!(own(&rig), (1, renames.clone()));
+    rig.ok("save_migration", &json!({ "version": 2, "scripts": [] }));
+    assert_eq!(own(&rig), (0, renames));
+}
+
+#[test]
 fn an_export_removes_the_scripts_of_the_one_before() {
     let (rig, out) = exported();
     let again = json!({ "version": 2, "directory": out });

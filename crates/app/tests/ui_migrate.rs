@@ -289,8 +289,8 @@ fn version_with(ui: &Ui, field: &str, script: Option<&str>) -> VersionId {
         }];
         ui.call(Command::SaveMigration {
             version,
-            scripts,
-            renames: Vec::new(),
+            scripts: Some(scripts),
+            renames: Some(Vec::new()),
         });
     }
     version
@@ -804,13 +804,13 @@ fn the_question_of_apply_names_what_is_lost(cx: &mut TestAppContext) {
     // An assistant renames in the meantime: the plan that was shown must not run.
     ui.call(Command::SaveMigration {
         version,
-        scripts: vec![MigrationScript {
+        scripts: Some(vec![MigrationScript {
             name: "extra".into(),
             phase: ScriptPhase::After,
             abl: "MESSAGE 1.".into(),
             generated: false,
-        }],
-        renames: Vec::new(),
+        }]),
+        renames: Some(Vec::new()),
     });
     ui.act(cx, |window, cx| {
         window.click("apply-confirm", cx);

@@ -109,11 +109,12 @@ pub enum Command {
         to: VersionRef,
         renames: Vec<RenameHint>,
     },
-    /// Keeps a migration, with its scripts, in the version that it leads to.
+    /// Keeps a migration in the version that it leads to. Scripts or renames that are `None` stay
+    /// as the version holds them.
     SaveMigration {
         version: VersionId,
-        scripts: Vec<MigrationScript>,
-        renames: Vec<RenameHint>,
+        scripts: Option<Vec<MigrationScript>>,
+        renames: Option<Vec<RenameHint>>,
     },
     Migration {
         version: VersionId,

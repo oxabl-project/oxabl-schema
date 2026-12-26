@@ -949,8 +949,8 @@ impl Sim {
         let version = self.version();
         let save = Command::SaveMigration {
             version,
-            scripts: Vec::new(),
-            renames: Vec::new(),
+            scripts: Some(Vec::new()),
+            renames: Some(Vec::new()),
         };
         if let Err(failure) = self.run(save) {
             assert_ne!(failure.kind, FailureKind::Invalid, "{failure}");
@@ -1269,8 +1269,8 @@ fn the_versions_in_between_run_one_after_the_other() {
     );
     let save = Command::SaveMigration {
         version: VersionId(3),
-        scripts: Vec::new(),
-        renames: Vec::new(),
+        scripts: Some(Vec::new()),
+        renames: Some(Vec::new()),
     };
     sim.run(save).must();
     let wrong = sim.run(apply("prod")).unwrap_err();

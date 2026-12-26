@@ -191,8 +191,8 @@ fn version_with(client: &Client, field: &str, script: Option<&str>) -> VersionId
             client,
             Command::SaveMigration {
                 version,
-                scripts,
-                renames: Vec::new(),
+                scripts: Some(scripts),
+                renames: Some(Vec::new()),
             },
         );
     }

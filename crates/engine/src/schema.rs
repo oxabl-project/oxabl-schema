@@ -287,7 +287,7 @@ impl SchemaSide {
                 version,
                 scripts,
                 renames,
-            } => self.save_migration(*version, scripts, renames, events),
+            } => self.save_migration(*version, scripts.as_deref(), renames.as_deref(), events),
             Command::Migration { version } => self.migration(*version),
             Command::ExportMigration { version, directory } => {
                 self.export_migration(*version, directory)

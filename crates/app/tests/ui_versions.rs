@@ -1042,8 +1042,8 @@ fn what_is_typed_while_a_new_plan_is_on_its_way_stays(cx: &mut TestAppContext) {
     }
     ui.send(Command::SaveMigration {
         version: VersionId(2),
-        scripts,
-        renames: Vec::new(),
+        scripts: Some(scripts),
+        renames: Some(Vec::new()),
     });
     let session = ui.session(cx);
     cx.update(|cx| {

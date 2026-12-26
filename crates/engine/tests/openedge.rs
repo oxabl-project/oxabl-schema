@@ -148,8 +148,8 @@ fn second_version(client: &Client) -> VersionId {
     }];
     let save = Command::SaveMigration {
         version,
-        scripts,
-        renames: Vec::new(),
+        scripts: Some(scripts),
+        renames: Some(Vec::new()),
     };
     call(client, save);
     version
@@ -321,8 +321,8 @@ fn export_twice_fails(client: &Client, version: VersionId) {
     twice.generated = false;
     let save = |scripts: Vec<MigrationScript>| Command::SaveMigration {
         version,
-        scripts,
-        renames: Vec::new(),
+        scripts: Some(scripts),
+        renames: Some(Vec::new()),
     };
     call(client, save(vec![twice]));
     let simulated = simulate_agreed(client, version);

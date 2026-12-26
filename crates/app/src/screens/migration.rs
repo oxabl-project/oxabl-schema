@@ -515,8 +515,8 @@ impl MigrationScreen {
             .collect();
         let command = Command::SaveMigration {
             version,
-            scripts,
-            renames: self.renames(),
+            scripts: Some(scripts),
+            renames: Some(self.renames()),
         };
         let this = cx.entity().downgrade();
         let saved = self.edits;

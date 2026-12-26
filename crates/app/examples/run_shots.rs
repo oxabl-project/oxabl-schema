@@ -183,8 +183,8 @@ impl Run {
             }];
             self.call(Command::SaveMigration {
                 version,
-                scripts,
-                renames: Vec::new(),
+                scripts: Some(scripts),
+                renames: Some(Vec::new()),
             });
         }
         version

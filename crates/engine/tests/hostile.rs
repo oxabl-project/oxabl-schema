@@ -179,8 +179,8 @@ fn version_with(client: &Client, field: &str, script: Option<&str>) -> VersionId
         }];
         let save = Command::SaveMigration {
             version,
-            scripts,
-            renames: Vec::new(),
+            scripts: Some(scripts),
+            renames: Some(Vec::new()),
         };
         call(client, save);
     }
@@ -280,8 +280,8 @@ fn a_plan_that_nobody_saw_does_not_lose_data() {
 
     let save = |scripts: Vec<MigrationScript>, renames: Vec<RenameHint>| Command::SaveMigration {
         version,
-        scripts,
-        renames,
+        scripts: Some(scripts),
+        renames: Some(renames),
     };
     call(&client, save(Vec::new(), Vec::new()));
     assert!(
@@ -934,8 +934,8 @@ fn simulate_runs_only_the_scripts_that_the_person_was_shown() {
     }];
     let save = Command::SaveMigration {
         version: scripted,
-        scripts,
-        renames: Vec::new(),
+        scripts: Some(scripts),
+        renames: Some(Vec::new()),
     };
     call(&client, save);
     let stale = Command::SimulateMigration {
@@ -967,8 +967,8 @@ fn simulate_runs_only_the_scripts_that_the_person_was_shown() {
         &client,
         Command::SaveMigration {
             version: scripted,
-            scripts: moved,
-            renames: Vec::new(),
+            scripts: Some(moved),
+            renames: Some(Vec::new()),
         },
     );
     let earlier = Command::SimulateMigration {
@@ -1308,8 +1308,8 @@ fn a_script_that_a_client_edited_is_asked_about_whatever_it_says() {
     }
     let save = Command::SaveMigration {
         version,
-        scripts,
-        renames: Vec::new(),
+        scripts: Some(scripts),
+        renames: Some(Vec::new()),
     };
     call(&client, save);
     let Reply::Migration(saved) = call(&client, Command::Migration { version }) else {
@@ -1390,8 +1390,8 @@ fn two_versions_that_export_the_same_file_write_to_two_folders() {
         };
         let save = Command::SaveMigration {
             version,
-            scripts: planned.scripts,
-            renames: Vec::new(),
+            scripts: Some(planned.scripts),
+            renames: Some(Vec::new()),
         };
         call(&client, save);
     }
@@ -1563,8 +1563,8 @@ fn a_bad_name_on_the_old_side_of_a_renamed_table_runs_no_program() {
     };
     let save = Command::SaveMigration {
         version,
-        scripts: Vec::new(),
-        renames: vec![hint],
+        scripts: Some(Vec::new()),
+        renames: Some(vec![hint]),
     };
     call(&client, save);
     let Reply::Simulation(simulated) = call(&client, simulate(version, true)) else {
