@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use oxabl_schema::{
@@ -125,12 +125,28 @@ impl Image {
     /// [`ImageError`] when the text passes a limit.
     pub fn add_df(&self, text: &str) -> Result<Loaded, ImageError> {
         let mut loaded = self.apply_df(text)?;
-        if !loaded.problems.is_empty() {
+        if self.is_empty() || !loaded.problems.is_empty() {
+            return Ok(loaded);
+        }
+        let changed: BTreeSet<ObjectKey> = (self.objects())
+            .filter(|old| old.key().is_table())
+            .filter(|old| {
+                loaded
+                    .image
+                    .object(old.key())
+                    .is_some_and(|new| new.digest() != old.digest())
+            })
+            .map(|old| old.key().clone())
+            .collect();
+        if changed.is_empty() {
             return Ok(loaded);
         }
         let text = text.replace("\r\n", "\n");
         for (name, primary_named) in added_tables(&text) {
             let key = ObjectKey::table(&name);
+            if !changed.contains(&key) {
+                continue;
+            }
             let Some(new) = loaded.image.object(&key) else {
                 continue;
             };
