@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use oxabl_schema::{
-    Index, ObjectKind, Schema, SchemaLoader, Table, Trigger, Verb, parse_df_tree, print_table,
+    Field, Index, ObjectKind, Schema, SchemaLoader, Table, Trigger, Verb, parse_df_tree,
+    print_table,
 };
 
 use crate::{FILE, Image, ImageError, Loaded, Object, ObjectKey, canonical};
@@ -12,22 +13,21 @@ fn added_tables(text: &str) -> BTreeMap<String, bool> {
     let tree = parse_df_tree(text, FILE);
     let mut added = BTreeMap::new();
     for directive in tree.directives() {
-        if directive.verb != Verb::Add {
-            continue;
-        }
         match directive.object {
-            ObjectKind::Table => {
+            ObjectKind::Table if directive.verb == Verb::Add => {
                 if let Some(name) = directive.names.first() {
                     added
                         .entry(unquote(tree.token_text(*name)))
                         .or_insert(false);
                 }
             }
-            ObjectKind::Index => {
-                let primary = directive
-                    .attributes
-                    .iter()
-                    .any(|attribute| attribute.name(&tree).eq_ignore_ascii_case("PRIMARY"));
+            ObjectKind::Index if matches!(directive.verb, Verb::Add | Verb::Update) => {
+                let named = directive.names.first().copied().unwrap_or_default();
+                let words = (directive.tokens.start..named)
+                    .chain(directive.attributes.iter().map(|attribute| attribute.name));
+                let primary = (words)
+                    .map(|token| tree.token_text(token))
+                    .any(|word| word.eq_ignore_ascii_case("PRIMARY"));
                 let table = directive.names.get(1).map(|n| unquote(tree.token_text(*n)));
                 if let Some(slot) = table.and_then(|table| added.get_mut(&table)) {
                     *slot |= primary;
@@ -53,6 +53,44 @@ fn merged<T: Clone>(kept: &[T], given: &[T], name: impl Fn(&T) -> String) -> Vec
         }
     }
     all
+}
+
+/// The first number from `wanted` up that `taken` lacks, which it then holds.
+fn free(taken: &mut BTreeSet<u32>, wanted: u32) -> u32 {
+    let number = (wanted..=u32::MAX)
+        .find(|number| !taken.contains(number))
+        .unwrap_or(wanted);
+    taken.insert(number);
+    number
+}
+
+/// The fields of `old` with those that the text gives, where no two have one position or one
+/// order: `OpenEdge` gives the second one another number, and then a database that took the
+/// change differs from its version. A field of both keeps its position, and a field that only
+/// `old` has keeps both numbers.
+fn merge_fields(old: &[Field], new: &[Field]) -> Vec<Field> {
+    let given: BTreeSet<&str> = new.iter().map(|field| field.name.as_str()).collect();
+    let mut positions: BTreeSet<u32> = old.iter().filter_map(|field| field.position).collect();
+    let mut orders: BTreeSet<u32> = (old.iter())
+        .filter(|field| !given.contains(field.name.as_str()))
+        .filter_map(|field| field.order)
+        .collect();
+    let mut numbered = Vec::with_capacity(new.len());
+    for field in new {
+        let mut field = field.clone();
+        let held = old.iter().find(|held| held.name == field.name);
+        let position = held.and_then(|held| held.position);
+        field.position =
+            position.or_else(|| field.position.map(|wanted| free(&mut positions, wanted)));
+        let order = held.and_then(|held| held.order);
+        let wanted = match field.order {
+            Some(wanted) if orders.contains(&wanted) => order.or(Some(wanted)),
+            wanted => wanted.or(order),
+        };
+        field.order = wanted.map(|wanted| free(&mut orders, wanted));
+        numbered.push(field);
+    }
+    merged(old, &numbered, |field| field.name.as_str().to_owned())
 }
 
 fn event(trigger: &Trigger) -> String {
@@ -93,8 +131,7 @@ fn merge_table(old: &Table, new: &Table, primary_named: bool) -> Table {
     table.hidden |= old.hidden;
     table.multitenant |= old.multitenant;
     table.keep_default_area |= old.keep_default_area;
-    let field_name = |field: &oxabl_schema::Field| field.name.as_str().to_owned();
-    table.fields = merged(&old.fields, &new.fields, field_name);
+    table.fields = merge_fields(&old.fields, &new.fields);
     let index_name = |index: &Index| index.name.as_str().to_owned();
     table.indexes = merged(&old.indexes, &new.indexes, index_name);
     one_primary(
