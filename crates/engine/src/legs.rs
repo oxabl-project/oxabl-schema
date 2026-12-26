@@ -149,7 +149,7 @@ fn gate(leg: &Leg, saved: bool) -> Option<String> {
     }
     match data_loss(&leg.migration) {
         Some(risk) if !saved => Some(format!(
-            "Version {version} has no saved migration, and its plan may lose data: {}. Save a migration for version {version} first.",
+            "Version {version} has no saved migration, and its plan may lose data: {}. Read the plan of version {version} on Migration and apply that version by itself first.",
             risk.title
         )),
         _ => None,

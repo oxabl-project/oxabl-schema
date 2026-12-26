@@ -1262,6 +1262,10 @@ fn the_versions_in_between_run_one_after_the_other() {
             .starts_with("Version 3 has no saved migration"),
         "{unsaved}"
     );
+    assert!(
+        unsaved.message.contains("apply that version by itself"),
+        "{unsaved}"
+    );
     let save = Command::SaveMigration {
         version: VersionId(3),
         scripts: Vec::new(),
