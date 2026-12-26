@@ -817,6 +817,11 @@ fn a_container_connection_saved_as_develop_keeps_its_commands_byte_for_byte(
     act(cx, handle, |_, cx| {
         session.update(cx, |s, cx| s.load_connections(cx))
     });
+    let wanted = container.scratch_command.clone();
+    wait_until(cx, handle, "the connection as it is saved", move |_, cx| {
+        let connections = &session.read(cx).connections;
+        connections.iter().any(|c| c.scratch_command == wanted)
+    });
     open_form(cx, handle, Some(0));
     act(cx, handle, |window, cx| {
         click(window, "connect-develop", cx);
