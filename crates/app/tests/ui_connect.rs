@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ElementId, Entity, SharedString, TestAppContext, Window,
     base::Root, px, size,
 };
-use oxabl_schema_api::{Command, Connection, ConnectionState, Reply, RowQuery};
+use oxabl_schema_api::{Access, Command, Connection, ConnectionState, Reply, RowQuery};
 use oxabl_schema_app::{Options, Shell, theme};
 use oxabl_schema_engine::synthetic::MemoryWorld;
 use oxabl_schema_engine::{Client, MemoryShelf, Parts};
@@ -787,4 +787,50 @@ fn a_settings_file_that_does_not_read_is_kept_and_the_person_is_told(cx: &mut Te
         std::fs::read(&kept).unwrap_or_default(),
         b"{\"scale\": 120} that was cut"
     );
+}
+
+#[gpui_kit::test]
+fn a_container_connection_saved_as_develop_keeps_its_commands_byte_for_byte(
+    cx: &mut TestAppContext,
+) {
+    let container = oxabl_schema_link::suggest(&oxabl_schema_link::Suggestion {
+        name: "box".into(),
+        dlc: "/usr/dlc".into(),
+        database: "/data/sports".into(),
+        host: None,
+        port: None,
+        user: Some("it's".into()),
+        password_variable: None,
+        container: Some("oe".into()),
+        windows: false,
+    });
+    assert!(container.command.iter().any(|word| word.contains('"')));
+    let (handle, shell, client) =
+        settings_with(cx, "container", &[("box", container.command.clone())]);
+    assert_eq!(
+        client.call(Command::SaveConnection {
+            connection: container.clone()
+        }),
+        Ok(Reply::Done)
+    );
+    let session = cx.update(|cx| shell.read(cx).session().clone());
+    act(cx, handle, |_, cx| {
+        session.update(cx, |s, cx| s.load_connections(cx))
+    });
+    open_form(cx, handle, Some(0));
+    act(cx, handle, |window, cx| {
+        click(window, "connect-develop", cx);
+        click(window, "connect-save", cx);
+    });
+    wait_until(cx, handle, "the dialog to close", |window, _| {
+        window.try_find("connect-form").is_none()
+    });
+    let list = saved_list(&client);
+    let kept = list
+        .iter()
+        .find(|c| c.name == "box")
+        .unwrap_or_else(|| panic!("{list:?}"));
+    assert_eq!(kept.command, container.command);
+    assert_eq!(kept.scratch_command, container.scratch_command);
+    assert_eq!(kept.access, Access::Develop);
 }

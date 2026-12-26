@@ -4,6 +4,7 @@
 
 - **Keys that change objects:** Delete, Ctrl+V, Ctrl+A, Alt+Up and Alt+Down no longer change the schema from the lists of Versions, Changes and Migration. Add table, Add field, Add index, Add sequence and Duplicate work on the Schema screen only, and not behind the palette.
 - **Remove and Rename buttons:** they name the table or sequence they act on, and act on it whatever has the focus. Remove with a key acts on the field, index or table that has the focus.
+- **Change a connection:** saving a connection whose command you did not touch keeps its command and its scratch command exactly. Before, quotes inside a word of the command were lost.
 - **Stop:** it also ends a comparison, a plan and an import that wait for the database.
 - **Text that you typed on the Text tab:** it stays for its table when you look at other tables, and Close project, Open and Quit ask before they drop it.
 - **The change in view on Changes:** it stays the same object when another change comes or goes, and Discard names it and acts on it only.

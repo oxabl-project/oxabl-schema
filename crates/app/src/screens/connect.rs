@@ -162,7 +162,12 @@ impl ConnectForm {
             return Err("Give the connection a name.".into());
         }
         let mut connection = if self.place == Place::Command {
-            let command = words(&Self::text(&f.command, cx))?;
+            let text = Self::text(&f.command, cx);
+            let kept = (self.saved.as_ref()).filter(|saved| text == join(&saved.command));
+            let command = match kept {
+                Some(saved) => saved.command.clone(),
+                None => words(&text)?,
+            };
             if command.is_empty() {
                 return Err("Type the command that starts OpenEdge.".into());
             }
@@ -462,22 +467,38 @@ fn words(text: &str) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
+/// The words as one line that `words` reads back as the same words.
 fn join(words: &[String]) -> String {
     words
         .iter()
-        .map(|word| {
-            if word.is_empty() || word.contains(char::is_whitespace) || word.contains('"') {
-                if word.contains('\'') {
-                    format!("\"{word}\"")
-                } else {
-                    format!("'{word}'")
-                }
-            } else {
-                word.clone()
-            }
-        })
+        .map(|word| quoted(word))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A word on its own, or in single quotes. A single quote inside goes in double quotes between
+/// two single-quoted parts.
+fn quoted(word: &str) -> String {
+    let plain =
+        !word.is_empty() && !word.contains(|c: char| c.is_whitespace() || c == '"' || c == '\'');
+    if plain {
+        return word.to_string();
+    }
+    let mut text = String::new();
+    for (at, part) in word.split('\'').enumerate() {
+        if at > 0 {
+            text.push_str("\"'\"");
+        }
+        if !part.is_empty() {
+            text.push('\'');
+            text.push_str(part);
+            text.push('\'');
+        }
+    }
+    if word.is_empty() {
+        text.push_str("''");
+    }
+    text
 }
 
 impl ConnectForm {
@@ -869,4 +890,55 @@ pub fn open(
                     ),
             )
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{join, words};
+
+    const ALPHABET: [char; 14] = [
+        'a', 'Z', '1', ' ', '\t', '\n', '"', '\'', '\\', '$', '{', '}', '-', 'é',
+    ];
+    const SEEDS: u64 = 4_000;
+
+    /// A step of a xorshift generator, so that a failure repeats.
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    fn below(state: &mut u64, bound: u64) -> usize {
+        usize::try_from(next(state) % bound).unwrap_or(0)
+    }
+
+    fn command(seed: u64) -> Vec<String> {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let count = below(&mut state, 9);
+        (0..count)
+            .map(|_| {
+                let length = below(&mut state, 13);
+                (0..length)
+                    .map(|_| ALPHABET[below(&mut state, ALPHABET.len() as u64)])
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn words_read_back_what_join_wrote() {
+        for seed in 0..SEEDS {
+            let wanted = command(seed);
+            let line = join(&wanted);
+            assert_eq!(words(&line), Ok(wanted.clone()), "seed {seed}: {line}");
+        }
+    }
+
+    #[test]
+    fn a_script_with_both_kinds_of_quotes_stays() {
+        let script = r#"sh -c 'cat > "$F" && "$DLC/bin/_progres" -b'"#.to_string();
+        let wanted = vec!["docker".to_string(), "exec".to_string(), script];
+        assert_eq!(words(&join(&wanted)), Ok(wanted));
+    }
 }
