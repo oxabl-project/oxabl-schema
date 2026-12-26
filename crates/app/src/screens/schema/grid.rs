@@ -697,6 +697,13 @@ impl FieldGrid {
         self.step(1, 0, cx);
     }
 
+    /// Accepts the cell that is being edited, before the table in view changes.
+    pub fn finish_edit(&mut self, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            self.commit(cx);
+        }
+    }
+
     fn commit_and_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing.is_some() {
             self.commit(cx);

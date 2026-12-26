@@ -4,6 +4,7 @@
 
 - **Keys that change objects:** Delete, Ctrl+V, Ctrl+A, Alt+Up and Alt+Down no longer change the schema from the lists of Versions, Changes and Migration. Add table, Add field, Add index, Add sequence and Duplicate work on the Schema screen only, and not behind the palette.
 - **Remove and Rename buttons:** they name the table or sequence they act on, and act on it whatever has the focus. Remove with a key acts on the field, index or table that has the focus.
+- **Alt+Left while you edit a cell:** the cell is accepted before the app goes back, as a click elsewhere does. Before, the typed text was lost.
 - **Index switches:** two quick clicks on Unique, Word or Inactive both count.
 - **Undo the fix on Health:** the note and its Undo go when you edit something else, so that Undo cannot undo a later edit.
 - **Change a connection:** saving a connection whose command you did not touch keeps its command and its scratch command exactly. Before, quotes inside a word of the command were lost.

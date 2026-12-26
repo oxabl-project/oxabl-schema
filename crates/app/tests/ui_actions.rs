@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, TestAppContext, Window, base::Root, px, size,
+    AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext, Window, base::Root,
+    px, size,
 };
 use oxabl_schema_api::{AttributeEdit, Command, Edit, ObjectKind, ObjectName};
 use oxabl_schema_app::screens::Screen;
@@ -464,4 +465,40 @@ fn two_quick_index_switches_both_count(cx: &mut TestAppContext) {
     });
     ui.settle(cx);
     assert_eq!(index_flags(&ui, cx, &name), (!unique, !inactive));
+}
+
+#[gpui_kit::test]
+fn alt_left_during_a_cell_edit_keeps_the_typed_text(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    click_label(&ui, cx, "Employee");
+    let session = ui.session.clone();
+    ui.wait(cx, "Employee", move |_, cx| {
+        let session = session.read(cx);
+        session.table.as_ref().is_some_and(|t| t.name == "Employee")
+    });
+    ui.wait(cx, "the cell", |window, _| {
+        window
+            .try_find(ElementId::NamedInteger("cell-3".into(), 1))
+            .is_some()
+    });
+    ui.act(cx, |window, cx| {
+        let cell = ElementId::NamedInteger("cell-3".into(), 1);
+        window.click(cell.clone(), cx);
+        window.click(cell, cx);
+        window.press("ctrl-a", cx);
+        window.input("Typed label", cx);
+        window.press("alt-left", cx);
+    });
+    ui.settle(cx);
+    let client = cx.update(|cx| ui.session.read(cx).client().clone());
+    let table = Command::Table {
+        version: oxabl_schema_api::VersionRef::Draft,
+        name: "Employee".into(),
+    };
+    let Ok(oxabl_schema_api::Reply::Table(view)) = client.call(table) else {
+        panic!("the table")
+    };
+    let labels: Vec<_> = view.fields.iter().filter_map(|f| f.label.clone()).collect();
+    assert!(labels.iter().any(|l| l == "Typed label"), "{labels:?}");
 }

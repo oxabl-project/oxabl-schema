@@ -334,6 +334,7 @@ impl SchemaScreen {
 
     /// Opens an object from the palette.
     pub fn go_to(&mut self, object: &ObjectName, window: &mut Window, cx: &mut Context<Self>) {
+        self.grid.update(cx, |grid, cx| grid.finish_edit(cx));
         let (selected, pending) = match object.kind {
             ObjectKind::Table => (Selected::Table(object.name.clone()), None),
             ObjectKind::Sequence => (Selected::Sequence(object.name.clone()), None),
@@ -462,6 +463,7 @@ impl SchemaScreen {
     }
 
     pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.grid.update(cx, |grid, cx| grid.finish_edit(cx));
         let mut from = std::mem::take(&mut self.back);
         let mut to = std::mem::take(&mut self.forward);
         self.walk(&mut from, &mut to, window, cx);
@@ -470,6 +472,7 @@ impl SchemaScreen {
     }
 
     pub fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.grid.update(cx, |grid, cx| grid.finish_edit(cx));
         let mut from = std::mem::take(&mut self.forward);
         let mut to = std::mem::take(&mut self.back);
         self.walk(&mut from, &mut to, window, cx);
@@ -550,6 +553,7 @@ impl SchemaScreen {
     }
 
     pub fn go_overview(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.grid.update(cx, |grid, cx| grid.finish_edit(cx));
         self.session.update(cx, |s, cx| s.select(None, cx));
     }
 
