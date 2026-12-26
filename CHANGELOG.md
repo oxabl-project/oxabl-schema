@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **MCP switch:** turned off while the server starts, the server does not come on.
 - **Changes after another project opens:** the sides, the renames and the answers of the project before are gone.
 - **Data:** a filter that matches no row says "No row matches the filter." and not that the table has no rows.
 - **Health findings:** the list keeps its place when a new measurement changes nothing, and a screen reader hears the advice of each finding. The advice has a tooltip with the whole text.

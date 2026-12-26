@@ -39,6 +39,8 @@ pub struct Mcp {
     /// Why the server did not start, for a person.
     pub error: Option<String>,
     pub starting: bool,
+    /// Whether the person wants the server: turned off while it starts, it is dropped.
+    wanted: bool,
     /// The tools of the commands that change a database and run now for assistants.
     pub busy: Vec<&'static str>,
     /// The Develop connections that the person connected in this run.
@@ -102,6 +104,7 @@ impl Mcp {
             folders: Vec::new(),
             error: None,
             starting: false,
+            wanted: false,
             busy: Vec::new(),
         }
     }
@@ -120,6 +123,7 @@ impl Mcp {
     ) {
         self.permissions = permissions;
         self.folders = folders_of(Prefs::get(cx));
+        self.wanted = true;
         let folders = self.folders.clone();
         if self.server.is_some() || self.starting {
             return;
@@ -139,6 +143,9 @@ impl Mcp {
             this.update(cx, |this, cx| {
                 this.starting = false;
                 match result {
+                    Ok((server, _)) if !this.wanted => {
+                        cx.background_spawn(async move { drop(server) }).detach();
+                    }
                     Ok((server, token)) => {
                         server.set_permissions(this.permissions);
                         server.set_folders(this.folders.clone());
@@ -194,6 +201,7 @@ impl Mcp {
     /// Stops the server. It closes its connections off the window's thread. A command that
     /// changes a database runs on to its end, unless [`Mcp::stop_running`] stopped it.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.wanted = false;
         self.url = None;
         self.token = None;
         self.busy.clear();
