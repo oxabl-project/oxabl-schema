@@ -315,3 +315,59 @@ fn a_cursor_stays_on_its_field_when_another_field_goes(cx: &mut TestAppContext) 
     assert!(left.iter().any(|f| f == "City"), "{left:?}");
     assert_eq!(left.len(), fields.len() - 2);
 }
+
+fn label_of(ui: &Ui, cx: &mut TestAppContext, name: &str) -> String {
+    cx.update(|cx| {
+        let session = ui.session.read(cx);
+        let table = session.table.as_ref();
+        let field = table.and_then(|t| t.fields.iter().find(|f| f.name == name));
+        field.and_then(|f| f.label.clone()).unwrap_or_default()
+    })
+}
+
+fn title(ui: &Ui, cx: &mut TestAppContext) -> String {
+    let mut text = String::new();
+    ui.act(cx, |window, _| {
+        text = window
+            .try_find("change-title")
+            .and_then(|e| e.label().map(str::to_string))
+            .unwrap_or_default();
+    });
+    text
+}
+
+#[gpui_kit::test]
+fn the_change_in_view_stays_the_one_that_discard_names(cx: &mut TestAppContext) {
+    let ui = open(cx);
+    ui.open_customer(cx);
+    for name in ["Country", "Name", "Address"] {
+        ui.call(cx, label(name, &format!("{name} changed")));
+    }
+    ui.settle(cx);
+    ui.go(cx, "changes");
+    ui.wait(cx, "the changes", |window, _| {
+        window.try_find_by_label("Name, changed").is_some()
+    });
+    ui.act(cx, |window, cx| {
+        let path = window.find_by_label("Name, changed").path().to_vec();
+        window.click(path.last().cloned().unwrap_or_else(|| panic!("an id")), cx);
+    });
+    assert_eq!(title(&ui, cx), "field Name");
+    ui.call(cx, label("Country", "Country"));
+    ui.wait(cx, "the new comparison", |window, _| {
+        window.try_find_by_label("Country, changed").is_none()
+    });
+    assert_eq!(
+        title(&ui, cx),
+        "field Name",
+        "the detail follows the object"
+    );
+    ui.act(cx, |window, cx| {
+        window.click("change-discard", cx);
+        window.click("change-discard", cx);
+    });
+    ui.settle(cx);
+    ui.settle(cx);
+    assert_eq!(label_of(&ui, cx, "Name"), "Name");
+    assert_eq!(label_of(&ui, cx, "Address"), "Address changed");
+}
