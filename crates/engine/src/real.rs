@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use oxabl_schema_api::Connection;
 
-use crate::{Saved, World};
+use crate::{PathKind, Saved, World};
 
 /// The most bytes of a file that the app reads.
 pub const READ_BYTES_MAX: u64 = oxabl_schema_image::DF_BYTES_MAX as u64;
@@ -183,6 +183,20 @@ impl World for RealWorld {
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         refuse_project(path)?;
         write_whole(path, bytes, false)
+    }
+
+    fn kind(&self, path: &Path) -> Result<PathKind, String> {
+        match std::fs::symlink_metadata(path) {
+            Ok(found) if found.is_symlink() => Ok(PathKind::Link),
+            Ok(found) if found.is_file() => Ok(PathKind::File),
+            Ok(_) => Ok(PathKind::Other),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(PathKind::Missing),
+            Err(error) => Err(io_text(path, &error)),
+        }
+    }
+
+    fn remove(&self, path: &Path) -> Result<(), String> {
+        std::fs::remove_file(path).map_err(|e| io_text(path, &e))
     }
 
     fn connections(&self) -> Result<Vec<Connection>, String> {

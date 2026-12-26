@@ -1283,17 +1283,13 @@ pub fn call(call: &Call<'_>, params: &Value) -> Result<Option<Value>, RpcError> 
         Err(message) => return Ok(Some(answer::error("invalid", &message))),
     };
     assert_eq!(tool_of(&command), Some(tool.name));
-    let Some(checked) = scope::check(call, &mut command) else {
-        return Ok(None);
-    };
-    if let Err(message) = checked {
-        return Ok(Some(answer::error("not_allowed", &message)));
-    }
-    let Some(checked) = check_database(call, &mut command) else {
-        return Ok(None);
-    };
-    if let Err(message) = checked {
-        return Ok(Some(answer::error("not_allowed", &message)));
+    let checks = [scope::check, check_database];
+    for check in checks {
+        match check(call, &mut command) {
+            None => return Ok(None),
+            Some(Ok(())) => {}
+            Some(Err(message)) => return Ok(Some(answer::error("not_allowed", &message))),
+        }
     }
     let Some(result) = protocol::run(call, command) else {
         return Ok(None);
@@ -1383,6 +1379,9 @@ fn hint(tool: &str, failure: &Failure) -> Option<&'static str> {
             if message.contains("scripts that the app did not write") =>
         {
             Some("They run only with the programs switch, which the person turns on.")
+        }
+        ("apply_migration", FailureKind::Refused) if message.contains("trigger programs") => {
+            Some("This needs the programs switch, which the person turns on.")
         }
         ("table", FailureKind::NotFound) => Some("Use schema_summary or find to see the names."),
         (_, FailureKind::NotFound)
@@ -1594,6 +1593,35 @@ fn edit_schema() -> Value {
     ] })
 }
 
+fn filters_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": FILTERS_MAX,
+        "items": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string",
+                    "description": "The field. An element of an array is Score[2].",
+                },
+                "op": {
+                    "enum": ["equals", "begins", "contains", "greater", "less", "unknown"],
+                    "description": "Default: equals. begins and contains are for text; \
+                        contains finds words. unknown keeps the rows where the field is \
+                        the unknown value.",
+                },
+                "value": {
+                    "type": "string",
+                    "description": "The value as a person types it, such as 2024-03-01, \
+                        1.50 or yes. Not for unknown.",
+                },
+            },
+            "required": ["field"],
+            "additionalProperties": false,
+        },
+    })
+}
+
 fn schema_of(kind: Kind) -> Value {
     match kind {
         Kind::Text => json!({ "type": "string" }),
@@ -1639,32 +1667,7 @@ fn schema_of(kind: Kind) -> Value {
         Kind::Direction => json!({ "enum": ["next", "previous"] }),
         Kind::Flag => json!({ "type": "boolean" }),
         Kind::Level => json!({ "enum": ["hint", "warning", "problem"] }),
-        Kind::Filters => json!({
-            "type": "array",
-            "maxItems": FILTERS_MAX,
-            "items": {
-                "type": "object",
-                "properties": {
-                    "field": {
-                        "type": "string",
-                        "description": "The field. An element of an array is Score[2].",
-                    },
-                    "op": {
-                        "enum": ["equals", "begins", "contains", "greater", "less", "unknown"],
-                        "description": "Default: equals. begins and contains are for text; \
-                            contains finds words. unknown keeps the rows where the field is \
-                            the unknown value.",
-                    },
-                    "value": {
-                        "type": "string",
-                        "description": "The value as a person types it, such as 2024-03-01, \
-                            1.50 or yes. Not for unknown.",
-                    },
-                },
-                "required": ["field"],
-                "additionalProperties": false,
-            },
-        }),
+        Kind::Filters => filters_schema(),
     }
 }
 

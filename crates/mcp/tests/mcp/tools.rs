@@ -292,6 +292,15 @@ fn find_and_relations_search_the_schema() {
 }
 
 #[test]
+fn findings_take_codes_in_letters_of_any_case() {
+    let rig = sports(NONE);
+    let large = rig.ok("findings", &json!({ "codes": ["IX", "SQ001"] }));
+    let small = rig.ok("findings", &json!({ "codes": ["ix", "sq001"] }));
+    assert_eq!(small["result"], large["result"]);
+    assert_ne!(small["result"], json!([]));
+}
+
+#[test]
 fn findings_are_filtered_by_code_level_and_table() {
     let rig = sports(NONE);
     let all = rig.ok("findings", &json!({}));
@@ -324,8 +333,6 @@ fn findings_are_filtered_by_code_level_and_table() {
     assert!(wanted.len() > 5);
     let exact = rig.ok("findings", &json!({ "codes": ["IX001"] }));
     assert_eq!(exact["page"]["total"], 1);
-    let small = rig.ok("findings", &json!({ "codes": ["ix", "sq001"] }));
-    assert_eq!(small["result"], by_code["result"], "letters of any case");
 
     let warnings = rig.ok("findings", &json!({ "level": "warning" }));
     let levels: BTreeSet<&str> = warnings["result"]
@@ -937,6 +944,98 @@ fn plans_and_saved_migrations_are_written_as_files() {
         rig.failure_message("export_migration", &json!({ "version": 2 })),
         "directory is missing."
     );
+}
+
+/// A project whose migration of version 2 has one script, exported to `out`.
+fn exported() -> (Rig, String) {
+    let rig = labelled();
+    let script =
+        json!([{ "name": "check", "phase": "before", "abl": "MESSAGE 1.", "generated": false }]);
+    rig.ok(
+        "save_migration",
+        &json!({ "version": 2, "scripts": script }),
+    );
+    let out = path(&rig.folder, "out");
+    rig.ok(
+        "export_migration",
+        &json!({ "version": 2, "directory": out }),
+    );
+    assert!(
+        std::path::Path::new(&out)
+            .join("before/01-check.p")
+            .exists()
+    );
+    (rig, out)
+}
+
+#[test]
+fn an_export_removes_the_scripts_of_the_one_before() {
+    let (rig, out) = exported();
+    let again = json!({ "version": 2, "directory": out });
+    let kept = std::path::Path::new(&out).join("before/mine.p");
+    std::fs::write(&kept, "MESSAGE 2.").must("a file of the person");
+    rig.ok("save_migration", &json!({ "version": 2, "scripts": [] }));
+    rig.ok("export_migration", &again);
+    assert!(
+        !std::path::Path::new(&out)
+            .join("before/01-check.p")
+            .exists()
+    );
+    assert!(kept.exists());
+    rig.ok("export_migration", &again);
+}
+
+#[test]
+fn an_export_stops_at_an_old_script_that_a_person_changed() {
+    let (rig, out) = exported();
+    let script = std::path::Path::new(&out).join("before/01-check.p");
+    let manifest = std::path::Path::new(&out).join("migration.json");
+    let before = std::fs::read(&manifest).must("the manifest");
+    std::fs::write(&script, "MESSAGE 3.").must("a changed script");
+    rig.ok("save_migration", &json!({ "version": 2, "scripts": [] }));
+    let again = json!({ "version": 2, "directory": out });
+    let message = rig.failure_message("export_migration", &again);
+    assert!(
+        message.ends_with("is not in the new export, and it was changed. Choose another folder."),
+        "{message}"
+    );
+    assert_eq!(std::fs::read(&script).must("the script"), b"MESSAGE 3.");
+    assert_eq!(std::fs::read(&manifest).must("the manifest"), before);
+}
+
+#[test]
+fn an_export_does_not_take_another_file_for_its_manifest() {
+    let (rig, out) = exported();
+    let manifest = std::path::Path::new(&out).join("migration.json");
+    std::fs::write(&manifest, "{}").must("another file");
+    let again = json!({ "version": 2, "directory": out });
+    let message = rig.failure_message("export_migration", &again);
+    assert!(
+        message.ends_with("is not a file that this app exported. Choose another folder."),
+        "{message}"
+    );
+    assert_eq!(std::fs::read(&manifest).must("the file"), b"{}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_export_does_not_follow_a_link_out_of_its_folder() {
+    let (rig, out) = exported();
+    let before = std::path::Path::new(&out).join("before");
+    let outside = rig.folder.join("outside");
+    std::fs::rename(&before, &outside).must("another folder");
+    std::os::unix::fs::symlink(&outside, &before).must("a link");
+    let script = outside.join("01-check.p");
+    std::fs::write(&script, "MESSAGE 4.").must("a file outside");
+    let again = json!({ "version": 2, "directory": out });
+    let message = rig.failure_message("export_migration", &again);
+    assert!(
+        message.ends_with("is a link. Choose another folder."),
+        "{message}"
+    );
+    rig.ok("save_migration", &json!({ "version": 2, "scripts": [] }));
+    rig.failure_message("export_migration", &again);
+    assert_eq!(std::fs::read(&script).must("the script"), b"MESSAGE 4.");
 }
 
 #[test]

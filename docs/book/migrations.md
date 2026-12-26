@@ -97,6 +97,8 @@ Choose **Export** and pick a folder. The app writes:
 - A file for each section that has changes: `1-pre-deploy.df`, `2-trigger.df`, `3-post-deploy.df` and `4-offline.df`.
 - `before/`, `during/` and `after/`, with the scripts as ABL programs, numbered in the order to run them, such as `01-fill-status.p`.
 
+When the folder holds an earlier export, the app removes the files that are no longer part of the migration. When you changed one of them, the export stops: choose another folder.
+
 Each `.df` file is written in the code page that its trailer names, the code page of the project.
 
 `oxabl-schema migrate A B --out DIR` writes the same files from a terminal. See [Command line](command-line.md).

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An assistant without the **Programs** switch cannot apply a migration that adds or changes a trigger program. Before, it could make the database run a file that it had written.
+- An export into the folder of an earlier export removes the scripts that are no longer part of the migration. It stops at one that you changed, and at a link that leads out of the folder. Before, old scripts stayed beside the new ones.
 - An assistant reads a schema with many sequences and a table with many fields in pages. An answer that is still too large is an error, not a result.
 - `find` gives an assistant the number of all matches, up to 1,000, and pages through them. The codes of `findings` match letters of any case.
 - A tool of the MCP server refuses an argument that it does not have, and names those that it has. Before, a misspelled one was ignored.

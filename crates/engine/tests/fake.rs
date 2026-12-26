@@ -15,7 +15,7 @@ use oxabl_schema_api::{
     PageDirection, Reply, RowQuery, ScriptPhase, SearchQuery, Simulation, VersionId,
 };
 use oxabl_schema_engine::synthetic::MemoryWorld;
-use oxabl_schema_engine::{Client, MemoryShelf, Parts, Saved, World};
+use oxabl_schema_engine::{Client, MemoryShelf, Parts, PathKind, Saved, World};
 use oxabl_schema_link::AblDialer;
 
 const FAKE: &str = "OXSFAKE=";
@@ -660,6 +660,12 @@ impl World for Flaky {
     }
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         self.inner.write(path, bytes)
+    }
+    fn kind(&self, path: &Path) -> Result<PathKind, String> {
+        self.inner.kind(path)
+    }
+    fn remove(&self, path: &Path) -> Result<(), String> {
+        self.inner.remove(path)
     }
     fn connections(&self) -> Result<Vec<Connection>, String> {
         self.inner.connections()

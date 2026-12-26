@@ -46,7 +46,7 @@ You decide what an assistant may do, with the four switches **Edit**, **Database
 | Edit | Change the working copy, undo, commit, tag, restore, import and export files, write a report of the schema as one web page, and save migrations. |
 | Database | Connect, measure, read the schema of the database, simulate a migration, and apply a migration whose scripts the app wrote. It connects to a read-only connection, or to a Develop connection that you connected in the window since the app started. |
 | Rows | Read and search the rows of a connected database. It can narrow the rows with conditions, such as `Price > 5`. |
-| Programs | With **Database**: run ABL in a Develop connection, and apply a migration with scripts that the app did not write. |
+| Programs | With **Database**: run ABL in a Develop connection, and apply a migration that has scripts that the app did not write, or that adds or changes a trigger program. |
 
 ABL can do all that you can do on this computer: read and write any file, and start other programs. The rules on folders below do not bind a program. Turn on **Programs** only for an assistant that you trust as you trust yourself.
 

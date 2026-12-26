@@ -241,6 +241,29 @@ fn gone(stream: &TcpStream) -> bool {
     }
 }
 
+/// Answers the challenges of a connection and gives the request that follows them.
+fn after_challenges(
+    stream: &mut TcpStream,
+    port: u16,
+    honest: &AtomicBool,
+    challenges: &AtomicUsize,
+) -> Option<Captured> {
+    let mut proven = false;
+    loop {
+        let mut request = read_request(stream)?;
+        if !request.head.starts_with("POST /prove ") {
+            request.proven = proven;
+            return Some(request);
+        }
+        challenges.fetch_add(1, Ordering::SeqCst);
+        proven = honest.load(Ordering::SeqCst);
+        answer_challenge(stream, &request, port, proven);
+        if request.header("Connection").as_deref() == Some("close") {
+            return None;
+        }
+    }
+}
+
 impl Upstream {
     fn start(responder: Responder, gated: bool) -> Upstream {
         let listener = TcpListener::bind("127.0.0.1:0").must("a listener");
@@ -274,22 +297,10 @@ impl Upstream {
                 let (captured, active, peak, hung_up, open, (honest, challenges)) = shared.clone();
                 let responder = Arc::clone(&responder);
                 std::thread::spawn(move || {
-                    let mut proven = false;
-                    let mut request = loop {
-                        let Some(request) = read_request(&mut stream) else {
-                            return;
-                        };
-                        if !request.head.starts_with("POST /prove ") {
-                            break request;
-                        }
-                        challenges.fetch_add(1, Ordering::SeqCst);
-                        proven = honest.load(Ordering::SeqCst);
-                        answer_challenge(&mut stream, &request, port, proven);
-                        if request.header("Connection").as_deref() == Some("close") {
-                            return;
-                        }
+                    let served = after_challenges(&mut stream, port, &honest, &challenges);
+                    let Some(request) = served else {
+                        return;
                     };
-                    request.proven = proven;
                     lock(&captured).push(request.clone());
                     let now = active.fetch_add(1, Ordering::SeqCst) + 1;
                     peak.fetch_max(now, Ordering::SeqCst);
