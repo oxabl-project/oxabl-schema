@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use oxabl_schema_api::{
     Migration, MigrationScript, MigrationStep, RiskLevel, ScriptPhase, SectionKind, StepAction,
     VersionRef,
@@ -85,8 +87,13 @@ fn script_path<'f>(scripts: &'f [BundleFile], name: &'f str) -> &'f str {
         .map_or(name, |file| file.path.as_str())
 }
 
-/// The line of the README for one step.
-fn step_line(step: &MigrationStep, scripts: &[BundleFile]) -> String {
+/// The line of the README for one step. `stopped` says that the clients
+/// are stopped, and `again` that the script ran before.
+fn step_line(
+    step: &MigrationStep,
+    scripts: &[BundleFile],
+    (stopped, again): (bool, bool),
+) -> String {
     let load = |kind| format!("Load `{}` with the Data Dictionary.", section_file(kind));
     match &step.action {
         StepAction::Load { section } => match section {
@@ -96,8 +103,13 @@ fn step_line(step: &MigrationStep, scripts: &[BundleFile]) -> String {
                 lower(&load(*section))
             ),
             SectionKind::PostDeploy => load(*section),
+            SectionKind::Offline if stopped => load(*section),
             SectionKind::Offline => format!("Stop the clients. {}", load(*section)),
         },
+        StepAction::Script { name } if again => format!(
+            "Run `{}` again. It copies only the rows that changed since the first run.",
+            script_path(scripts, name)
+        ),
         StepAction::Script { name } => format!("Run `{}`.", script_path(scripts, name)),
         StepAction::ActivateIndex { table, index } => format!(
             "Build the index: `proutil <db> -C idxactivate {table}.{index}`. It runs online on a served database."
@@ -129,12 +141,27 @@ fn after_deploy(step: &MigrationStep, scripts: &[MigrationScript]) -> bool {
 fn readme(migration: &Migration, scripts: &[BundleFile]) -> String {
     let mut steps = vec!["Back up the database.".to_string()];
     let mut deployed = false;
+    let mut stopped = false;
+    let mut ran = BTreeSet::new();
     for step in &migration.steps {
-        if !deployed && after_deploy(step, &migration.scripts) {
+        let again =
+            matches!(&step.action, StepAction::Script { name } if !ran.insert(name.as_str()));
+        if !deployed && (again || after_deploy(step, &migration.scripts)) {
             steps.push("Deploy the new programs.".to_string());
             deployed = true;
         }
-        steps.push(step_line(step, scripts));
+        if again && !stopped {
+            steps.push("Stop the clients.".to_string());
+            stopped = true;
+        }
+        let offline = matches!(
+            &step.action,
+            StepAction::Load {
+                section: SectionKind::Offline
+            }
+        );
+        steps.push(step_line(step, scripts, (stopped, again)));
+        stopped |= offline;
     }
     if !deployed {
         steps.push("Deploy the new programs.".to_string());

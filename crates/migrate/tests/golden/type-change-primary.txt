@@ -12,8 +12,10 @@ From the newest version to the working copy.
 3. Run `during/01-copy-item-itemnum.p`.
 4. Run `during/02-check-item-itemnum.p`.
 5. Deploy the new programs.
-6. Stop the clients. Load `4-offline.df` with the Data Dictionary.
-7. Recompile the programs.
+6. Stop the clients.
+7. Run `during/01-copy-item-itemnum.p` again. It copies only the rows that changed since the first run.
+8. Load `4-offline.df` with the Data Dictionary.
+9. Recompile the programs.
 
 `up.df` holds every section in order. `down.df` goes back; it does not bring data back. `migration.json` lists the same steps under `steps`.
 
@@ -42,13 +44,13 @@ From the newest version to the working copy.
     {
       "name": "copy-item-itemnum",
       "phase": "during",
-      "abl": "/* Copies Item.ItemNum (integer) to Item.ItemNum-mig (character). Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iFailed AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nDISABLE TRIGGERS FOR LOAD OF Item.\n\nFOR EACH bRead NO-LOCK:\n  CREATE ttBatch.\n  ttBatch.rRow = ROWID(bRead).\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      ASSIGN bWrite.ItemNum-mig = STRING(bWrite.ItemNum) NO-ERROR.\n      IF ERROR-STATUS:ERROR THEN\n        iFailed = iFailed + 1.\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\n  MESSAGE \"Rows done:\" iDone.\nEND PROCEDURE.\n",
+      "abl": "/* Copies Item.ItemNum (integer) to Item.ItemNum-mig (character). Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iFound AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\nDEFINE VARIABLE lChange AS LOGICAL NO-UNDO.\nDEFINE VARIABLE rRow AS ROWID NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nDISABLE TRIGGERS FOR DUMP OF Item.\nDISABLE TRIGGERS FOR LOAD OF Item.\n\nDEFINE VARIABLE vNew AS CHARACTER NO-UNDO.\n\nFOR EACH bRead NO-LOCK:\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 10000 = 0 THEN\n    MESSAGE \"Rows read:\" iSeen.\n  rRow = ROWID(bRead).\n  lChange = NO.\n  vNew = ?.\n  ASSIGN vNew = STRING(bRead.ItemNum) NO-ERROR.\n  IF (ERROR-STATUS:ERROR OR vNew = ?) AND bRead.ItemNum <> ? THEN DO:\n    MESSAGE \"Does not convert:\" \"Item.ItemNum\" STRING(bRead.ItemNum) \"in the row\" STRING(rRow).\n    RETURN ERROR \"A value does not convert.\".\n  END.\n  IF NOT COMPARE(vNew, \"EQ\", bRead.ItemNum-mig, \"RAW\") THEN\n    lChange = YES.\n  IF NOT lChange THEN\n    NEXT.\n  CREATE ttBatch.\n  ttBatch.rRow = rRow.\n  iFound = iFound + 1.\n  IF iFound MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iSeen \"rows read,\" iDone \"rows written.\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      rRow = ttBatch.rRow.\n      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      vNew = ?.\n      ASSIGN vNew = STRING(bWrite.ItemNum) NO-ERROR.\n      IF (ERROR-STATUS:ERROR OR vNew = ?) AND bWrite.ItemNum <> ? THEN DO:\n        MESSAGE \"Does not convert:\" \"Item.ItemNum\" STRING(bWrite.ItemNum) \"in the row\" STRING(rRow).\n        RETURN ERROR \"A value does not convert.\".\n      END.\n      ASSIGN bWrite.ItemNum-mig = vNew.\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\nEND PROCEDURE.\n",
       "generated": true
     },
     {
       "name": "check-item-itemnum",
       "phase": "during",
-      "abl": "/* Lists the rows of Item that the unique index ItemNum would refuse. Changes nothing. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE VARIABLE iFound AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\nDEFINE VARIABLE cText AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cKey AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.\n\nFOR EACH Item NO-LOCK BY CAPS(Item.ItemNum-mig):\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows read:\" iRows.\n  IF Item.ItemNum-mig = ? THEN\n    NEXT.\n  cText = cLast.\n  cKey = CAPS(Item.ItemNum-mig).\n  cLast = cKey.\n  IF COMPARE(cKey, \"=\", cText, \"CASE-SENSITIVE\") THEN DO:\n    iFound = iFound + 1.\n    IF iFound <= 1000 THEN\n      MESSAGE \"Duplicate:\" cKey STRING(ROWID(Item)).\n  END.\nEND.\nMESSAGE \"Done:\" iRows \"rows read,\" iFound \"duplicates.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "abl": "/* Lists the rows of Item that the unique index ItemNum would refuse. Changes nothing. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE VARIABLE iFound AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\nDEFINE VARIABLE cText AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cKey AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.\n\nDISABLE TRIGGERS FOR DUMP OF Item.\n\nFOR EACH Item NO-LOCK BY CAPS(Item.ItemNum-mig):\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows read:\" iRows.\n  IF Item.ItemNum-mig = ? THEN\n    NEXT.\n  cText = cLast.\n  cKey = CAPS(Item.ItemNum-mig).\n  cLast = cKey.\n  IF COMPARE(cKey, \"=\", cText, \"CASE-SENSITIVE\") THEN DO:\n    iFound = iFound + 1.\n    IF iFound <= 1000 THEN\n      MESSAGE \"Duplicate:\" cKey STRING(ROWID(Item)).\n  END.\nEND.\nMESSAGE \"Done:\" iRows \"rows read,\" iFound \"duplicates.\".\nIF iFound > 0 THEN RETURN ERROR.\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
       "generated": true
     }
   ],
@@ -87,6 +89,13 @@ From the newest version to the working copy.
       "action": {
         "action": "script",
         "name": "check-item-itemnum"
+      }
+    },
+    {
+      "name": "Run copy-item-itemnum again",
+      "action": {
+        "action": "script",
+        "name": "copy-item-itemnum"
       }
     },
     {
@@ -188,41 +197,67 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
+DEFINE VARIABLE vNew AS CHARACTER NO-UNDO.
+
 FOR EACH bRead NO-LOCK:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  lChange = NO.
+  vNew = ?.
+  ASSIGN vNew = STRING(bRead.ItemNum) NO-ERROR.
+  IF (ERROR-STATUS:ERROR OR vNew = ?) AND bRead.ItemNum <> ? THEN DO:
+    MESSAGE "Does not convert:" "Item.ItemNum" STRING(bRead.ItemNum) "in the row" STRING(rRow).
+    RETURN ERROR "A value does not convert.".
+  END.
+  IF NOT COMPARE(vNew, "EQ", bRead.ItemNum-mig, "RAW") THEN
+    lChange = YES.
+  IF NOT lChange THEN
+    NEXT.
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
-      ASSIGN bWrite.ItemNum-mig = STRING(bWrite.ItemNum) NO-ERROR.
-      IF ERROR-STATUS:ERROR THEN
-        iFailed = iFailed + 1.
+      vNew = ?.
+      ASSIGN vNew = STRING(bWrite.ItemNum) NO-ERROR.
+      IF (ERROR-STATUS:ERROR OR vNew = ?) AND bWrite.ItemNum <> ? THEN DO:
+        MESSAGE "Does not convert:" "Item.ItemNum" STRING(bWrite.ItemNum) "in the row" STRING(rRow).
+        RETURN ERROR "A value does not convert.".
+      END.
+      ASSIGN bWrite.ItemNum-mig = vNew.
       iDone = iDone + 1.
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 === during/02-check-item-itemnum.p ===
@@ -244,6 +279,8 @@ DEFINE VARIABLE cText AS CHARACTER NO-UNDO.
 DEFINE VARIABLE cKey AS CHARACTER NO-UNDO.
 DEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
+
 FOR EACH Item NO-LOCK BY CAPS(Item.ItemNum-mig):
   iRows = iRows + 1.
   IF iRows MODULO 10000 = 0 THEN
@@ -260,6 +297,9 @@ FOR EACH Item NO-LOCK BY CAPS(Item.ItemNum-mig):
   END.
 END.
 MESSAGE "Done:" iRows "rows read," iFound "duplicates.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+IF iFound > 0 THEN RETURN ERROR.
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 

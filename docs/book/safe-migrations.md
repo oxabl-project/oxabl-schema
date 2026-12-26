@@ -27,9 +27,9 @@ Read the blockers first: the plan cannot run while it has one. Then read the ris
 The app writes an ABL script for each change that moves or checks data. Read each one, and change it where your data needs it.
 
 - **A new mandatory field** gets its value on the rows that are there, before the field becomes mandatory.
-- **A changed data type or extent** copies the data to a new field, then the old field goes and the new one takes its name.
-- **A new unique index** has a script that lists the duplicates. Fix them before the index loads.
-- **A narrower format or width** has a script that lists the values that do not fit.
+- **A changed data type or extent** copies the data to a new field, then the old field goes and the new one takes its name. The copy runs again after the clients stop, so that no write in between is lost. A value that does not convert stops it before anything is dropped. A copy that keeps less than the old field holds is **Data loss**: run the export first.
+- **A new unique index** has a script that lists the duplicates and fails when it finds one. Fix them before the index loads.
+- **A narrower format or width** has a script that lists the values that do not fit and fails when it finds one.
 - **A dropped field or table** has an optional script that exports its data first.
 
 A script reads without locks, writes in small transactions, prints its progress and can run again after a stop. It uses one format for numbers and dates, whatever the formats of the session.

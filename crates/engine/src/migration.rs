@@ -1,16 +1,17 @@
 use std::sync::Arc;
 
-use oxabl_schema::{SchemaType, Table};
 use oxabl_schema_api::{
     ASK_RUN_SCRIPTS, Access, AppliedMigration, Event, Failure, FailureKind, Migration,
     MigrationScript, RenameHint, Reply, ScriptPhase, SimulationStep, VersionId, VersionRef,
 };
 use oxabl_schema_image::Image;
+use oxabl_schema_link::is_object_name;
 use oxabl_schema_migrate::{Side, plan};
 use oxabl_schema_store::StoredMigration;
 
 use crate::catalog::Parsed;
 use crate::connections::{by_connection, world};
+use crate::rows;
 use crate::schema::{Answer, Miss, SchemaSide, storage};
 use crate::{DatabaseJob, Leg, Record, Run, StoreHandle, lock};
 
@@ -77,9 +78,14 @@ impl SchemaSide {
         Ok(Reply::Migration(Box::new(migration)))
     }
 
+    /// The renames and scripts that a project kept with `version`. A script
+    /// that it kept as generated is the text of the app of its time, so the
+    /// plan writes it again.
     fn stored(&mut self, version: VersionId) -> Result<StoredMigration, Failure> {
         let stored = self.work()?.store().migration(version).map_err(storage)?;
-        Ok(stored.unwrap_or_default())
+        let mut stored = stored.unwrap_or_default();
+        stored.scripts.retain(|script| !script.generated);
+        Ok(stored)
     }
 
     /// The version before `version`, or the empty schema for the first one.
@@ -282,7 +288,7 @@ impl SchemaSide {
                 return Err(Miss::Failure(failure.with_consent(digest)));
             }
         }
-        let rows = self.rows_script(&legs[0].from, &legs[legs.len() - 1].to);
+        let rows = self.rows_script(&legs);
         let run = Box::new(Run {
             version,
             legs,
@@ -470,7 +476,9 @@ impl SchemaSide {
     }
 
     /// An ABL program that makes a few rows in each table that changes.
-    fn rows_script(&mut self, from: &Image, to: &Image) -> String {
+    fn rows_script(&mut self, legs: &[Leg]) -> String {
+        let (from, to) = (&legs[0].from, &legs[legs.len() - 1].to);
+        let wanted = rows::wanted(legs);
         let mut head = String::from("DEFINE VARIABLE i AS INTEGER NO-UNDO.\n");
         let mut body = String::from("DO TRANSACTION:\n");
         let keys = from.changed_keys(to);
@@ -482,11 +490,14 @@ impl SchemaSide {
         let objects: Vec<_> = tables.cloned().collect();
         for object in objects {
             if let Some(Parsed::Table(table)) = self.caches.catalog.table(&object).as_deref() {
+                if !is_object_name(&table.display_name) {
+                    continue;
+                }
                 head.push_str(&format!(
                     "DISABLE TRIGGERS FOR LOAD OF {}.\n",
                     table.display_name
                 ));
-                write_rows(&mut body, table);
+                rows::write_rows(&mut body, table, &wanted);
             }
         }
         body.push_str("END.\n");
@@ -509,28 +520,4 @@ fn scripts_digest(scripts: &[MigrationScript]) -> String {
         }
     }
     crate::apply::digest_text(&oxabl_schema_image::Digest::of(&bytes))
-}
-
-fn write_rows(abl: &mut String, table: &Table) {
-    let name = &table.display_name;
-    let mut assigns = String::new();
-    for field in table.fields.iter().filter(|field| field.extent.is_none()) {
-        let value = match field.data_type {
-            SchemaType::Character | SchemaType::Longchar => "\"r\" + STRING(i)",
-            SchemaType::Integer | SchemaType::Int64 | SchemaType::Decimal => "i",
-            SchemaType::Logical => "(i MODULO 2 = 0)",
-            SchemaType::Date => "TODAY + i",
-            SchemaType::Datetime => "NOW",
-            SchemaType::DatetimeTz => "NOW",
-            _ => continue,
-        };
-        assigns.push_str(&format!("\n      {name}.{} = {value}", field.display_name));
-    }
-    abl.push_str(&format!(
-        "  DO i = 1 TO {SIMULATED_ROWS}:\n    CREATE {name}\n      .\n"
-    ));
-    if !assigns.is_empty() {
-        abl.push_str(&format!("    ASSIGN{assigns}.\n"));
-    }
-    abl.push_str("  END.\n");
 }

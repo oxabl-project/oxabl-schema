@@ -1,9 +1,12 @@
 use oxabl_schema::{
-    AttrChange, AttrClass, FieldDiff, IndexDiff, ObjectChange, SchemaDiff, SequenceDiff, TableDiff,
+    AttrChange, AttrClass, Field, FieldDiff, IndexDiff, ObjectChange, SchemaDiff, SequenceDiff,
+    TableDiff,
 };
 use oxabl_schema_api::RiskLevel::{Caution, DataLoss, Safe};
 use oxabl_schema_api::{ObjectKind, ObjectName, Risk, RiskLevel};
 
+use crate::abl::TextForm;
+use crate::copy;
 use crate::names::fold;
 use crate::storage;
 use crate::table::{FieldWay, TablePlan};
@@ -43,6 +46,7 @@ pub(crate) enum Code {
     Unique,
     Decimals,
     Range,
+    Lossy,
 }
 
 /// What can go wrong with one kind of change of a migration.
@@ -276,6 +280,13 @@ pub const RISKS: &[RiskRule] = &[
         false,
         "The range of a sequence gets narrower, or its cycling changes. The next value can fail or repeat.",
     ),
+    rule(
+        "MG032",
+        DataLoss,
+        false,
+        true,
+        "A copy to the new field keeps less than the old field holds: elements, decimal places or time. A script exports the old values first.",
+    ),
 ];
 
 pub(crate) fn risk(code: Code, object: ObjectName, title: impl Into<String>) -> Risk {
@@ -431,7 +442,7 @@ fn guarded_risks<'c>(
         let (old, new) = (number(&change.old), number(&change.new));
         let found = match change.keyword.as_str() {
             "DECIMALS" => {
-                let lower = new.unwrap_or(DECIMALS_DEFAULT) < old.unwrap_or(DECIMALS_DEFAULT);
+                let lower = new.unwrap_or(0) < old.unwrap_or(0);
                 lower.then_some((
                     Code::Decimals,
                     "Fewer decimal places. Values are rounded the next time they are written.",
@@ -471,9 +482,6 @@ fn guarded_risks<'c>(
     }
     covered
 }
-
-/// The places that a decimal field has when its `.df` gives none.
-const DECIMALS_DEFAULT: i64 = 10;
 
 fn number(value: &Option<String>) -> Option<i64> {
     value
@@ -559,14 +567,7 @@ fn shape_risk(
     staged: bool,
 ) {
     let (from, to) = (pair.from, pair.to);
-    let shape = |field: &oxabl_schema::Field| {
-        let name = crate::names::type_name(&field.data_type);
-        match field.extent.filter(|e| *e > 0) {
-            Some(extent) => format!("{name} extent {extent}"),
-            None => name.to_string(),
-        }
-    };
-    let change = format!("{} to {}", shape(from), shape(to));
+    let change = format!("{} to {}", copy::shape(from), copy::shape(to));
     match &pair.way {
         FieldWay::Int64 if staged => out.push(risk(
             Code::Int64,
@@ -578,15 +579,7 @@ fn shape_risk(
             out.push(risk(Code::LoseData, object.clone(), title));
         }
         FieldWay::Staged { temp, .. } if staged => {
-            let code = if from.data_type == to.data_type {
-                Code::CopyExtent
-            } else {
-                Code::CopyType
-            };
-            let title = format!(
-                "{change}. The data moves through the new field {temp}; run the copy script between the steps."
-            );
-            out.push(risk(code, object.clone(), title));
+            out.push(copy_risk(object, (from, to), (&change, temp)));
         }
         FieldWay::Staged { .. } | FieldWay::Late if crate::convert::needs_new_field(from, to) => {
             let title = format!("{change}. The field is dropped and added, and its data is lost.");
@@ -594,6 +587,37 @@ fn shape_risk(
         }
         _ => {}
     }
+}
+
+/// The risk of a copy to a new field: data loss when the new field keeps less.
+fn copy_risk(
+    object: &ObjectName,
+    (from, to): (&Field, &Field),
+    (change, temp): (&str, &str),
+) -> Risk {
+    let moves = format!(
+        "The data moves through the new field {temp}; run the copy script between the steps."
+    );
+    if let Some(lost) = copy::lost(from, to) {
+        let title =
+            format!("{change}. The new field loses {lost}. Run the export script first. {moves}");
+        return risk(Code::Lossy, object.clone(), title);
+    }
+    let code = if from.data_type == to.data_type {
+        Code::CopyExtent
+    } else {
+        Code::CopyType
+    };
+    let form = match copy::text_form(from, to) {
+        Some(TextForm::Numbers) => {
+            " The script reads numbers as 1,234.5, with a line at its top to change that, and stops at a number that it would change, such as 1.5 for an integer."
+        }
+        Some(TextForm::Dates) => {
+            " The script reads dates as month, day, year, with a line at its top to change that, and stops at a date with a time."
+        }
+        None => "",
+    };
+    risk(code, object.clone(), format!("{change}. {moves}{form}"))
 }
 
 fn narrower(changes: &[AttrChange]) -> bool {

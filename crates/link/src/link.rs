@@ -52,6 +52,8 @@ fn filter_words(filters: &[RowFilter]) -> Vec<String> {
 }
 
 const SHORT: Duration = Duration::from_secs(60);
+/// How long a cancelled page has to finish before the runtime is ended.
+const PAGE_GRACE: Duration = Duration::from_secs(2);
 const LONG: Duration = Duration::from_secs(1_800);
 /// The wait of a step that changes the database, such as an index build:
 /// it goes on as long as the runtime lives. A person stops it.
@@ -174,13 +176,18 @@ impl AblLink {
                 .clone();
             let line = frame::line("SCRATCH", &[&launch.scratch_root, &name]);
             session
-                .request(&[line], start_wait, REPLY_BYTES_MAX, cancel)
+                .request(
+                    &[line],
+                    (start_wait, Duration::ZERO),
+                    REPLY_BYTES_MAX,
+                    cancel,
+                )
                 .map_err(started)?;
         }
         let facts_wait = SHORT.min(self.wait);
         let facts = session.request(
             &[frame::line("FACTS", &[])],
-            facts_wait,
+            (facts_wait, Duration::ZERO),
             REPLY_BYTES_MAX,
             cancel,
         );
@@ -200,6 +207,27 @@ impl AblLink {
         bytes_max: usize,
         cancel: &Cancel,
     ) -> Result<Reply, LinkError> {
+        self.ask_for(lines, (timeout, Duration::ZERO), bytes_max, cancel)
+    }
+
+    /// A request for a page, whose reply a cancel lets finish when that is
+    /// quick, so that the runtime stays and logs out when the app does.
+    fn ask_page(
+        &mut self,
+        lines: &[Vec<u8>],
+        timeout: Duration,
+        cancel: &Cancel,
+    ) -> Result<Reply, LinkError> {
+        self.ask_for(lines, (timeout, PAGE_GRACE), REPLY_BYTES_MAX, cancel)
+    }
+
+    fn ask_for(
+        &mut self,
+        lines: &[Vec<u8>],
+        (timeout, grace): (Duration, Duration),
+        bytes_max: usize,
+        cancel: &Cancel,
+    ) -> Result<Reply, LinkError> {
         if cancel.is_cancelled() {
             return Err(LinkError::Cancelled);
         }
@@ -212,9 +240,10 @@ impl AblLink {
         let Some(session) = self.session.as_mut() else {
             return Err(LinkError::Lost("The connection has ended.".into()));
         };
-        let result = session.request(lines, timeout.min(self.wait), bytes_max, cancel);
+        let result = session.request(lines, (timeout.min(self.wait), grace), bytes_max, cancel);
+        let ended = session.is_ended();
         match &result {
-            Err(LinkError::Cancelled | LinkError::Slow(_)) => {
+            Err(LinkError::Cancelled | LinkError::Slow(_)) if ended => {
                 self.session = None;
                 self.restartable = !self.scratch;
             }
@@ -303,7 +332,7 @@ impl Link for AblLink {
         let filters = filter_words(&query.filters);
         words.extend(filters.iter().map(String::as_str));
         let line = frame::line("ROWS", &words);
-        let reply = self.ask(&[line], SHORT, REPLY_BYTES_MAX, cancel)?;
+        let reply = self.ask_page(&[line], SHORT, cancel)?;
         let mut page = reply::rows(&reply);
         page.elapsed_ms = elapsed_ms(start);
         Ok(page)
@@ -323,19 +352,14 @@ impl Link for AblLink {
                 &time_ms,
             ],
         );
-        let reply = self.ask(&[line], SHORT + SEARCH_TIME, REPLY_BYTES_MAX, cancel)?;
+        let reply = self.ask_page(&[line], SHORT + SEARCH_TIME, cancel)?;
         let mut result = reply::search(&reply);
         result.elapsed_ms = elapsed_ms(start);
         Ok(result)
     }
 
     fn measure(&mut self, cancel: &Cancel) -> Result<Telemetry, LinkError> {
-        let reply = self.ask(
-            &[frame::line("MEASURE", &[])],
-            SHORT,
-            REPLY_BYTES_MAX,
-            cancel,
-        )?;
+        let reply = self.ask_page(&[frame::line("MEASURE", &[])], SHORT, cancel)?;
         let taken_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| {

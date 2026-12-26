@@ -36,7 +36,7 @@ From the newest version to the working copy.
     {
       "name": "check-item-name",
       "phase": "during",
-      "abl": "/* Lists the rows of Item that the unique index Name would refuse. Changes nothing. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE VARIABLE iFound AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\nDEFINE VARIABLE cText AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cKey AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.\n\nFOR EACH Item NO-LOCK BY CAPS(Item.Name):\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows read:\" iRows.\n  IF Item.Name = ? THEN\n    NEXT.\n  cText = cLast.\n  cKey = CAPS(Item.Name).\n  cLast = cKey.\n  IF COMPARE(cKey, \"=\", cText, \"CASE-SENSITIVE\") THEN DO:\n    iFound = iFound + 1.\n    IF iFound <= 1000 THEN\n      MESSAGE \"Duplicate:\" cKey STRING(ROWID(Item)).\n  END.\nEND.\nMESSAGE \"Done:\" iRows \"rows read,\" iFound \"duplicates.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "abl": "/* Lists the rows of Item that the unique index Name would refuse. Changes nothing. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE VARIABLE iFound AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\nDEFINE VARIABLE cText AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cKey AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.\n\nDISABLE TRIGGERS FOR DUMP OF Item.\n\nFOR EACH Item NO-LOCK BY CAPS(Item.Name):\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows read:\" iRows.\n  IF Item.Name = ? THEN\n    NEXT.\n  cText = cLast.\n  cKey = CAPS(Item.Name).\n  cLast = cKey.\n  IF COMPARE(cKey, \"=\", cText, \"CASE-SENSITIVE\") THEN DO:\n    iFound = iFound + 1.\n    IF iFound <= 1000 THEN\n      MESSAGE \"Duplicate:\" cKey STRING(ROWID(Item)).\n  END.\nEND.\nMESSAGE \"Done:\" iRows \"rows read,\" iFound \"duplicates.\".\nIF iFound > 0 THEN RETURN ERROR.\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
       "generated": true
     }
   ],
@@ -127,6 +127,8 @@ DEFINE VARIABLE cText AS CHARACTER NO-UNDO.
 DEFINE VARIABLE cKey AS CHARACTER NO-UNDO.
 DEFINE VARIABLE cLast AS CHARACTER NO-UNDO INITIAL ?.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
+
 FOR EACH Item NO-LOCK BY CAPS(Item.Name):
   iRows = iRows + 1.
   IF iRows MODULO 10000 = 0 THEN
@@ -143,6 +145,9 @@ FOR EACH Item NO-LOCK BY CAPS(Item.Name):
   END.
 END.
 MESSAGE "Done:" iRows "rows read," iFound "duplicates.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+IF iFound > 0 THEN RETURN ERROR.
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 

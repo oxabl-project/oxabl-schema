@@ -387,3 +387,45 @@ fn the_rows_of_a_dropped_table_stay_in_a_folder_of_the_person() {
     place.shell(&format!("rm -r '{run}'"));
     place.stop();
 }
+
+/// A field of text becomes a number: the test rows hold numbers, so the copy runs on them, and
+/// its step says how many rows it read and wrote.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_simulation_of_text_that_becomes_a_number_copies_its_test_rows() {
+    let mut place = place();
+    place.folder = format!("{}-text", place.folder);
+    let client = shop_on_openedge(&place, SCHEMA.to_string());
+    let edit = Command::Edit {
+        edits: vec![Edit::SetType {
+            object: ObjectName {
+                kind: ObjectKind::Field,
+                table: Some("Item".into()),
+                name: "Name".into(),
+            },
+            data_type: "integer".into(),
+        }],
+    };
+    call(&client, edit);
+    let Reply::Committed(version) = call(
+        &client,
+        Command::Commit {
+            message: "A number for a name".into(),
+            tag: None,
+        },
+    ) else {
+        panic!("a version")
+    };
+    let simulated = simulate_agreed(&client, version);
+    drop(client);
+    place.stop();
+    assert!(simulated.passed, "{simulated:?}");
+    let copy = simulated
+        .steps
+        .iter()
+        .find(|step| step.name.starts_with("Run copy-item-name"));
+    let said = copy
+        .and_then(|step| step.message.clone())
+        .unwrap_or_default();
+    assert!(said.contains("rows written."), "{simulated:?}");
+}

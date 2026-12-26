@@ -104,27 +104,53 @@ impl Session {
         Ok(())
     }
 
+    /// Whether the runtime has ended.
+    pub fn is_ended(&self) -> bool {
+        self.child.is_ended()
+    }
+
     /// Sends a request and reads its reply up to `OK`. The request fails
-    /// when no line comes for `timeout`.
+    /// when no line comes for `timeout`. After a cancel the runtime gets `grace` to
+    /// finish the reply, which is dropped, and goes on; with no grace, or when the grace
+    /// is over, it is ended.
     pub fn request(
         &mut self,
         lines: &[Vec<u8>],
-        timeout: Duration,
+        (timeout, grace): (Duration, Duration),
         bytes_max: usize,
         cancel: &Cancel,
     ) -> Result<Reply, LinkError> {
         let mut deadline = Instant::now() + timeout;
         if cancel.is_cancelled() {
-            self.child.end();
             return Err(LinkError::Cancelled);
         }
         self.child.send(&lines.concat())?;
         let mut frames = Vec::new();
         let mut bytes = 0usize;
+        let mut dropped = None;
+        let never = Cancel::default();
         loop {
-            let frame = self.child.next(deadline, cancel)?;
-            deadline = Instant::now() + timeout;
+            let frame = match dropped {
+                None => self.child.next_kept(deadline, cancel),
+                Some(until) => self.child.next_kept(until, &never),
+            };
+            let frame = match frame {
+                Err(LinkError::Cancelled) if !grace.is_zero() => {
+                    dropped = Some(Instant::now() + grace);
+                    continue;
+                }
+                Err(LinkError::Cancelled) => {
+                    self.child.end();
+                    return Err(LinkError::Cancelled);
+                }
+                Err(LinkError::Slow(_)) if dropped.is_some() => return Err(LinkError::Cancelled),
+                other => other?,
+            };
+            if dropped.is_none() {
+                deadline = Instant::now() + timeout;
+            }
             match frame.kind.as_str() {
+                "OK" if dropped.is_some() => return Err(LinkError::Cancelled),
                 "OK" => return Ok(Reply { frames, end: frame }),
                 "REFUSED" => return Err(LinkError::Refused(frame.field(0).to_string())),
                 "ERROR" => {

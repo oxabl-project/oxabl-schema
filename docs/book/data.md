@@ -25,7 +25,7 @@ Choose **Filter the rows** to keep only the rows that match. Each condition has 
 
 `Ctrl+Shift+F` adds a condition from the cell under the cursor: the field equals its value.
 
-Type values as the grid shows them, such as `2024-03-01`, `1.50` or `yes`. When no index answers the filter, the app reads the rows one by one and says so at the bottom of the grid.
+Type values as the grid shows them, such as `2024-03-01`, `1.50` or `yes`. When an index leads with the field of a condition, it answers that condition. The app reads the rows one by one for every condition that no index answers, and says so at the bottom of the grid. It stops after 100,000 rows or 10 seconds, and the page says **Partial**; **Next** goes on.
 
 ### Save a filter
 

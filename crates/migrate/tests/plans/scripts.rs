@@ -264,3 +264,119 @@ fn the_new_programs_go_out_ahead_of_a_script_that_runs_after_the_load() {
     assert!(at("first.p") < at("Deploy the new programs."), "{readme}");
     assert!(at("Deploy the new programs.") < at("last.p"), "{readme}");
 }
+
+/// The clients write the old field until they stop, so the copy runs again once they have.
+#[test]
+fn a_copy_runs_again_as_the_first_step_after_the_clients_stop() {
+    let build = |kind: &str| [table("T", ""), field("T", "f", kind, 10, "")].concat();
+    let migration = planned(&build(CHARACTER), &build(INTEGER), &[]);
+    let names: Vec<&str> = migration.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Load the pre-deploy section",
+            "Run copy-t-f",
+            "Run copy-t-f again",
+            "Load the offline section"
+        ]
+    );
+    let files = bundle(&migration);
+    let readme = &files[0].text;
+    let at = |text: &str| {
+        readme
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {readme}"))
+    };
+    assert!(at("Run `during/01-copy-t-f.p`.") < at("Deploy the new programs."));
+    assert!(at("Deploy the new programs.") < at("Stop the clients."));
+    assert!(at("Stop the clients.") < at("Run `during/01-copy-t-f.p` again."));
+    assert!(at("again.") < at("Load `4-offline.df`"));
+    assert_eq!(readme.matches("Stop the clients.").count(), 1, "{readme}");
+}
+
+#[test]
+fn a_plan_with_no_copy_has_no_second_run() {
+    let build = |extra: &str| [table("T", ""), field("T", "f", CHARACTER, 10, extra)].concat();
+    let migration = planned(&build(""), &build("  MANDATORY\n"), &[]);
+    assert!(migration.steps.iter().all(|s| !s.name.ends_with(" again")));
+    let readme = &bundle(&migration)[0].text;
+    assert!(!readme.contains("again"), "{readme}");
+}
+
+/// The copy of a changed field is written for every name of both sides, so a
+/// name that OpenEdge refuses on the old side of a rename reaches no script.
+#[test]
+fn a_bad_name_on_the_old_side_of_a_renamed_table_is_a_blocker_and_in_no_script() {
+    let bad = "ItemNum. MESSAGE 'injected'. MESSAGE 1";
+    let from = [
+        table("Item", ""),
+        field("Item", "Key", INTEGER, 10, ""),
+        field("Item", bad, CHARACTER, 20, ""),
+    ]
+    .concat();
+    let to = [table("Thing", ""), field("Thing", "Key", INTEGER, 10, "")].concat();
+    let hint = rename(ObjectKind::Table, None, "Item", "Thing");
+    let migration = plan_of(&load(&from), &load(&to), &[hint]);
+    assert!(
+        migration.blockers.iter().any(|b| b.contains("injected")),
+        "{:?}",
+        migration.blockers
+    );
+    for script in &migration.scripts {
+        assert!(!script.abl.contains("injected"), "{}", script.abl);
+    }
+}
+
+#[test]
+fn a_bad_name_on_the_old_side_of_a_renamed_sequence_or_field_is_a_blocker() {
+    let bad = "S. QUIT";
+    let seq = |name: &str| format!("ADD SEQUENCE \"{name}\"\n  INITIAL 1\n  INCREMENT 1\n\n");
+    let hint = rename(ObjectKind::Sequence, None, bad, "s");
+    let migration = plan_of(&load(&seq(bad)), &load(&seq("s")), &[hint]);
+    assert!(
+        migration.blockers.iter().any(|b| b.contains("QUIT")),
+        "{:?}",
+        migration.blockers
+    );
+    let from = [table("T", ""), field("T", bad, CHARACTER, 10, "")].concat();
+    let to = [table("T", ""), field("T", "f", CHARACTER, 10, "")].concat();
+    let hint = renamed(ObjectKind::Field, bad, "f");
+    let migration = plan_of(&load(&from), &load(&to), &[hint]);
+    assert!(
+        migration.blockers.iter().any(|b| b.contains("QUIT")),
+        "{:?}",
+        migration.blockers
+    );
+}
+
+/// A script reads the rows of one tenant, so a table with tenants gets no script.
+#[test]
+fn a_table_with_tenants_blocks_a_plan_that_needs_a_script_on_it() {
+    let build = |kind: &str, tenants: &str| {
+        let head = format!("ADD TABLE \"T\"\n  AREA \"Data\"\n{tenants}\n");
+        [head, field("T", "f", kind, 10, "")].concat()
+    };
+    let tenants = "  MULTITENANT yes\n";
+    let blocked = plan_of(
+        &load(&build(CHARACTER, tenants)),
+        &load(&build(INTEGER, tenants)),
+        &[],
+    );
+    assert!(
+        blocked.blockers.iter().any(|b| b.contains("tenants")),
+        "{:?}",
+        blocked.blockers
+    );
+    let free = plan_of(
+        &load(&build(CHARACTER, "")),
+        &load(&build(INTEGER, "")),
+        &[],
+    );
+    assert!(free.blockers.is_empty(), "{:?}", free.blockers);
+    let plain = plan_of(
+        &load(&build(CHARACTER, tenants)),
+        &load(&build(CHARACTER, tenants)),
+        &[],
+    );
+    assert!(plain.blockers.is_empty(), "{:?}", plain.blockers);
+}

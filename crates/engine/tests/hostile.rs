@@ -14,8 +14,9 @@ use std::sync::{Arc, Mutex};
 use common::Must;
 use oxabl_schema_api::{
     Access, AttributeEdit, Command, Connection, ConnectionState, DatabaseFacts, Edit, Failure,
-    FailureKind, MigrationScript, ObjectKind, ObjectName, PageDirection, Reply, RowPage, RowQuery,
-    ScriptPhase, ScriptRun, SearchQuery, SearchResult, Simulation, Telemetry, VersionId,
+    FailureKind, MigrationScript, ObjectKind, ObjectName, PageDirection, RenameHint, Reply,
+    RowPage, RowQuery, ScriptPhase, ScriptRun, SearchQuery, SearchResult, Simulation, Telemetry,
+    VersionId,
 };
 use oxabl_schema_engine::synthetic::MemoryWorld;
 use oxabl_schema_engine::{Client, MemoryShelf, Parts, PathKind, World};
@@ -876,6 +877,8 @@ struct Areas {
 struct Spy {
     ran: Mutex<Vec<String>>,
     fail: Mutex<u32>,
+    /// What each script prints.
+    says: Mutex<String>,
 }
 
 struct AreasDialer {
@@ -951,7 +954,7 @@ impl Link for Areas {
         *fail = fail.saturating_sub(1);
         Ok(ScriptRun {
             passed,
-            output: String::new(),
+            output: self.spy.says.lock().must().clone(),
             elapsed_ms: 0,
         })
     }
@@ -1298,4 +1301,157 @@ fn two_versions_that_export_the_same_file_write_to_two_folders() {
         "{}",
         folder(exports[1])
     );
+}
+
+/// Makes `Note` of `Item` mandatory, so that a script fills the rows that are there.
+fn mandatory_note(client: &Client) -> VersionId {
+    let edit = Command::Edit {
+        edits: vec![Edit::Set {
+            object: ObjectName {
+                kind: ObjectKind::Field,
+                table: Some("Item".into()),
+                name: "Note".into(),
+            },
+            attribute: AttributeEdit {
+                keyword: "MANDATORY".into(),
+                value: None,
+            },
+        }],
+    };
+    call(client, edit);
+    commit(client, "Note is needed")
+}
+
+fn steps_with_message(simulation: &Simulation) -> Vec<(String, Option<String>)> {
+    let steps = simulation.steps.iter();
+    steps
+        .map(|step| (step.name.clone(), step.message.clone()))
+        .collect()
+}
+
+/// What a script printed is in its step, whether the step passed or not.
+#[test]
+fn what_a_script_prints_is_in_its_step_of_an_apply_and_of_a_simulation() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let said = |steps: &[(String, Option<String>)]| {
+        steps
+            .iter()
+            .filter(|(name, _)| name.starts_with("Run fill-"))
+            .map(|(_, message)| message.clone().unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    let spy_with_output = || {
+        let spy = Arc::new(Spy::default());
+        *spy.says.lock().must() = "Done: 4 rows read, 4 rows written.".to_string();
+        spy
+    };
+    let client = areas_spied(
+        &shop,
+        false,
+        spy_with_output(),
+        Box::new(MemoryWorld::new()),
+    );
+    let version = mandatory_note(&client);
+    let Reply::Simulation(simulated) = call(&client, simulate(version, true)) else {
+        panic!("a simulation")
+    };
+    assert!(simulated.passed, "{simulated:?}");
+    let simulated = said(&steps_with_message(&simulated));
+    assert_eq!(simulated, ["Done: 4 rows read, 4 rows written."]);
+    let client = areas_spied(
+        &shop,
+        false,
+        spy_with_output(),
+        Box::new(MemoryWorld::new()),
+    );
+    let version = mandatory_note(&client);
+    let ended = applied(&client, version, None);
+    assert!(ended.passed, "{ended:?}");
+    let ended = said(&steps_with_message(&ended));
+    assert_eq!(ended, ["Done: 4 rows read, 4 rows written."]);
+}
+
+/// Test rows of a field that becomes a number hold numbers, so that the copy can run on them.
+#[test]
+fn test_rows_hold_values_that_the_new_type_of_a_field_reads() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let spy = Arc::new(Spy::default());
+    let client = areas_spied(&shop, false, Arc::clone(&spy), Box::new(MemoryWorld::new()));
+    let edit = Command::Edit {
+        edits: vec![Edit::SetType {
+            object: ObjectName {
+                kind: ObjectKind::Field,
+                table: Some("Item".into()),
+                name: "Name".into(),
+            },
+            data_type: "integer".into(),
+        }],
+    };
+    call(&client, edit);
+    let version = commit(&client, "A number for a name");
+    let Reply::Simulation(simulated) = call(&client, simulate(version, true)) else {
+        panic!("a simulation")
+    };
+    assert!(simulated.passed, "{simulated:?}");
+    let rows = spy_ran(&spy, "CREATE Item");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("Item.Name = STRING(i)"), "{}", rows[0]);
+    assert!(
+        rows[0].contains("Item.Note = \"r\" + STRING(i)"),
+        "{}",
+        rows[0]
+    );
+}
+
+/// A name that OpenEdge refuses, on the old side of a renamed table, stops the
+/// simulation before any program runs.
+#[test]
+fn a_bad_name_on_the_old_side_of_a_renamed_table_runs_no_program() {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let spy = Arc::new(Spy::default());
+    let client = areas_spied(&shop, false, Arc::clone(&spy), Box::new(MemoryWorld::new()));
+    let bad = "Num. MESSAGE 'injected'. MESSAGE 1";
+    let old = format!(
+        "ADD TABLE \"Old\"\n  DUMP-NAME \"old\"\n\nADD FIELD \"Key\" OF \"Old\" AS integer\n  FORMAT \"->>9\"\n  INITIAL \"0\"\n  ORDER 10\n\nADD FIELD \"{bad}\" OF \"Old\" AS character\n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  ORDER 20\n\n"
+    );
+    add(&client, &old, "A table with a bad field");
+    let table = |name: &str| ObjectName {
+        kind: ObjectKind::Table,
+        table: None,
+        name: name.into(),
+    };
+    let field = ObjectName {
+        kind: ObjectKind::Field,
+        table: Some("Old".into()),
+        name: bad.into(),
+    };
+    let edits = vec![
+        Edit::Remove { object: field },
+        Edit::Rename {
+            object: table("Old"),
+            new_name: "Fresh".into(),
+        },
+    ];
+    call(&client, Command::Edit { edits });
+    let version = commit(&client, "Renamed, and the field is gone");
+    let hint = RenameHint {
+        object: table("Old"),
+        new_name: "Fresh".into(),
+    };
+    let save = Command::SaveMigration {
+        version,
+        scripts: Vec::new(),
+        renames: vec![hint],
+    };
+    call(&client, save);
+    let Reply::Simulation(simulated) = call(&client, simulate(version, true)) else {
+        panic!("a simulation")
+    };
+    assert!(!simulated.passed, "{simulated:?}");
+    assert!(
+        last_message(&simulated).contains("does not allow"),
+        "{simulated:?}"
+    );
+    let ran = spy.ran.lock().must().join("\n");
+    assert!(!ran.contains("injected"), "{ran}");
 }

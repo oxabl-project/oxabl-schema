@@ -36,6 +36,19 @@ FUNCTION snippet RETURNS CHARACTER (INPUT pcValue AS CHARACTER, INPUT pcText AS 
     RETURN SUBSTRING(pcValue, iAt - INTEGER(giHitMax / 4), giHitMax).
 END FUNCTION.
 
+/* The element of an array field that holds the word, or 1, or 0 for a field with no extent. */
+FUNCTION hitElement RETURNS INTEGER (INPUT phFld AS HANDLE, INPUT pcWord AS CHARACTER):
+    DEFINE VARIABLE cValue AS CHARACTER NO-UNDO.
+    DEFINE VARIABLE i      AS INTEGER   NO-UNDO.
+
+    IF phFld:EXTENT = 0 THEN RETURN 0.
+    DO i = 1 TO phFld:EXTENT:
+        cValue = phFld:BUFFER-VALUE(i).
+        IF cValue <> ? AND INDEX(CAPS(cValue), CAPS(pcWord)) > 0 THEN RETURN i.
+    END.
+    RETURN 1.
+END FUNCTION.
+
 PROCEDURE putHit:
     DEFINE INPUT PARAMETER phBuf   AS HANDLE    NO-UNDO.
     DEFINE INPUT PARAMETER pcField AS CHARACTER NO-UNDO.
@@ -64,6 +77,8 @@ FUNCTION searchIndexed RETURNS LOGICAL (INPUT phBuf AS HANDLE, INPUT pcWords AS 
     DEFINE VARIABLE cInfo  AS CHARACTER NO-UNDO.
     DEFINE VARIABLE cField AS CHARACTER NO-UNDO.
     DEFINE VARIABLE lAny   AS LOGICAL   NO-UNDO.
+    DEFINE VARIABLE hFld   AS HANDLE    NO-UNDO.
+    DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
     DEFINE VARIABLE i      AS INTEGER   NO-UNDO.
 
     DO i = 1 TO 1000:
@@ -77,8 +92,10 @@ FUNCTION searchIndexed RETURNS LOGICAL (INPUT phBuf AS HANDLE, INPUT pcWords AS 
         IF hQuery = ? THEN NEXT.
         DO WHILE NOT overLimit(piLimit, piRecords, piUntil) AND nextRecord(hQuery):
             giRecords = giRecords + 1.
-            RUN putHit(phBuf, cField, STRING(phBuf:BUFFER-FIELD(cField):BUFFER-VALUE(0)),
-                    ENTRY(1, pcWords, " ")).
+            hFld = phBuf:BUFFER-FIELD(cField).
+            iElement = hitElement(hFld, ENTRY(1, pcWords, " ")).
+            RUN putHit(phBuf, cField + (IF iElement = 0 THEN "" ELSE "[" + STRING(iElement) + "]"),
+                    STRING(hFld:BUFFER-VALUE(iElement)), ENTRY(1, pcWords, " ")).
         END.
         DELETE OBJECT hQuery.
     END.

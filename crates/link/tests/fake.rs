@@ -648,3 +648,67 @@ fn a_page_starts_at_a_row() {
     let before = names(link.as_mut(), &query("Item", None, previous, true));
     assert_eq!(before.0, ["Anvil", "Bucket"]);
 }
+
+/// The connection of `connection`, run by a shell that writes `marker.starts` each time
+/// the runtime starts and `marker.term` when a TERM reaches it before a KILL.
+#[cfg(unix)]
+fn watched(test: &str, extra: &[&str]) -> (Connection, PathBuf) {
+    let mut watched = connection(test, extra);
+    let marker = directory_of(test).join("marker");
+    let script = "echo start >> \"$0.starts\"; trap 'echo TERM > \"$0.term\"; exit 0' TERM; \"$@\"";
+    let mut command = vec!["sh".to_string(), "-c".into(), script.into()];
+    command.push(marker.display().to_string());
+    command.extend(watched.command);
+    watched.command = command;
+    (watched, marker)
+}
+
+#[cfg(unix)]
+fn marked(marker: &std::path::Path, suffix: &str) -> String {
+    let path = format!("{}.{suffix}", marker.display());
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+#[cfg(unix)]
+fn cancel_after(cancel: &Cancel, wait: Duration) -> std::thread::JoinHandle<()> {
+    let later = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        later.cancel();
+    })
+}
+
+/// A runtime that is killed in the middle of a read can take the database down
+/// with it, so it is asked to end first.
+#[cfg(unix)]
+#[test]
+fn a_runtime_that_does_not_answer_a_cancel_is_asked_to_end_before_it_is_killed() {
+    let (watched, marker) = watched("term", &["--fault", "slow@ROWS"]);
+    let mut link = dial(&watched);
+    let cancel = Cancel::default();
+    let canceller = cancel_after(&cancel, Duration::from_millis(200));
+    let asked = link.rows(&query("Item", None, None, false), &cancel);
+    canceller.join().must("the canceller");
+    assert_eq!(asked.map(|page| page.rows.len()), Err(LinkError::Cancelled));
+    drop(link);
+    assert_eq!(marked(&marker, "term").trim(), "TERM");
+}
+
+/// A page that is nearly done is let finish and its answer is dropped, so that no
+/// runtime is ended and no new one starts for the next page.
+#[cfg(unix)]
+#[test]
+fn a_cancelled_page_that_finishes_soon_keeps_the_runtime() {
+    let (watched, marker) = watched("grace", &["--line-delay", "40"]);
+    let mut link = dial(&watched);
+    let cancel = Cancel::default();
+    let canceller = cancel_after(&cancel, Duration::from_millis(100));
+    let asked = link.rows(&query("Item", None, None, false), &cancel);
+    canceller.join().must("the canceller");
+    assert_eq!(asked.map(|page| page.rows.len()), Err(LinkError::Cancelled));
+    let next = link.rows(&query("Item", None, None, false), &Cancel::default());
+    assert!(next.is_ok(), "{next:?}");
+    drop(link);
+    assert_eq!(marked(&marker, "starts").lines().count(), 1);
+    assert_eq!(marked(&marker, "term"), "");
+}

@@ -11,8 +11,10 @@ mod common;
 use std::process::Command;
 
 use common::Must;
-use oxabl_schema_api::{Access, Connection, PageDirection, RowQuery, SearchQuery};
-use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, LinkError};
+use oxabl_schema_api::{
+    Access, Connection, FilterOp, PageDirection, RowFilter, RowQuery, SearchQuery,
+};
+use oxabl_schema_link::{AblDialer, Cancel, Dialer, Link, LinkError, Storage};
 
 struct Place {
     exec: Vec<String>,
@@ -153,6 +155,73 @@ fn pages_and_search(link: &mut dyn Link) {
     assert_eq!(visit.rows[0].values[5], None);
 }
 
+/// Whether a page of `Item` with `filters` was read one by one, and its `ItemNum` values.
+fn filtered_items(link: &mut dyn Link, filters: &[(&str, FilterOp, &str)]) -> (bool, Vec<String>) {
+    let query = RowQuery {
+        table: "Item".into(),
+        fields: vec!["ItemNum".into()],
+        filters: filters
+            .iter()
+            .map(|(field, op, value)| RowFilter {
+                field: (*field).into(),
+                op: *op,
+                value: Some((*value).into()),
+            })
+            .collect(),
+        limit: 50,
+        ..RowQuery::default()
+    };
+    let page = link.rows(&query, &Cancel::default()).must("a page");
+    let numbers = page.rows.iter().filter_map(|row| row.values[0].clone());
+    (page.scan, numbers.collect())
+}
+
+/// An index brackets a filter only when it leads the index. A page that has a filter that no
+/// index answers is read one by one, under the limits of a scan, whatever else an index answers.
+fn filters_with_an_index_and_without(link: &mut dyn Link) {
+    use FilterOp::{Begins, Contains, Greater};
+    let mut found = |filters: &[(&str, FilterOp, &str)]| filtered_items(link, filters);
+    let (scan, numbers) = found(&[("ItemNum", Greater, "100")]);
+    assert!(!scan && numbers.len() == 20, "{scan} {numbers:?}");
+    let (scan, numbers) = found(&[("ItemNum", Greater, "100"), ("Price", Greater, "28")]);
+    assert!(scan, "a filter that no index answers is tested row by row");
+    assert_eq!(
+        numbers.first().map(String::as_str),
+        Some("113"),
+        "{numbers:?}"
+    );
+    assert_eq!(numbers.len(), 8);
+    let (scan, numbers) = found(&[("Price", Greater, "28")]);
+    assert!(scan && numbers.len() == 8, "{scan} {numbers:?}");
+    let (scan, numbers) = found(&[("Note", Contains, "red")]);
+    assert!(!scan && numbers.len() == 12, "{scan} {numbers:?}");
+    let (scan, numbers) = found(&[("Note", Contains, "red"), ("Price", Greater, "20")]);
+    assert!(scan && numbers.len() == 4, "{scan} {numbers:?}");
+    let (scan, numbers) = found(&[("Name", Begins, "Item 11")]);
+    assert!(!scan && numbers.len() == 10, "{scan} {numbers:?}");
+}
+
+/// A table whose word index covers an array field.
+const LAMPS: &str = "ADD TABLE \"Lamp\"\n  AREA \"Schema Area\"\n  DUMP-NAME \"lamp\"\n\nADD FIELD \"Tag\" OF \"Lamp\" AS character\n  FORMAT \"x(12)\"\n  INITIAL \"\"\n  POSITION 2\n  EXTENT 3\n  ORDER 10\n\nADD INDEX \"Tag\" ON \"Lamp\"\n  AREA \"Schema Area\"\n  WORD\n  INDEX-FIELD \"Tag\" ASCENDING\n\n.\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
+
+/// A search through the word index of an array field names the element that holds the word.
+fn search_in_an_array_with_a_word_index(link: &mut dyn Link) {
+    link.load(LAMPS, &Cancel::default()).must("the load works");
+    let make = "CREATE Lamp. Lamp.Tag[2] = \"red lamp\".\nCREATE Lamp. Lamp.Tag[1] = \"blue\".\n";
+    assert!(link.run(make, &Cancel::default()).must("rows").passed);
+    let search = SearchQuery {
+        text: "lamp".into(),
+        tables: vec!["Lamp".into()],
+        limit: 10,
+    };
+    let found = link.search(&search, &Cancel::default());
+    let found = found.must("a search of an array in a word index");
+    assert_eq!(found.indexed, ["Lamp"]);
+    assert_eq!(found.hits.len(), 1, "{:?}", found.hits);
+    assert_eq!(found.hits[0].text, "red lamp");
+    assert_eq!(found.hits[0].field, "Tag[2]");
+}
+
 fn migration_facts(link: &mut dyn Link) {
     let added = "ADD FIELD \"Size\" OF \"Item\" AS character\n  FORMAT \"x(4)\"\n  INITIAL \"M\"\n  POSITION 6\n  ORDER 50\n\n.\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
     link.load(added, &Cancel::default()).must("the load works");
@@ -212,6 +281,8 @@ fn a_scratch_database_takes_a_schema_and_rows() {
     assert!(!broken.passed);
     println!("a broken script: {}", broken.output.trim());
     pages_and_search(link.as_mut());
+    filters_with_an_index_and_without(link.as_mut());
+    search_in_an_array_with_a_word_index(link.as_mut());
     migration_facts(link.as_mut());
     let measured = link.measure(&Cancel::default()).unwrap();
     assert!(measured.areas.iter().any(|area| area.name == "Schema Area"));
@@ -354,10 +425,53 @@ fn a_password_with_special_characters_logs_in() {
             (name == "OXS_TEST_PASSWORD").then(|| wanted.clone())
         })
         .waiting_at_most(std::time::Duration::from_secs(60));
-        if let Err(error) = dialer.dial(&connection, &Cancel::default()) {
-            refused.push(format!("{password}: {error}"));
+        match dialer.dial(&connection, &Cancel::default()) {
+            Err(error) => refused.push(format!("{password}: {error}")),
+            Ok(mut link) if at == 0 => {
+                let line = link.activate_index("Item", "PriceName", &Cancel::default());
+                if !matches!(line, Ok(Storage::ForPerson(ref text)) if text.starts_with("proutil "))
+                {
+                    refused.push(format!(
+                        "a step with a password is not left to a person: {line:?}"
+                    ));
+                }
+            }
+            Ok(_) => {}
         }
     }
     place.shell(&format!("rm -rf {}/users", place.scratch));
     assert!(refused.is_empty(), "{refused:#?}");
+}
+
+/// An inactive index on `Item`, for a step on the storage.
+const INACTIVE: &str = "ADD INDEX \"PriceName\" ON \"Item\"\n  AREA \"Schema Area\"\n  INACTIVE\n  INDEX-FIELD \"Price\" ASCENDING\n  INDEX-FIELD \"Name\" ASCENDING\n\n.\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
+
+/// A database whose folder has a space and a comma opens again after `proutil`.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_step_on_the_storage_opens_a_database_whose_path_has_a_space_and_a_comma_again() {
+    let place = place();
+    let folder = format!("{}/odd name,here", place.scratch);
+    let db = format!("{folder}/shop");
+    place.shell(&format!(
+        "rm -rf '{folder}' && mkdir -p '{folder}' && cd '{folder}' && {d}/bin/prodb shop empty >/dev/null",
+        d = place.dlc
+    ));
+    let single = place.connection(&format!("-db '{db}' -1"), Access::Develop);
+    let mut link = AblDialer::new()
+        .dial(&single, &Cancel::default())
+        .must("open");
+    link.load(SCHEMA, &Cancel::default()).must("the schema");
+    link.load(INACTIVE, &Cancel::default()).must("the index");
+    let done = link.activate_index("Item", "PriceName", &Cancel::default());
+    let reads = RowQuery {
+        table: "Item".into(),
+        limit: 1,
+        ..RowQuery::default()
+    };
+    let page = link.rows(&reads, &Cancel::default());
+    drop(link);
+    place.shell(&format!("rm -rf '{folder}'"));
+    assert_eq!(done, Ok(Storage::Done));
+    assert!(page.is_ok(), "{page:?}");
 }

@@ -387,10 +387,10 @@ fn run_migration(steps: &mut Steps, link: &mut dyn Link, run: &Run, cancel: &Can
     for leg in &run.legs {
         steps.version = Some(leg.version);
         for planned in planned(&leg.migration) {
-            let done = steps.step(&planned.name, || {
+            let done = steps.noted(&planned.name, || {
                 match run_action(link, planned.action, leg.version, cancel) {
-                    Ok(None) => Ok(()),
-                    Ok(Some(message)) | Err(message) => Err(message),
+                    Ok(Ended::Passed(note)) => Ok(((), note)),
+                    Ok(Ended::Stopped(message)) | Err(message) => Err(message),
                 }
             });
             if done.is_none() {
@@ -401,31 +401,43 @@ fn run_migration(steps: &mut Steps, link: &mut dyn Link, run: &Run, cancel: &Can
     true
 }
 
-/// Runs one step on a link. `Ok(Some(text))` is a step that did not pass,
-/// such as a script that failed or a step for a person.
+/// How a step on a test database ended.
+pub(crate) enum Ended {
+    /// It passed, with what a script printed.
+    Passed(Option<String>),
+    /// It did not pass, such as a script that failed or a step for a person.
+    Stopped(String),
+}
+
+/// Runs one step on a link.
 pub(crate) fn run_action(
     link: &mut dyn Link,
     action: Action<'_>,
     version: VersionId,
     cancel: &Cancel,
-) -> Result<Option<String>, String> {
+) -> Result<Ended, String> {
     let storage = |done: Result<Storage, LinkError>| match done {
-        Ok(Storage::Done) => Ok(None),
-        Ok(Storage::ForPerson(line)) => Ok(Some(for_person(&line))),
+        Ok(Storage::Done) => Ok(Ended::Passed(None)),
+        Ok(Storage::ForPerson(line)) => Ok(Ended::Stopped(for_person(&line))),
         Err(error) => Err(link_failure(&error).message),
     };
     match action {
-        Action::Load(df) => load_df(link, df, cancel).map(|()| None),
+        Action::Load(df) => load_df(link, df, cancel).map(|()| Ended::Passed(None)),
         Action::Script(abl) => match link.run(&Exports::Simulate.place(abl, version), cancel) {
-            Ok(run) if run.passed => Ok(None),
-            Ok(run) => Ok(Some(run.output)),
+            Ok(run) if run.passed => {
+                let output = run.output.trim();
+                Ok(Ended::Passed(
+                    (!output.is_empty()).then(|| output.to_string()),
+                ))
+            }
+            Ok(run) => Ok(Ended::Stopped(run.output)),
             Err(error) => Err(link_failure(&error).message),
         },
         Action::Activate { table, index } => storage(link.activate_index(table, index, cancel)),
         Action::Move { table, index, area } => {
             storage(link.move_to_area(table, index, area, cancel))
         }
-        Action::Person(text) => Ok(Some(for_person(text))),
+        Action::Person(text) => Ok(Ended::Stopped(for_person(text))),
     }
 }
 
@@ -524,12 +536,21 @@ impl Steps {
     }
 
     fn step<T>(&mut self, name: &str, work: impl FnOnce() -> Result<T, String>) -> Option<T> {
+        self.noted(name, || work().map(|value| (value, None)))
+    }
+
+    /// A step that can pass with a message, such as what a script printed.
+    fn noted<T>(
+        &mut self,
+        name: &str,
+        work: impl FnOnce() -> Result<(T, Option<String>), String>,
+    ) -> Option<T> {
         announce_start(&self.shared, name, self.version, &mut Vec::new());
         let started = Instant::now();
         let result = work();
         let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let (passed, message, value) = match result {
-            Ok(value) => (true, None, Some(value)),
+            Ok((value, note)) => (true, note, Some(value)),
             Err(message) => (false, Some(message), None),
         };
         let step = SimulationStep {

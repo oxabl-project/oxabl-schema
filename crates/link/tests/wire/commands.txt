@@ -9,20 +9,18 @@
 
 ## password
    # started
-   # words: -U | ana | -pf | <work>/oxs-T1.pf | -S | 20
+   # words: -U | ana | -pf | <work>/oxs-T1-0.pf | -S | 20
    # parameter file: -P "plain"
    # DLC=<work>/dlc
 
 ## password with quotes
    # started
-   # words: -U | ana | -pf | <work>/oxs-T1.pf | -S | 20
+   # words: -U | ana | -pf | <work>/oxs-T1-0.pf | -S | 20
    # parameter file: -P "a~~b~"c"
    # DLC=<work>/dlc
 
 ## password on two lines
-   # started
-   # words: -U | ana | -P | two\nlines | -S | 20
-   # DLC=<work>/dlc
+   refused: A password with a line break cannot be kept out of the list of processes. Use another password, or start the runtime yourself.
 
 ## password without a value
    # started
@@ -32,6 +30,11 @@
 ## password, runtime not local
    # started
    # words: -P | x
+
+## password, a start script
+   # started
+   # words: -pf | <work>/oxs-T1-0.pf
+   # parameter file: -P "x"
 
 ## database missing
    refused: There is no database /nonexistent/shop.db on this computer. Check the database path.

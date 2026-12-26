@@ -722,19 +722,19 @@ Migration {
         MigrationScript {
             name: "export-vacation",
             phase: Before,
-            abl: "/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"vacation.d\").\nFOR EACH Vacation NO-LOCK:\n  EXPORT STREAM sOut Vacation.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"vacation.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+            abl: "/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Vacation.\n\nOUTPUT STREAM sOut TO VALUE(\"vacation.d\").\nFOR EACH Vacation NO-LOCK:\n  EXPORT STREAM sOut Vacation.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"vacation.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
             generated: true,
         },
         MigrationScript {
             name: "export-order-terms",
             phase: Before,
-            abl: "/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"Order-Terms.d\").\nFOR EACH Order NO-LOCK:\n  EXPORT STREAM sOut Order.Ordernum Order.Terms.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Order-Terms.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+            abl: "/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Order.\n\nOUTPUT STREAM sOut TO VALUE(\"Order-Terms.d\").\nFOR EACH Order NO-LOCK:\n  EXPORT STREAM sOut Order.Ordernum Order.Terms.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Order-Terms.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
             generated: true,
         },
         MigrationScript {
             name: "fill-item-itemname",
             phase: During,
-            abl: "/* Fills the unknown values of Item.ItemName before the field becomes mandatory. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iFailed AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nDISABLE TRIGGERS FOR LOAD OF Item.\n\nFOR EACH bRead NO-LOCK WHERE bRead.ItemName = ?:\n  CREATE ttBatch.\n  ttBatch.rRow = ROWID(bRead).\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      IF bWrite.ItemName = ? THEN\n        bWrite.ItemName = \"\".\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\n  MESSAGE \"Rows done:\" iDone.\nEND PROCEDURE.\n",
+            abl: "/* Fills the unknown values of Item.ItemName before the field becomes mandatory. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iFound AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\nDEFINE VARIABLE lChange AS LOGICAL NO-UNDO.\nDEFINE VARIABLE rRow AS ROWID NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nDISABLE TRIGGERS FOR DUMP OF Item.\nDISABLE TRIGGERS FOR LOAD OF Item.\n\nFOR EACH bRead NO-LOCK WHERE bRead.ItemName = ?:\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 10000 = 0 THEN\n    MESSAGE \"Rows read:\" iSeen.\n  rRow = ROWID(bRead).\n  CREATE ttBatch.\n  ttBatch.rRow = rRow.\n  iFound = iFound + 1.\n  IF iFound MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iSeen \"rows read,\" iDone \"rows written.\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      rRow = ttBatch.rRow.\n      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      IF bWrite.ItemName = ? THEN\n        bWrite.ItemName = \"\".\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\nEND PROCEDURE.\n",
             generated: true,
         },
     ],
@@ -1125,19 +1125,19 @@ From the newest version to the working copy.
     {
       "name": "export-vacation",
       "phase": "before",
-      "abl": "/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"vacation.d\").\nFOR EACH Vacation NO-LOCK:\n  EXPORT STREAM sOut Vacation.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"vacation.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "abl": "/* Writes the rows of Vacation to vacation.d before the table is dropped. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Vacation.\n\nOUTPUT STREAM sOut TO VALUE(\"vacation.d\").\nFOR EACH Vacation NO-LOCK:\n  EXPORT STREAM sOut Vacation.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"vacation.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
       "generated": true
     },
     {
       "name": "export-order-terms",
       "phase": "before",
-      "abl": "/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nOUTPUT STREAM sOut TO VALUE(\"Order-Terms.d\").\nFOR EACH Order NO-LOCK:\n  EXPORT STREAM sOut Order.Ordernum Order.Terms.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Order-Terms.d\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n",
+      "abl": "/* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE VARIABLE iRows AS INT64 NO-UNDO.\nDEFINE STREAM sOut.\n\nDISABLE TRIGGERS FOR DUMP OF Order.\n\nOUTPUT STREAM sOut TO VALUE(\"Order-Terms.d\").\nFOR EACH Order NO-LOCK:\n  EXPORT STREAM sOut Order.Ordernum Order.Terms.\n  iRows = iRows + 1.\n  IF iRows MODULO 10000 = 0 THEN\n    MESSAGE \"Rows written:\" iRows.\nEND.\nOUTPUT STREAM sOut CLOSE.\nMESSAGE \"Done:\" iRows \"rows written to\" \"Order-Terms.d\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n",
       "generated": true
     },
     {
       "name": "fill-item-itemname",
       "phase": "during",
-      "abl": "/* Fills the unknown values of Item.ItemName before the field becomes mandatory. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iFailed AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nDISABLE TRIGGERS FOR LOAD OF Item.\n\nFOR EACH bRead NO-LOCK WHERE bRead.ItemName = ?:\n  CREATE ttBatch.\n  ttBatch.rRow = ROWID(bRead).\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iDone \"rows,\" iFailed \"values not converted.\".\nSESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\nSESSION:DATE-FORMAT = cDates.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      IF bWrite.ItemName = ? THEN\n        bWrite.ItemName = \"\".\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\n  MESSAGE \"Rows done:\" iDone.\nEND PROCEDURE.\n",
+      "abl": "/* Fills the unknown values of Item.ItemName before the field becomes mandatory. Safe to run again. */\nBLOCK-LEVEL ON ERROR UNDO, THROW.\n\nDEFINE VARIABLE cSeparator AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cPoint AS CHARACTER NO-UNDO.\nDEFINE VARIABLE cDates AS CHARACTER NO-UNDO.\nASSIGN cSeparator = SESSION:NUMERIC-SEPARATOR cPoint = SESSION:NUMERIC-DECIMAL-POINT\n       cDates = SESSION:DATE-FORMAT.\nSESSION:NUMERIC-FORMAT = \"AMERICAN\".\nSESSION:DATE-FORMAT = \"mdy\".\n\nDEFINE TEMP-TABLE ttBatch NO-UNDO\n  FIELD rRow AS ROWID.\n\nDEFINE VARIABLE iSeen AS INT64 NO-UNDO.\nDEFINE VARIABLE iFound AS INT64 NO-UNDO.\nDEFINE VARIABLE iDone AS INT64 NO-UNDO.\nDEFINE VARIABLE iElement AS INTEGER NO-UNDO.\nDEFINE VARIABLE lChange AS LOGICAL NO-UNDO.\nDEFINE VARIABLE rRow AS ROWID NO-UNDO.\n\nDEFINE BUFFER bRead FOR Item.\nDEFINE BUFFER bWrite FOR Item.\n\nDISABLE TRIGGERS FOR DUMP OF Item.\nDISABLE TRIGGERS FOR LOAD OF Item.\n\nFOR EACH bRead NO-LOCK WHERE bRead.ItemName = ?:\n  iSeen = iSeen + 1.\n  IF iSeen MODULO 10000 = 0 THEN\n    MESSAGE \"Rows read:\" iSeen.\n  rRow = ROWID(bRead).\n  CREATE ttBatch.\n  ttBatch.rRow = rRow.\n  iFound = iFound + 1.\n  IF iFound MODULO 100 = 0 THEN\n    RUN writeBatch.\nEND.\nRUN writeBatch.\nMESSAGE \"Done:\" iSeen \"rows read,\" iDone \"rows written.\".\nFINALLY:\n  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).\n  SESSION:DATE-FORMAT = cDates.\nEND FINALLY.\n\nPROCEDURE writeBatch:\n  DO TRANSACTION:\n    FOR EACH ttBatch:\n      rRow = ttBatch.rRow.\n      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.\n      IF NOT AVAILABLE bWrite THEN\n        NEXT.\n      IF bWrite.ItemName = ? THEN\n        bWrite.ItemName = \"\".\n      iDone = iDone + 1.\n    END.\n  END.\n  EMPTY TEMP-TABLE ttBatch.\nEND PROCEDURE.\n",
       "generated": true
     }
   ],
@@ -1386,6 +1386,8 @@ SESSION:DATE-FORMAT = "mdy".
 DEFINE VARIABLE iRows AS INT64 NO-UNDO.
 DEFINE STREAM sOut.
 
+DISABLE TRIGGERS FOR DUMP OF Vacation.
+
 OUTPUT STREAM sOut TO VALUE("vacation.d").
 FOR EACH Vacation NO-LOCK:
   EXPORT STREAM sOut Vacation.
@@ -1395,8 +1397,10 @@ FOR EACH Vacation NO-LOCK:
 END.
 OUTPUT STREAM sOut CLOSE.
 MESSAGE "Done:" iRows "rows written to" "vacation.d".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 === out/plan/before/02-export-order-terms.p ===
 /* Writes Order.Terms with the key of each row to Order-Terms.d before its data is lost. Optional. */
@@ -1413,6 +1417,8 @@ SESSION:DATE-FORMAT = "mdy".
 DEFINE VARIABLE iRows AS INT64 NO-UNDO.
 DEFINE STREAM sOut.
 
+DISABLE TRIGGERS FOR DUMP OF Order.
+
 OUTPUT STREAM sOut TO VALUE("Order-Terms.d").
 FOR EACH Order NO-LOCK:
   EXPORT STREAM sOut Order.Ordernum Order.Terms.
@@ -1422,8 +1428,10 @@ FOR EACH Order NO-LOCK:
 END.
 OUTPUT STREAM sOut CLOSE.
 MESSAGE "Done:" iRows "rows written to" "Order-Terms.d".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 === out/plan/during/01-fill-item-itemname.p ===
 /* Fills the unknown values of Item.ItemName before the field becomes mandatory. Safe to run again. */
@@ -1441,31 +1449,41 @@ DEFINE TEMP-TABLE ttBatch NO-UNDO
   FIELD rRow AS ROWID.
 
 DEFINE VARIABLE iSeen AS INT64 NO-UNDO.
+DEFINE VARIABLE iFound AS INT64 NO-UNDO.
 DEFINE VARIABLE iDone AS INT64 NO-UNDO.
-DEFINE VARIABLE iFailed AS INT64 NO-UNDO.
 DEFINE VARIABLE iElement AS INTEGER NO-UNDO.
+DEFINE VARIABLE lChange AS LOGICAL NO-UNDO.
+DEFINE VARIABLE rRow AS ROWID NO-UNDO.
 
 DEFINE BUFFER bRead FOR Item.
 DEFINE BUFFER bWrite FOR Item.
 
+DISABLE TRIGGERS FOR DUMP OF Item.
 DISABLE TRIGGERS FOR LOAD OF Item.
 
 FOR EACH bRead NO-LOCK WHERE bRead.ItemName = ?:
-  CREATE ttBatch.
-  ttBatch.rRow = ROWID(bRead).
   iSeen = iSeen + 1.
-  IF iSeen MODULO 100 = 0 THEN
+  IF iSeen MODULO 10000 = 0 THEN
+    MESSAGE "Rows read:" iSeen.
+  rRow = ROWID(bRead).
+  CREATE ttBatch.
+  ttBatch.rRow = rRow.
+  iFound = iFound + 1.
+  IF iFound MODULO 100 = 0 THEN
     RUN writeBatch.
 END.
 RUN writeBatch.
-MESSAGE "Done:" iDone "rows," iFailed "values not converted.".
-SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
-SESSION:DATE-FORMAT = cDates.
+MESSAGE "Done:" iSeen "rows read," iDone "rows written.".
+FINALLY:
+  SESSION:SET-NUMERIC-FORMAT(cSeparator, cPoint).
+  SESSION:DATE-FORMAT = cDates.
+END FINALLY.
 
 PROCEDURE writeBatch:
   DO TRANSACTION:
     FOR EACH ttBatch:
-      FIND bWrite WHERE ROWID(bWrite) = ttBatch.rRow EXCLUSIVE-LOCK NO-ERROR.
+      rRow = ttBatch.rRow.
+      FIND bWrite WHERE ROWID(bWrite) = rRow EXCLUSIVE-LOCK NO-ERROR.
       IF NOT AVAILABLE bWrite THEN
         NEXT.
       IF bWrite.ItemName = ? THEN
@@ -1474,7 +1492,6 @@ PROCEDURE writeBatch:
     END.
   END.
   EMPTY TEMP-TABLE ttBatch.
-  MESSAGE "Rows done:" iDone.
 END PROCEDURE.
 
 a missing version: NotFound: There is no version 9.
