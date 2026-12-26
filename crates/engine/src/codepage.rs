@@ -118,6 +118,18 @@ pub fn encode(text: &str, name: Option<&str>) -> Result<Vec<u8>, Failure> {
     Ok(bytes.into_owned())
 }
 
+/// The first character of `text` that the code page `name` cannot hold. A code page that the
+/// app does not know holds everything here: nothing can be said of it.
+pub fn first_unwritable(text: &str, name: &str) -> Option<char> {
+    let known = is_ibm850(name) || oxabl_schema_link::is_latin1(name) || encoding(name).is_ok();
+    if !known || encode(text, Some(name)).is_ok() {
+        return None;
+    }
+    let mut buffer = [0u8; 4];
+    text.chars()
+        .find(|c| encode(c.encode_utf8(&mut buffer), Some(name)).is_err())
+}
+
 fn encoding(name: &str) -> Result<&'static Encoding, Failure> {
     let lower = name.to_ascii_lowercase();
     let label = match lower.as_str() {

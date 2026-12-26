@@ -13,7 +13,7 @@ Here you start a project, open one again, or bring a newer `.df` file into it. A
 
 The app makes the project next to the file, with the same name and the ending `.oxs`. If that file is already there, the app asks. **Open and load** opens the project and puts the new file in its working copy, so you see what changed. **Only open** leaves the working copy as it is.
 
-The app keeps the code page that the file names, so a file that you export later has the same code page. A file that names none is read as UTF-8 or, when it is not UTF-8, as 1252, and the app says so. A delta never changes the code page of the project.
+The app keeps the code page that the file names, so a file that you export later has the same code page. A file that names none is read as UTF-8 or, when it is not UTF-8, as 1252, and the app says so. A delta never changes the code page of the project. When an import brings a character that the code page of the project lacks, such as the euro sign in `ISO8859-1`, the import works and the app names the first such character, where it is and the code page.
 
 You can also drop a `.df` file on the start screen, or start the app with the file: `oxabl-schema schema.df`.
 

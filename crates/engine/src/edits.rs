@@ -4,7 +4,7 @@ use oxabl_schema_api::{
 };
 use oxabl_schema_image::{Image, ObjectKey, not_kept_sentence};
 
-use crate::codepage::Decoded;
+use crate::codepage::{Decoded, first_unwritable};
 use crate::schema::{Answer, Miss, SchemaSide};
 
 /// What the loads of schemas did not keep, as sentences.
@@ -142,6 +142,47 @@ fn refuse_removal(draft: &Image, image: &Image) -> Result<(), Failure> {
             names.join(", ")
         ),
     ))
+}
+
+/// The place that a line of an object text belongs to: `Table`, `Table.field` or `Table.index`.
+fn place_of(text: &str, c: char) -> String {
+    let mut header = "";
+    for line in text.lines() {
+        if line.starts_with("ADD ") {
+            header = line;
+        }
+        if line.contains(c) {
+            break;
+        }
+    }
+    let names: Vec<&str> = header.split('"').skip(1).step_by(2).collect();
+    match names.as_slice() {
+        [name, table, ..] => format!("{table}.{name}"),
+        [name] => (*name).to_string(),
+        [] => String::new(),
+    }
+}
+
+/// Says which character of an object that an import changed the code page of the project lacks.
+fn unwritable_note(draft: &Image, image: &Image) -> Option<String> {
+    let codepage = image.codepage()?;
+    for object in image.objects() {
+        let same = draft
+            .object(object.key())
+            .is_some_and(|before| before.digest() == object.digest());
+        if same {
+            continue;
+        }
+        if let Some(c) = first_unwritable(object.text(), codepage) {
+            return Some(format!(
+                "The character {} in {} is not in the code page {codepage} of the project. \
+                 An export or an apply fails until it is gone.",
+                oxabl_schema_link::describe(c),
+                place_of(object.text(), c)
+            ));
+        }
+    }
+    None
 }
 
 /// Says that an import gives the working copy another code page.
@@ -342,7 +383,7 @@ impl SchemaSide {
             let replaced = self.replace_draft(image.clone(), origin, events);
             replaced.map(|()| note.join().ok().flatten())
         })?;
-        let note = joined([file.guessed, moved, note]);
+        let note = joined([file.guessed, moved, unwritable_note(&draft, &image), note]);
         self.notes.loaded = if delta {
             note.or(self.notes.loaded.take())
         } else {
