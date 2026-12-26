@@ -758,6 +758,29 @@ fn filter_by_a_cell(cx: &mut TestAppContext, handle: AnyWindowHandle) {
     act(cx, handle, |window, _| {
         assert_eq!(column(window, 1), ["Name Anvil"])
     });
+    no_row_matches(cx, handle);
+}
+
+/// A filter that matches nothing says so, and not that the table is empty.
+fn no_row_matches(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    act(cx, handle, |window, cx| {
+        window.click(("data-filter-value", 0_u64), cx);
+        window.press("ctrl-a", cx);
+        window.input("9.99", cx);
+        window.click("data-filter-apply", cx);
+    });
+    wait_until(cx, handle, "the empty answer", |window, _| {
+        window
+            .try_find_by_label("No row matches the filter.")
+            .is_some()
+    });
+    act(cx, handle, |window, _| {
+        assert!(
+            window
+                .try_find_by_label("This table has no rows.")
+                .is_none()
+        );
+    });
 }
 
 #[gpui_kit::test]
