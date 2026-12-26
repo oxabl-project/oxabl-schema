@@ -6,6 +6,7 @@ use oxabl_schema_api::{Event, Failure, FailureKind, Origin, Project, Reply, Vers
 use oxabl_schema_image::{Image, not_kept_sentence};
 use oxabl_schema_store::{NewVersion, Store, StoreError};
 
+use crate::edits::joined;
 use crate::schema::{Answer, Miss, SchemaSide, Work, WorkingCopy, storage};
 
 /// Whether the working copy could be saved.
@@ -46,14 +47,17 @@ impl SchemaSide {
         self.leave(events)?;
         let loaded = first
             .as_ref()
-            .map(|(_, (image, text))| (image, text.as_str()));
+            .map(|(_, (image, read))| (image, read.text.as_str()));
         std::thread::scope(|scope| {
             let note = loaded
                 .map(|(image, text)| scope.spawn(move || not_kept_sentence(&image.not_kept(text))));
             let made = self.make(path, first.as_ref().map(|(df, (image, _))| (*df, image)));
             let note = note.and_then(|note| note.join().ok().flatten());
+            let guessed = first
+                .as_ref()
+                .and_then(|(_, (_, read))| read.guessed.clone());
             made.map(|(store, work)| {
-                self.notes.loaded = note;
+                self.notes.loaded = joined([guessed, note]);
                 self.start(path, store, work, events)
             })
         })

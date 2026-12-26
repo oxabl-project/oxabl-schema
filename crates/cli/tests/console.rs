@@ -49,8 +49,15 @@ fn a_file_says_on_stderr_what_it_does_not_keep_and_its_output_stays_the_same() {
     let text = "ADD TABLE \"Alpha\"\n  AREA \"Schema Area\"\n\n\
                 ADD FIELD \"Id\" OF \"Alpha\" AS integer\n  FORMAT \">>9\"\n  INITIAL \"0\"\n  \
                 POSITION 2\n  MAX-WIDTH 4\n  ORDER 10\n\n";
-    std::fs::write(&plain, text).unwrap_or_else(|error| panic!("{error}"));
+    let write = |text: &str| {
+        std::fs::write(&plain, text).unwrap_or_else(|error| panic!("{error}"));
+    };
+    write(&format!("{text}.\nPSC\ncpstream=UTF-8\n.\n0000000000\n"));
     let quiet = cli(&["summary", &plain.to_string_lossy()]);
     assert_eq!(quiet.status.code(), Some(0), "{quiet:?}");
     assert_eq!(String::from_utf8_lossy(&quiet.stderr), "");
+    write(text);
+    let cut = cli(&["summary", &plain.to_string_lossy()]);
+    assert_eq!(cut.status.code(), Some(0), "{cut:?}");
+    assert!(String::from_utf8_lossy(&cut.stderr).contains("has no trailer at its end"));
 }

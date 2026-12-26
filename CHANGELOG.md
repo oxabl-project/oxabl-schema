@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A `.df` file keeps the code page that it was read in, also when its last lines are changed or missing, so accents come back as the same bytes in an export. Before, such a file was exported as UTF-8 with no code page name.
+- The app says when a `.df` file has no trailer, because a part of it can be missing, and refuses an empty file. Before, a dump that was cut short replaced the working copy with no word.
+- A delta never changes the code page of a project, and the import of a whole schema says so when it does.
 - A project stays open, with its undo steps, when another one cannot be opened or made. Before, the window showed a project that was closed already.
 - A version names the file or the database of an import only when that import is still in the working copy. Before, an import that was undone gave its name to the next version.
 - A `.df` file with Windows line ends gives the same schema as one without. Before, texts of several lines counted as changed.

@@ -18,6 +18,8 @@ const SPORTS_NOTE: &str = "Not kept: BUFFER-POOL on 1 index (Warehouse.warehouse
                            An export leaves them out.";
 const BETA_NOTE: &str = "Not kept: CAN-WRITE on 1 table (Beta). An export leaves them out.";
 
+const TRAILER: &str = ".\nPSC\ncpstream=UTF-8\n.\n0000000000\n";
+
 fn call(client: &Client, command: Command) -> Reply {
     match client.call(command.clone()) {
         Ok(reply) => reply,
@@ -32,10 +34,16 @@ fn project(client: &Client) -> Project {
     }
 }
 
+/// A client with `files`, each as a whole file with a trailer.
 fn start(files: &[(&str, &str)]) -> (MemoryWorld, MemoryShelf, Client) {
     let world = MemoryWorld::new();
     for (name, text) in files {
-        world.put(name, text.as_bytes());
+        let end = if text.contains("\nPSC\n") {
+            ""
+        } else {
+            TRAILER
+        };
+        world.put(name, format!("{text}{end}").as_bytes());
     }
     let shelf = MemoryShelf::new();
     let client = Client::start(memory_parts(&world, &shelf));

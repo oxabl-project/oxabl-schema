@@ -12,7 +12,9 @@ use oxabl_schema_link::Cancel;
 use oxabl_schema_store::{Shelf, Store, StoreError};
 
 use crate::catalog::Catalog;
+use crate::codepage::Decoded;
 use crate::connections;
+use crate::edits::{joined, read_as};
 use crate::find::Finder;
 use crate::{DatabaseJob, SchemaJob, Shared, Step, StoreHandle, lock};
 
@@ -357,18 +359,18 @@ impl SchemaSide {
     /// file that the app cannot read whole is refused, so that no object is left
     /// out without a word.
     pub fn read_df(&self, path: &str) -> Result<(Image, Option<String>), Failure> {
-        let (image, text) = self.load_df(path)?;
-        let note = not_kept_sentence(&image.not_kept(&text));
-        Ok((image, note))
+        let (image, read) = self.load_df(path)?;
+        let note = not_kept_sentence(&image.not_kept(&read.text));
+        Ok((image, joined([read.guessed, note])))
     }
 
     /// Reads a whole `.df` file, with its text. A file that the app cannot read whole is refused.
-    pub fn load_df(&self, path: &str) -> Result<(Image, String), Failure> {
-        let text = self.read_text(path)?;
-        let loaded = Image::from_df(&text)
+    pub fn load_df(&self, path: &str) -> Result<(Image, Decoded), Failure> {
+        let read = self.read_file(path)?;
+        let loaded = Image::from_df(&read.text)
             .map_err(|error| Failure::new(FailureKind::Invalid, error.to_string()))?;
         if loaded.problems.is_empty() {
-            return Ok((loaded.image, text));
+            return Ok((read_as(loaded.image, &read), read));
         }
         let shown: Vec<&str> = loaded
             .problems
@@ -384,7 +386,7 @@ impl SchemaSide {
         Err(Failure::new(FailureKind::Invalid, message))
     }
 
-    pub fn read_text(&self, path: &str) -> Result<String, Failure> {
+    pub fn read_file(&self, path: &str) -> Result<Decoded, Failure> {
         let bytes = self
             .shared
             .world()
