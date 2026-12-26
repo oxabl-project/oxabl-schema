@@ -15,16 +15,22 @@ impl Drop for ParameterFile {
     }
 }
 
-fn local_runtime(argv: &[String]) -> bool {
+/// The programs that start a runtime on another computer, where a file of this one does not reach.
+const REMOTE: [&str; 7] = [
+    "ssh", "docker", "podman", "kubectl", "nerdctl", "plink", "rex",
+];
+
+/// The most passwords of one command: one for each database that it connects.
+const PASSWORDS_MAX: usize = 16;
+
+/// Whether the command starts a program on this computer, whatever the program is: a
+/// runtime, or a script that starts one.
+fn local_program(argv: &[String]) -> bool {
     argv.first().is_some_and(|program| {
         Path::new(program)
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .is_some_and(|stem| {
-                ["_progres", "prowin", "prowin32"]
-                    .iter()
-                    .any(|name| stem.eq_ignore_ascii_case(name))
-            })
+            .is_some_and(|stem| !REMOTE.iter().any(|name| stem.eq_ignore_ascii_case(name)))
     })
 }
 
@@ -51,38 +57,61 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     file.sync_all()
 }
 
-/// The words without `-P` and its value, which go into a parameter file in
-/// `directory` that the words name with `-pf`. The same words when the
-/// runtime is not on this computer or there is no password.
+/// The words with each `-P` and its value replaced by `-pf` and a parameter file in
+/// `directory`, one for each password so that it stays next to its database. The same words
+/// when the runtime is not on this computer or there is no password.
 pub fn hide(
     argv: &[String],
     directory: &Path,
     token: &str,
-) -> Result<(Vec<String>, Option<ParameterFile>), LinkError> {
-    let at = argv.iter().position(|word| word == "-P");
-    let (Some(at), true) = (at, local_runtime(argv)) else {
-        return Ok((argv.to_vec(), None));
-    };
-    if cfg!(windows) && argv.get(at + 1).is_some_and(|value| value.contains('\\')) {
+) -> Result<(Vec<String>, Vec<ParameterFile>), LinkError> {
+    if !local_program(argv) {
+        return Ok((argv.to_vec(), Vec::new()));
+    }
+    let mut words = Vec::with_capacity(argv.len());
+    let mut files: Vec<ParameterFile> = Vec::new();
+    let mut at = 0;
+    while at < argv.len() {
+        let value = argv.get(at + 1).filter(|_| argv[at] == "-P");
+        let Some(value) = value else {
+            words.push(argv[at].clone());
+            at += 1;
+            continue;
+        };
+        if files.len() == PASSWORDS_MAX {
+            return Err(LinkError::Start(format!(
+                "A command can have {PASSWORDS_MAX} passwords at most."
+            )));
+        }
+        let path = directory.join(format!("oxs-{token}-{}.pf", files.len()));
+        let text = parameter_text(value)?;
+        write_private(&path, &text).map_err(|error| {
+            LinkError::Start(format!(
+                "The app cannot write a file in {}: {}.",
+                directory.display(),
+                error.kind()
+            ))
+        })?;
+        words.extend(["-pf".to_string(), path.display().to_string()]);
+        files.push(ParameterFile(path));
+        at += 2;
+    }
+    Ok((words, files))
+}
+
+/// The text of a parameter file that holds `password`, or why it cannot.
+fn parameter_text(password: &str) -> Result<String, LinkError> {
+    if cfg!(windows) && password.contains('\\') {
         return Err(LinkError::Start(
             "A password with a backslash cannot be sent to OpenEdge on Windows. Use another password, or start the runtime yourself."
                 .to_string(),
         ));
     }
-    let Some(value) = argv.get(at + 1).and_then(|value| quoted(value)) else {
-        return Ok((argv.to_vec(), None));
+    let Some(value) = quoted(password) else {
+        return Err(LinkError::Start(
+            "A password with a line break cannot be kept out of the list of processes. Use another password, or start the runtime yourself."
+                .to_string(),
+        ));
     };
-    let path = directory.join(format!("oxs-{token}.pf"));
-    write_private(&path, &format!("-P {value}\n")).map_err(|error| {
-        LinkError::Start(format!(
-            "The app cannot write a file in {}: {}.",
-            directory.display(),
-            error.kind()
-        ))
-    })?;
-    let file = ParameterFile(path);
-    let mut words = argv[..at].to_vec();
-    words.extend(["-pf".to_string(), file.0.display().to_string()]);
-    words.extend(argv.iter().skip(at + 2).cloned());
-    Ok((words, Some(file)))
+    Ok(format!("-P {value}\n"))
 }

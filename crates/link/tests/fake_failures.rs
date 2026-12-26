@@ -296,6 +296,122 @@ fn a_password_goes_in_a_file_that_only_this_user_reads() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// The words that the runtime was started with, when it ends at its start, with
+/// the variables `OXS_TEST_ONE` and `OXS_TEST_TWO` set to `values`. The text of the
+/// start failure when it has no such line.
+fn started_with(program: &str, args: &[&str], values: [&str; 2]) -> String {
+    let mut connection = command(program, &[], args);
+    connection.name = "passwords".into();
+    let thread = std::thread::current();
+    let work = folder("passwords").join(thread.name().must("the name of the test"));
+    std::fs::create_dir_all(&work).must("a folder");
+    connection.directory = Some(work.display().to_string());
+    let values = values.map(str::to_string);
+    let dialer = AblDialer::with_variables(move |name| match name {
+        "OXS_TEST_ONE" => Some(values[0].clone()),
+        "OXS_TEST_TWO" => Some(values[1].clone()),
+        _ => None,
+    })
+    .waiting_at_most(DEADLINE);
+    match dialer.dial(&connection, &Cancel::default()) {
+        Err(LinkError::Start(text)) => {
+            let words = text.lines().find_map(|line| line.split_once("Its words: "));
+            words.map_or(text.clone(), |(_, words)| words.to_string())
+        }
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+}
+
+/// A program of this name that writes its words in a file and ends, in a folder of its own.
+#[cfg(unix)]
+fn recorder(name: &str) -> (String, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = folder("recorders").join(name);
+    std::fs::create_dir_all(&folder).must("a folder");
+    let program = folder.join(name);
+    let words = folder.join("words");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexit 1\n",
+        words.display()
+    );
+    std::fs::write(&program, script).must("a program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).must("a mode");
+    (program.display().to_string(), words)
+}
+
+fn two_databases(last: &[&'static str]) -> Vec<&'static str> {
+    let mut args = vec!["-db", "a", "-P", "{env:OXS_TEST_ONE}", "-db", "b", "-P"];
+    args.extend(["{env:OXS_TEST_TWO}"]);
+    args.extend(last);
+    args
+}
+
+/// A command that connects two databases has a password for each, and no list of processes shows one.
+#[test]
+fn every_password_of_a_command_stays_out_of_the_list_of_processes() {
+    let args = two_databases(&["--fault", "crash@START"]);
+    let words = started_with(
+        &named("dlc/bin/_progres"),
+        &args,
+        ["first-Secret", "second-Secret"],
+    );
+    assert!(
+        !words.contains("-P ") && !words.contains("Secret"),
+        "{words}"
+    );
+    let at = |text: &str| {
+        words
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {words}"))
+    };
+    assert_eq!(words.matches("-pf ").count(), 2, "{words}");
+    assert!(at("-db a -pf ") < at("-db b -pf "), "{words}");
+    let work =
+        folder("passwords").join("every_password_of_a_command_stays_out_of_the_list_of_processes");
+    let left = std::fs::read_dir(work).must("the folder").count();
+    assert_eq!(left, 0, "the files of the passwords are removed");
+}
+
+/// A script that starts the runtime takes `-P` like the runtime does; a command that starts a
+/// runtime on another computer has no file of this one to read.
+#[cfg(unix)]
+#[test]
+fn a_script_that_starts_the_runtime_hides_the_password_and_a_remote_command_does_not() {
+    let args = two_databases(&[]);
+    let words_of = |name: &str| {
+        let (program, words) = recorder(name);
+        started_with(&program, &args, ["one-Secret", "two-Secret"]);
+        std::fs::read_to_string(words).must("the words of the program")
+    };
+    let local = words_of("mpro");
+    assert!(
+        !local.contains("-P") && !local.contains("Secret"),
+        "{local}"
+    );
+    assert_eq!(local.matches("-pf").count(), 2, "{local}");
+    for remote in ["ssh", "docker"] {
+        let words = words_of(remote);
+        assert!(
+            words.contains("-P") && words.contains("one-Secret"),
+            "{words}"
+        );
+    }
+}
+
+#[test]
+fn a_password_with_a_line_break_is_refused_with_a_reason() {
+    let args = [
+        "-db",
+        "a",
+        "-P",
+        "{env:OXS_TEST_ONE}",
+        "--fault",
+        "crash@START",
+    ];
+    let text = started_with(&named("dlc/bin/_progres"), &args, ["two\nlines", "x"]);
+    assert!(text.contains("line break"), "{text}");
+}
+
 #[cfg(windows)]
 #[test]
 fn a_password_with_a_backslash_is_refused_on_windows() {
