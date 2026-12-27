@@ -44,23 +44,24 @@ fn renames_of(client: &Client, asked: Vec<RenameHint>) -> Vec<RenameHint> {
 
 /// A project whose version 2 has two fields of version 1 under new names.
 fn renamed() -> Client {
+    let renames = [("Price", "Cost"), ("Weight", "Mass")].map(|(old, new)| Edit::Rename {
+        object: field(old),
+        new_name: new.into(),
+    });
+    project(BASE, renames.to_vec())
+}
+
+/// A project whose version 2 is `base` with `renames`.
+fn project(base: &str, renames: Vec<Edit>) -> Client {
     let world = MemoryWorld::new();
-    world.put("base.df", BASE.as_bytes());
+    world.put("base.df", base.as_bytes());
     let client = Client::start(memory_parts(&world, &MemoryShelf::new()));
     let create = Command::CreateProject {
         path: "p.oxs".into(),
         df: Some("base.df".into()),
     };
     client.call(create).must();
-    let renames = [("Price", "Cost"), ("Weight", "Mass")].map(|(old, new)| Edit::Rename {
-        object: field(old),
-        new_name: new.into(),
-    });
-    client
-        .call(Command::Edit {
-            edits: renames.to_vec(),
-        })
-        .must();
+    client.call(Command::Edit { edits: renames }).must();
     let commit = Command::Commit {
         message: "Renames".into(),
         tag: None,
@@ -186,4 +187,48 @@ fn a_table_that_takes_the_name_of_another_keeps_its_fields_apart() {
     ];
     save(&client, None, Some(all.clone()));
     assert_eq!(saved(&client).0, all);
+}
+
+/// The plan takes no hint under a name that one table leaves and another takes, so an answer
+/// under it must not put away the held hint that keeps the data of the field.
+#[test]
+fn an_answer_that_the_plan_cannot_take_leaves_the_held_rename() {
+    let (tables, _) = BASE.split_once(".\nPSC").unwrap_or_default();
+    let base = format!("{}{BASE}", tables.replace("\"Item\"", "\"Goods\""));
+    let object = |table: Option<&str>, name: &str| ObjectName {
+        kind: table.map_or(ObjectKind::Table, |_| ObjectKind::Field),
+        table: table.map(str::to_string),
+        name: name.into(),
+    };
+    let steps = [
+        (object(Some("Goods"), "Price"), "Cost"),
+        (object(None, "Goods"), "Stock"),
+        (object(None, "Item"), "Goods"),
+    ];
+    let edits = steps.map(|(object, new)| Edit::Rename {
+        object,
+        new_name: new.into(),
+    });
+    let client = project(&base, edits.to_vec());
+    let rename = |object: ObjectName, new: &str| RenameHint {
+        object,
+        new_name: new.into(),
+    };
+    let held = vec![
+        rename(object(None, "Goods"), "Stock"),
+        rename(object(None, "Item"), "Goods"),
+        rename(object(Some("Stock"), "Price"), "Cost"),
+    ];
+    save(&client, None, Some(held));
+    let plan = Command::PlanMigration {
+        from: VersionRef::Version(VersionId(1)),
+        to: VersionRef::Version(VersionId(2)),
+        renames: vec![rename(object(Some("Goods"), "Price"), "Cost")],
+    };
+    let Reply::Migration(migration) = client.call(plan).must() else {
+        panic!("a migration")
+    };
+    let sections = format!("{:?}", migration.sections);
+    assert!(!sections.contains("DROP FIELD"), "{sections}");
+    assert!(sections.contains("RENAME FIELD"), "{sections}");
 }

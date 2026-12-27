@@ -65,8 +65,11 @@ pub const SIMULATED_TABLES_MAX: usize = 200;
 pub const SIMULATED_ROWS: u32 = 3;
 
 /// The old name of each table that a hint renames, by its new name. A hint for a field can name
-/// its table either way. A name that is also the old name of a table stays that table.
-fn old_table_names<'h>(hints: impl Iterator<Item = &'h RenameHint>) -> HashMap<String, String> {
+/// its table either way. A name that is the old name of one table and the new name of another is
+/// `None`: the plan takes no hint under it, so such a hint must not put away one that it takes.
+fn old_table_names<'h>(
+    hints: impl Iterator<Item = &'h RenameHint>,
+) -> HashMap<String, Option<String>> {
     let mut old = HashSet::new();
     let mut names = HashMap::new();
     for hint in hints.filter(|hint| hint.object.kind == ObjectKind::Table) {
@@ -74,10 +77,14 @@ fn old_table_names<'h>(hints: impl Iterator<Item = &'h RenameHint>) -> HashMap<S
         if old.insert(from.clone()) {
             names
                 .entry(hint.new_name.to_ascii_lowercase())
-                .or_insert(from);
+                .or_insert(Some(from));
         }
     }
-    names.retain(|new, _| !old.contains(new));
+    for (new, from) in &mut names {
+        if old.contains(new) {
+            *from = None;
+        }
+    }
     names
 }
 
@@ -87,8 +94,12 @@ fn with_stored(answered: &[RenameHint], stored: &[RenameHint]) -> Vec<RenameHint
     let old_names = old_table_names(answered.iter().chain(stored));
     let place = |object: &ObjectName| {
         let table = object.table.as_deref().map(str::to_ascii_lowercase);
-        let table = table.map(|name| old_names.get(&name).cloned().unwrap_or(name));
-        (object.kind, table)
+        let old = table.as_ref().and_then(|name| old_names.get(name));
+        match old {
+            Some(Some(old)) => (object.kind, Some(old.clone()), true),
+            Some(None) => (object.kind, table, false),
+            None => (object.kind, table, true),
+        }
     };
     let mut from = HashSet::new();
     let mut to = HashSet::new();
