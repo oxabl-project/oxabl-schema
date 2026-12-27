@@ -6,7 +6,7 @@ use crate::{Image, ObjectKey, schema_of};
 
 /// The difference of two images, with the two schemas that it was made of.
 ///
-/// The schemas hold only the objects that differ.
+/// The schemas hold only the objects that differ and those that a rename names.
 #[derive(Debug, Clone)]
 pub struct Compared {
     pub from: Schema,
@@ -50,7 +50,8 @@ impl Image {
     /// The changes that turn this image into `other`.
     #[must_use]
     pub fn compare(&self, other: &Image, hints: &RenameHints) -> Compared {
-        let changed = self.changed_keys(other);
+        let mut changed: BTreeSet<ObjectKey> = self.changed_keys(other).into_iter().collect();
+        changed.extend(renamed_keys(hints));
         let from = self.schema_of_keys(&changed);
         let to = other.schema_of_keys(&changed);
         let diff = diff(&from, &to, hints);
@@ -63,13 +64,25 @@ impl Image {
         }
     }
 
-    fn schema_of_keys(&self, keys: &[ObjectKey]) -> Schema {
+    fn schema_of_keys(&self, keys: &BTreeSet<ObjectKey>) -> Schema {
         schema_of(
             keys.iter()
                 .filter_map(|key| self.objects.get(key))
                 .map(|object| object.text()),
         )
     }
+}
+
+/// The objects that the hints name on both sides. One that takes the name of an equal object is
+/// the same text under that name, and still not the same object.
+fn renamed_keys(hints: &RenameHints) -> impl Iterator<Item = ObjectKey> {
+    let tables = (hints.tables.iter())
+        .flat_map(|hint| [&hint.old, &hint.new])
+        .map(|name| ObjectKey::table(name));
+    let sequences = (hints.sequences.iter())
+        .flat_map(|hint| [&hint.old, &hint.new])
+        .map(|name| ObjectKey::sequence(name));
+    tables.chain(sequences)
 }
 
 fn not_stored(from: &Schema, to: &Schema) -> Vec<NotStored> {

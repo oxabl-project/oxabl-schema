@@ -6,6 +6,7 @@ use oxabl_schema::{
 use oxabl_schema_api::SectionKind;
 use oxabl_schema_image::{Compared, Image, ObjectKey};
 
+use crate::dumps::{Spare, dump_names, set_aside};
 use crate::hints::member_hint;
 use crate::table::{Level, TablePlan};
 
@@ -93,6 +94,7 @@ pub(crate) fn stages(
     for diff in &compared.diff.tables {
         levels.table(compared, diff, from)?;
     }
+    levels.set_aside(compared, from);
     for plan in plans {
         levels.paired(plan);
     }
@@ -120,6 +122,27 @@ impl Levels {
             _ => {}
         }
         Ok(())
+    }
+
+    /// A table goes in the post-deploy section, and a new one with its dump name comes before.
+    fn set_aside(&mut self, compared: &Compared, from: &Image) {
+        let mut gone = (compared.diff.tables.iter())
+            .filter(|diff| diff.change == ObjectChange::Removed)
+            .filter_map(|diff| compared.from.table(&diff.name))
+            .peekable();
+        if gone.peek().is_none() {
+            return;
+        }
+        let taken = dump_names(&compared.to);
+        let held = from.schema();
+        let mut spare = Spare::new(vec![dump_names(&held), taken.clone()]);
+        for table in gone {
+            if let Some(table) = set_aside(table, &taken, &mut spare) {
+                self.before[..2]
+                    .iter_mut()
+                    .for_each(|t| t.put_table(&table));
+            }
+        }
     }
 
     fn paired(&mut self, plan: &TablePlan<'_>) {

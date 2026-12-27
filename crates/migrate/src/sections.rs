@@ -4,6 +4,7 @@ use oxabl_schema::{
 use oxabl_schema_api::{MigrationSection, SectionKind};
 use oxabl_schema_image::Image;
 
+use crate::dumps::freed;
 use crate::stage::Stages;
 
 /// The sections of a plan, and how they were made.
@@ -76,7 +77,12 @@ pub(crate) fn delta(
     hints: &RenameHints,
     physical: bool,
 ) -> Result<String, Vec<String>> {
-    let compared = from.compare(to, hints);
+    let mut compared = from.compare(to, hints);
+    let mut text = String::new();
+    if let Some((lines, image)) = freed(from, &compared)? {
+        text = lines;
+        compared = image.compare(to, hints);
+    }
     let options = PrintOptions {
         codepage: None,
         line_end: LineEnd::Lf,
@@ -88,7 +94,7 @@ pub(crate) fn delta(
         &options,
         DeltaOptions { physical },
     )
-    .map(|delta| delta.text)
+    .map(|delta| text + &delta.text)
     .map_err(|DeltaError::NotWritable(lines)| lines)
 }
 

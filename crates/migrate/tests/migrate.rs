@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use common::{check_down, check_scripts, check_sections, load, plan_of, rename};
@@ -723,4 +724,178 @@ fn a_script_that_writes_rows_turns_the_schema_triggers_off() {
         }
     }
     assert!(writers >= 5, "{writers} scripts write rows");
+}
+
+const TWINS: &str = "ADD SEQUENCE \"NextA\"\n  INITIAL 1\n  INCREMENT 1\n\nADD SEQUENCE \"NextB\"\n  INITIAL 1\n  INCREMENT 1\n\nADD TABLE \"Active\"\n  AREA \"Data\"\n\nADD FIELD \"Id\" OF \"Active\" AS integer\n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  ORDER 10\n\nADD TABLE \"Archive\"\n  AREA \"Data\"\n\nADD FIELD \"Id\" OF \"Archive\" AS integer\n  FORMAT \">>>>9\"\n  INITIAL \"0\"\n  ORDER 10\n\n";
+
+/// A table that takes the name of an equal one leaves the same text under that name, and the rows
+/// of the two must still not change places.
+#[test]
+fn equal_objects_that_pass_their_names_on_are_renamed() {
+    let to = TWINS
+        .replace("Archive", "Attic")
+        .replace("Active", "Archive")
+        .replace("NextB", "NextC")
+        .replace("NextA", "NextB");
+    let renames = [
+        rename(ObjectKind::Table, None, "Active", "Archive"),
+        rename(ObjectKind::Table, None, "Archive", "Attic"),
+        rename(ObjectKind::Sequence, None, "NextA", "NextB"),
+        rename(ObjectKind::Sequence, None, "NextB", "NextC"),
+    ];
+    let (from, to) = (load(TWINS), load(&to));
+    let migration = plan_of(&from, &to, &renames);
+    let up = &migration.up;
+    assert_eq!(migration.blockers, Vec::<String>::new());
+    assert!(!up.contains("DROP ") && !up.contains("ADD "), "{up}");
+    let at = |text: &str| up.find(text).unwrap_or_else(|| panic!("no {text} in {up}"));
+    assert!(
+        at("RENAME TABLE \"Archive\"") < at("RENAME TABLE \"Active\""),
+        "{up}"
+    );
+    assert!(
+        at("RENAME SEQUENCE \"NextB\"") < at("RENAME SEQUENCE \"NextA\""),
+        "{up}"
+    );
+    let compared = changes(&from, &to, &renames);
+    assert_eq!(compared.problems, Vec::<String>::new());
+    assert_eq!(compared.objects.len(), 4, "{:#?}", compared.objects);
+}
+
+/// No `.df` file swaps two names, and a plan that did nothing would leave the rows as they are.
+#[test]
+fn equal_tables_that_swap_names_block_the_plan() {
+    let renames = [
+        rename(ObjectKind::Table, None, "Active", "Archive"),
+        rename(ObjectKind::Table, None, "Archive", "Active"),
+    ];
+    let image = load(TWINS);
+    let migration = plan_of(&image, &image, &renames);
+    assert!(!migration.blockers.is_empty(), "{migration:#?}");
+}
+
+/// The dump name of each table after the directives of `up`, one at a time, as OpenEdge loads
+/// them: a name that another table has is refused.
+fn loaded_dump_names(from: &Image, up: &str) -> BTreeMap<String, String> {
+    let schema = from.schema();
+    let mut names: BTreeMap<String, String> = (schema.tables())
+        .map(|(_, t)| {
+            let dump = t.dump_name.clone().unwrap_or_default();
+            (t.display_name.clone(), dump)
+        })
+        .collect();
+    let mut table = String::new();
+    for line in up.lines() {
+        let words: Vec<&str> = line.split('"').collect();
+        match words[0] {
+            "ADD TABLE " | "UPDATE TABLE " => table = words[1].to_string(),
+            "DROP TABLE " => drop(names.remove(words[1])),
+            "RENAME TABLE " => {
+                let name = names.remove(words[1]).unwrap_or_default();
+                names.insert(words[3].to_string(), name);
+            }
+            "  DUMP-NAME " => {
+                let taken = names.values().any(|name| name == words[1]);
+                assert!(!taken, "{} is in use: {up}", words[1]);
+                names.insert(table.clone(), words[1].to_string());
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+/// A case: the tables before and after as `(name, dump name)`, the renames, and whether a table
+/// has a spare name for a while.
+type DumpNames<'t> = (
+    &'t [(&'t str, &'t str)],
+    &'t [(&'t str, &'t str)],
+    &'t [(&'t str, &'t str)],
+    bool,
+);
+
+const DUMP_NAMES: [DumpNames<'_>; 8] = [
+    // A new table with the dump name of one that goes.
+    (&[("Item", "item")], &[("Product", "item")], &[], true),
+    // Two tables that pass their names on, in both orders of the alphabet.
+    (
+        &[("Active", "active"), ("Archive", "archive")],
+        &[("Archive", "archive"), ("Attic", "attic")],
+        &[("Active", "Archive"), ("Archive", "Attic")],
+        false,
+    ),
+    (
+        &[("Zone", "zone"), ("Archive", "archive")],
+        &[("Archive", "archive"), ("Able", "able")],
+        &[("Zone", "Archive"), ("Archive", "Able")],
+        false,
+    ),
+    // A table that takes the name of one that goes.
+    (
+        &[("Active", "active"), ("Archive", "archive")],
+        &[("Archive", "archive")],
+        &[("Active", "Archive")],
+        true,
+    ),
+    // Two dump names that change places.
+    (
+        &[("Aone", "x"), ("Btwo", "y")],
+        &[("Aone", "y"), ("Btwo", "x")],
+        &[],
+        true,
+    ),
+    // Three that move on, while another table has a name like a spare one.
+    (
+        &[
+            ("Aone", "x"),
+            ("Btwo", "y"),
+            ("Cthree", "z"),
+            ("Dfour", "oxs-dump-1"),
+        ],
+        &[
+            ("Aone", "y"),
+            ("Btwo", "z"),
+            ("Cthree", "w"),
+            ("Dfour", "oxs-dump-1"),
+        ],
+        &[],
+        true,
+    ),
+    // A table that keeps its name and takes the dump name of one that goes.
+    (&[("Aone", "x"), ("Btwo", "y")], &[("Btwo", "x")], &[], true),
+    // Names that differ in case only are two names.
+    (
+        &[("Aone", "x")],
+        &[("Aone", "x"), ("Btwo", "X")],
+        &[],
+        false,
+    ),
+];
+
+fn named(tables: &[(&str, &str)]) -> BTreeMap<String, String> {
+    (tables.iter())
+        .map(|(name, dump)| (name.to_string(), dump.to_string()))
+        .collect()
+}
+
+fn with_dump_names(tables: &[(&str, &str)]) -> Image {
+    let texts = tables.iter().map(|(name, dump)| table_text(name, dump));
+    load(&texts.collect::<String>())
+}
+
+#[test]
+fn a_dump_name_is_free_before_another_table_takes_it() {
+    for (before, after, names, spare) in DUMP_NAMES {
+        let renames: Vec<RenameHint> = (names.iter())
+            .map(|(old, new)| rename(ObjectKind::Table, None, old, new))
+            .collect();
+        let (from, to) = (with_dump_names(before), with_dump_names(after));
+        let migration = plan_of(&from, &to, &renames);
+        assert_eq!(migration.blockers, Vec::<String>::new(), "{before:?}");
+        let up = &migration.up;
+        assert_eq!(loaded_dump_names(&from, up), named(after), "{up}");
+        assert_eq!(up.contains("DUMP-NAME \"oxs-dump-"), spare, "{up}");
+        let down = migration.down.as_deref().expect("a way back");
+        assert_eq!(loaded_dump_names(&to, down), named(before), "{down}");
+    }
 }

@@ -9,6 +9,7 @@ mod bundle;
 mod changes;
 mod convert;
 mod copy;
+mod dumps;
 mod hints;
 mod names;
 mod risk;

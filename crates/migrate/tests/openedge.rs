@@ -1143,6 +1143,76 @@ fn stop_and_run_again(place: &Place) -> Result<(), String> {
     holds(link.as_mut(), check)
 }
 
+fn names_passed_on(place: &Place) -> Result<(), String> {
+    let table = |name: &str| {
+        typed("integer", "", "")
+            .replace("  DUMP-NAME \"item\"\n", "")
+            .replace("Item", name)
+    };
+    let from = [table("Active"), table("Archive")].concat();
+    let to = [table("Archive"), table("Attic")].concat();
+    let rows = "CREATE Active. ASSIGN Active.Num = 1 Active.Amt = 11.\nCREATE Archive. ASSIGN Archive.Num = 1 Archive.Amt = 22.\n";
+    let (link, _) = with_rows(place, "passed-on", (&from, &to), rows)?;
+    let renames = [
+        rename(ObjectKind::Table, None, "Active", "Archive"),
+        rename(ObjectKind::Table, None, "Archive", "Attic"),
+    ];
+    let migration = plan_of(&load(&from), &load(&to), &renames);
+    let mut link = migrate(link, &migration)?;
+    let check = "FIND Archive. IF Archive.Amt <> 11 THEN RETURN ERROR.\nFIND Attic. IF Attic.Amt <> 22 THEN RETURN ERROR.\n";
+    holds(link.as_mut(), check)
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn equal_tables_that_pass_their_names_on_keep_their_rows() {
+    let place = place();
+    let result = names_passed_on(&place);
+    place.remove("passed-on");
+    settled(result);
+}
+
+/// The dump names of the tables after a migration from `before` to `after`, with no renames.
+fn dump_names_of(place: &Place, before: &str, after: &str) -> Result<Vec<String>, String> {
+    let (mut link, migration) = with_rows(place, "dump-names", (before, after), "")?;
+    if !migration.blockers.is_empty() {
+        return Err(format!("{:?}", migration.blockers));
+    }
+    link = migrate(link, &migration)?;
+    let image = dumped(link.as_mut())?;
+    Ok((image.schema().tables())
+        .map(|(_, table)| format!("{} {:?}", table.display_name, table.dump_name))
+        .collect())
+}
+
+/// OpenEdge refuses a dump name that another table has, or gives a new table another one.
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn dump_names_pass_from_one_table_to_another() {
+    let place = place();
+    let table = |name: &str, dump: &str| {
+        (typed("integer", "", "").replace("\"item\"", &format!("\"{dump}\""))).replace("Item", name)
+    };
+    let both = |one: &str, two: &str| [table("Aone", one), table("Btwo", two)].concat();
+    let mut wrong = Vec::new();
+    for (before, after) in [
+        (table("Item", "item"), table("Product", "item")),
+        (both("x", "y"), both("y", "x")),
+        (both("x", "y"), both("y", "z")),
+        (both("x", "y"), table("Btwo", "x")),
+    ] {
+        let wanted: Vec<String> = (load(&after).schema().tables())
+            .map(|(_, table)| format!("{} {:?}", table.display_name, table.dump_name))
+            .collect();
+        let found = dump_names_of(&place, &before, &after);
+        place.remove("dump-names");
+        if found.as_ref() != Ok(&wanted) {
+            wrong.push(format!("{wanted:?}: {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A copy that cannot convert a value fails and says which, the old field stays,
 /// and a copy that runs again writes only the rows that changed since.
 #[test]

@@ -429,6 +429,12 @@ crates/link/src/child.rs: replace |= with &= in split_lines
 # and the delta writer are right; 20,000 random schema pairs gave no plan that it refused.
 crates/migrate/src/sections.rs: replace prove -> Result<(), Vec<String>> with Ok(())
 
+# migrate: a table that goes while another takes its name in the same load; the loader refuses it.
+crates/migrate/src/dumps.rs: delete match arm ObjectChange::Removed in freed
+
+# migrate: the search for a spare name does not end with its test turned round.
+crates/migrate/src/dumps.rs: delete ! in Spare<'n>::take
+
 # migrate: the limit of 100,000 steps needs a schema of that many scripts and moves.
 crates/migrate/src/steps.rs: replace < with <= in Steps<'_>::push
 
