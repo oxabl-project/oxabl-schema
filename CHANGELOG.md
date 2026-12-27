@@ -22,6 +22,7 @@
 - The MCP server no longer offers the protocol version 2025-03-26, because it does not take the batches of that version. A client that asks for it gets 2025-11-25.
 - When two servers run, `mcp-stdio` keeps using the first one until it stops, then the other. Before, a second server hid the first one, and left no address when it ended.
 - Programs that connect to the MCP server without the token no longer keep an assistant out: the oldest such connection closes when all places are taken.
+- The MCP server ends each connection in an orderly way. Before, on Windows, a client could get a connection reset in place of the end of an answer.
 - The MCP server answers "503 Service Unavailable" when many programs connect at the same moment. Before, it could close a connection with no answer.
 - `mcp-stdio` checks that the server is yours on the same connection as each request, not once at the start. Before, a program that took the port after the app had closed could get the token.
 - `migrate` ends with exit code 1 when it cannot make a change, and names the change on standard error. **`migrate --json` now prints an object** with `files`, `blockers` and `risks`, not a list of files.

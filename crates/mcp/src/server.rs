@@ -257,12 +257,16 @@ fn serve(shared: &Shared, mut connection: Connection, id: u64) {
             protocol::handle(&call, &body)
         };
         let Some(response) = answered else {
-            return;
+            return connection.close();
         };
-        if connection.write(&response, head.keep_alive).is_err() || !head.keep_alive {
+        if !head.keep_alive {
+            return connection.close_with(&response);
+        }
+        if connection.write(&response, true).is_err() {
             return;
         }
     }
+    connection.close();
 }
 
 /// Answers one whole request that is held in memory, as the server answers it on a socket.
@@ -344,6 +348,8 @@ fn answer_error(connection: Connection, error: ReadError) {
     if let Some(status) = error.status() {
         let response = Response::text(status, crate::http::reason(status));
         connection.close_with(&response);
+    } else {
+        connection.close();
     }
 }
 

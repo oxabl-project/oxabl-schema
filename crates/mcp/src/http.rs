@@ -186,6 +186,12 @@ impl Connection {
         }
     }
 
+    /// Closes a connection that has its answers, or that never asked. On Windows a socket that is
+    /// only dropped can reset the connection, and the client loses what it did not read yet.
+    pub fn close(mut self) {
+        linger(&mut self.stream, LINGER_TIME);
+    }
+
     /// # Errors
     ///
     /// The error of the socket.
