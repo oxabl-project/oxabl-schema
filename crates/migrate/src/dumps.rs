@@ -3,10 +3,13 @@
 //! OpenEdge refuses an `UPDATE TABLE` to a dump name that another table has, and gives a new
 //! table another name than its text says, so a name must be free before a table takes it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use oxabl_schema::{ObjectChange, Schema, Table};
+use oxabl_schema::{ObjectChange, Schema, Table, TableDiff};
 use oxabl_schema_image::{Compared, Image};
+
+/// The most shared dump names that a plan names.
+const SHARED_MAX: usize = 20;
 
 /// A table with no dump name has its own name as one.
 fn dump_name(table: &Table) -> &str {
@@ -30,13 +33,15 @@ impl<'n> Spare<'n> {
     }
 
     pub fn take(&mut self) -> String {
-        loop {
+        let used: usize = self.used.iter().map(HashSet::len).sum();
+        for _ in 0..=used {
             let name = format!("oxs-dump-{}", self.next);
             self.next += 1;
             if !self.used.iter().any(|used| used.contains(name.as_str())) {
                 return name;
             }
         }
+        unreachable!("one name more than are in use is free")
     }
 }
 
@@ -52,6 +57,51 @@ pub(crate) fn set_aside(
     })
 }
 
+/// The dump name of each table that a table diff changes, before and after.
+fn sides<'c>(compared: &'c Compared, diff: &TableDiff) -> (Option<&'c Table>, Option<&'c str>) {
+    let before = match &diff.change {
+        ObjectChange::Added => None,
+        ObjectChange::Renamed { from } => compared.from.table(from),
+        _ => compared.from.table(&diff.name),
+    };
+    let after = match &diff.change {
+        ObjectChange::Removed => None,
+        _ => compared.to.table(&diff.name).map(dump_name),
+    };
+    (before, after)
+}
+
+/// A blocker for each dump name that a table takes and that another table of the target has too:
+/// OpenEdge gives a new table another one with no error.
+pub(crate) fn shared(to: &Image, compared: &Compared) -> Vec<String> {
+    let taken: BTreeSet<&str> = (compared.diff.tables.iter())
+        .map(|diff| sides(compared, diff))
+        .filter(|(before, after)| before.map(dump_name) != *after)
+        .filter_map(|(_, after)| after)
+        .collect();
+    if taken.is_empty() {
+        return Vec::new();
+    }
+    let schema = to.schema();
+    let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (_, table) in schema.tables() {
+        let name = dump_name(table);
+        if taken.contains(name) {
+            users.entry(name).or_default().push(&table.display_name);
+        }
+    }
+    (users.iter())
+        .filter(|(_, tables)| tables.len() > 1)
+        .take(SHARED_MAX)
+        .map(|(name, tables)| {
+            format!(
+                "The tables {} and {} both have the dump name {name}. Give each table its own.",
+                tables[0], tables[1]
+            )
+        })
+        .collect()
+}
+
 /// The lines that free each dump name of `from` that another table takes in the change, and the
 /// image after them. `None` when no name passes on.
 pub(crate) fn freed(
@@ -61,15 +111,7 @@ pub(crate) fn freed(
     let mut taken = HashSet::new();
     let mut given = Vec::new();
     for diff in &compared.diff.tables {
-        let before = match &diff.change {
-            ObjectChange::Added => None,
-            ObjectChange::Renamed { from } => compared.from.table(from),
-            _ => compared.from.table(&diff.name),
-        };
-        let after = match &diff.change {
-            ObjectChange::Removed => None,
-            _ => compared.to.table(&diff.name).map(dump_name),
-        };
+        let (before, after) = sides(compared, diff);
         if before.map(dump_name) != after {
             taken.extend(after);
             given.extend(before.map(|table| (table, after)));

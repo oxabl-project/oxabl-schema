@@ -1172,9 +1172,15 @@ fn equal_tables_that_pass_their_names_on_keep_their_rows() {
     settled(result);
 }
 
-/// The dump names of the tables after a migration from `before` to `after`, with no renames.
-fn dump_names_of(place: &Place, before: &str, after: &str) -> Result<Vec<String>, String> {
-    let (mut link, migration) = with_rows(place, "dump-names", (before, after), "")?;
+/// The dump names of the tables after a migration from `before` to `after`.
+fn dump_names_of(
+    place: &Place,
+    before: &str,
+    after: &str,
+    renames: &[RenameHint],
+) -> Result<Vec<String>, String> {
+    let (mut link, _) = with_rows(place, "dump-names", (before, after), "")?;
+    let migration = plan_of(&load(before), &load(after), renames);
     if !migration.blockers.is_empty() {
         return Err(format!("{:?}", migration.blockers));
     }
@@ -1195,16 +1201,24 @@ fn dump_names_pass_from_one_table_to_another() {
     };
     let both = |one: &str, two: &str| [table("Aone", one), table("Btwo", two)].concat();
     let mut wrong = Vec::new();
-    for (before, after) in [
-        (table("Item", "item"), table("Product", "item")),
-        (both("x", "y"), both("y", "x")),
-        (both("x", "y"), both("y", "z")),
-        (both("x", "y"), table("Btwo", "x")),
+    let renamed = |old: &str, new: &str| vec![rename(ObjectKind::Table, None, old, new)];
+    for (before, after, renames) in [
+        (table("Item", "item"), table("Product", "item"), vec![]),
+        (both("x", "y"), both("y", "x"), vec![]),
+        (both("x", "y"), both("y", "z"), vec![]),
+        (both("x", "y"), table("Btwo", "x"), vec![]),
+        // A table that takes the name of a dropped one, and a new table under an old name.
+        (both("x", "y"), table("Btwo", "y"), renamed("Aone", "Btwo")),
+        (
+            table("Aone", "x"),
+            [table("Aone", "x"), table("Cthree", "c")].concat(),
+            renamed("Aone", "Cthree"),
+        ),
     ] {
         let wanted: Vec<String> = (load(&after).schema().tables())
             .map(|(_, table)| format!("{} {:?}", table.display_name, table.dump_name))
             .collect();
-        let found = dump_names_of(&place, &before, &after);
+        let found = dump_names_of(&place, &before, &after, &renames);
         place.remove("dump-names");
         if found.as_ref() != Ok(&wanted) {
             wrong.push(format!("{wanted:?}: {found:?}"));

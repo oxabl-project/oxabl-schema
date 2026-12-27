@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use oxabl_schema::{ObjectChange, SchemaType, Table};
@@ -93,6 +93,49 @@ fn name_before<'n>(change: &'n ObjectChange, name: &'n str) -> &'n str {
         ObjectChange::Renamed { from } => from,
         _ => name,
     }
+}
+
+/// The most names of a ring that a blocker shows.
+const RING_NAMES_MAX: usize = 3;
+
+/// A blocker for each ring of tables or sequences that trade names. The sections would lose such a
+/// rename when the objects are equal but for their names.
+pub(crate) fn traded(compared: &Compared) -> Vec<String> {
+    let tables = compared.diff.tables.iter().map(|d| (&d.change, &d.name));
+    let sequences = (compared.diff.sequences.iter()).map(|d| (&d.change, &d.name));
+    let mut out = rings("tables", tables);
+    out.extend(rings("sequences", sequences));
+    out
+}
+
+fn rings<'n>(
+    kind: &str,
+    changes: impl Iterator<Item = (&'n ObjectChange, &'n String)>,
+) -> Vec<String> {
+    let mut next: BTreeMap<String, &str> = changes
+        .filter_map(|(change, name)| match change {
+            ObjectChange::Renamed { from } => Some((from.to_ascii_lowercase(), name.as_str())),
+            _ => None,
+        })
+        .collect();
+    let mut out = Vec::new();
+    // Each step takes one entry away. A walk that comes back to its start is a ring.
+    while let Some((first, mut name)) = next.pop_first() {
+        let mut names = vec![name];
+        while let Some(after) = next.remove(&name.to_ascii_lowercase()) {
+            name = after;
+            names.push(name);
+        }
+        if name.eq_ignore_ascii_case(&first) {
+            names.truncate(RING_NAMES_MAX);
+            out.push(format!(
+                "The {kind} {} trade names, and no .df file can do that. Give one of them another name first.",
+                names.join(" and ")
+            ));
+        }
+    }
+    out.truncate(BAD_NAMES_MAX);
+    out
 }
 
 fn table_names(table: &Table) -> impl Iterator<Item = &str> {

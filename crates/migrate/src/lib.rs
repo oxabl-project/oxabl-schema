@@ -108,6 +108,8 @@ pub fn plan(
         section.df = with_trailer(&section.df, codepage);
     }
     let mut blockers = names::bad_names(&compared);
+    blockers.extend(names::traded(&compared));
+    blockers.extend(dumps::shared(target, &compared));
     blockers.extend(written.blockers);
     blockers.extend(outcome.blockers);
     let scripts = merge(written.scripts, scripts);

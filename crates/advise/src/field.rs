@@ -191,6 +191,7 @@ fn dump_name_twice(tables: &[&Table], out: &mut Vec<Finding>) {
     let mut by_name: BTreeMap<String, Vec<&Table>> = BTreeMap::new();
     for table in tables {
         if let Some(name) = &table.dump_name {
+            // The database takes two names that differ in case, but Windows has one file for both.
             by_name
                 .entry(name.to_ascii_lowercase())
                 .or_default()

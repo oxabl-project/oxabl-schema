@@ -57,7 +57,7 @@ Some facts about the order:
 - A new index on a table that has rows is built after the post-deploy section, so programs keep working while it builds.
 - A table or an index that moves to another area moves after the offline section, because OpenEdge keeps the area of an existing object when a `.df` file names another one. A LOB field cannot move this way: that step is for you, a dump and load. See [Storage areas](storage-areas.md).
 - A renamed field changes in the post-deploy section, because programs compiled with the old name and with the new name both read it. A renamed table, index or sequence changes offline, because programs compiled with the old name stop working.
-- A dump name belongs to one table at a time. When a table takes the dump name of another, the plan first gives the other one its new dump name, or a temporary one such as `oxs-dump-1` when that is not free yet or when the table goes in a later section.
+- A dump name belongs to one table at a time. When a table takes the dump name of another, the plan first gives the other one its new dump name, or a temporary one such as `oxs-dump-1` when that is not free yet or when the table goes in a later section. A target where two tables have one dump name blocks a plan that gives a table that name.
 - A field with no `MAX-WIDTH` has the width that OpenEdge gives it, so the app does not count that difference as a change.
 
 ## Scripts

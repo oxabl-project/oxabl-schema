@@ -1,12 +1,12 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use oxabl_schema::{Field, RenameHints, Schema, SchemaDiff, Table, diff};
+use oxabl_schema::{Field, NameHint, RenameHints, Schema, SchemaDiff, Table, diff};
 
 use crate::{Image, ObjectKey, schema_of};
 
 /// The difference of two images, with the two schemas that it was made of.
 ///
-/// The schemas hold only the objects that differ and those that a rename names.
+/// The schemas hold only the objects that differ and those that a chain of renames names.
 #[derive(Debug, Clone)]
 pub struct Compared {
     pub from: Schema,
@@ -51,7 +51,13 @@ impl Image {
     #[must_use]
     pub fn compare(&self, other: &Image, hints: &RenameHints) -> Compared {
         let mut changed: BTreeSet<ObjectKey> = self.changed_keys(other).into_iter().collect();
-        changed.extend(renamed_keys(hints));
+        changed.extend(passed_on(&hints.tables, ObjectKey::table, self, other));
+        changed.extend(passed_on(
+            &hints.sequences,
+            ObjectKey::sequence,
+            self,
+            other,
+        ));
         let from = self.schema_of_keys(&changed);
         let to = other.schema_of_keys(&changed);
         let diff = diff(&from, &to, hints);
@@ -73,16 +79,42 @@ impl Image {
     }
 }
 
-/// The objects that the hints name on both sides. One that takes the name of an equal object is
-/// the same text under that name, and still not the same object.
-fn renamed_keys(hints: &RenameHints) -> impl Iterator<Item = ObjectKey> {
-    let tables = (hints.tables.iter())
-        .flat_map(|hint| [&hint.old, &hint.new])
-        .map(|name| ObjectKey::table(name));
-    let sequences = (hints.sequences.iter())
-        .flat_map(|hint| [&hint.old, &hint.new])
-        .map(|name| ObjectKey::sequence(name));
-    tables.chain(sequences)
+/// The names that hints pass on from one object of `from` to another of `to`, as a chain does. An
+/// object that takes the name of an equal one is the same text under that name, and still not the
+/// same object. A chain whose first name stays and whose last name was there is one that ran before.
+/// Names in a ring never ran, as no `.df` file can do that, so the planner must hear of them.
+fn passed_on(
+    hints: &[NameHint],
+    key: fn(&str) -> ObjectKey,
+    from: &Image,
+    to: &Image,
+) -> Vec<ObjectKey> {
+    let mut next = BTreeMap::new();
+    let mut taken = BTreeSet::new();
+    for hint in hints {
+        let (old, new) = (key(&hint.old), key(&hint.new));
+        let there = from.objects.contains_key(&old) && to.objects.contains_key(&new);
+        if there && !next.contains_key(&old) && taken.insert(new.clone()) {
+            next.insert(old, new);
+        }
+    }
+    let mut found = Vec::new();
+    let mut ring: BTreeSet<&ObjectKey> = next.keys().collect();
+    // No two names lead to one, so a walk from a name that nothing leads to ends.
+    for first in next.keys().filter(|old| !taken.contains(old)) {
+        let chain: Vec<&ObjectKey> = std::iter::successors(Some(first), |name| next.get(name))
+            .take(next.len() + 1)
+            .collect();
+        for name in &chain {
+            ring.remove(name);
+        }
+        let last = chain.last().copied().unwrap_or(first);
+        if !(to.objects.contains_key(first) && from.objects.contains_key(last)) {
+            found.extend(chain.into_iter().cloned());
+        }
+    }
+    found.extend(ring.into_iter().cloned());
+    found
 }
 
 fn not_stored(from: &Schema, to: &Schema) -> Vec<NotStored> {

@@ -764,14 +764,74 @@ fn equal_objects_that_pass_their_names_on_are_renamed() {
 
 /// No `.df` file swaps two names, and a plan that did nothing would leave the rows as they are.
 #[test]
-fn equal_tables_that_swap_names_block_the_plan() {
+fn objects_that_trade_names_block_the_plan() {
+    let changed = TWINS
+        .replace("ORDER 10", "ORDER 20")
+        .replace("INCREMENT 1", "INCREMENT 2");
+    for (kind, noun, one, two) in [
+        (ObjectKind::Table, "tables", "Active", "Archive"),
+        (ObjectKind::Sequence, "sequences", "NextA", "NextB"),
+    ] {
+        let renames = [rename(kind, None, one, two), rename(kind, None, two, one)];
+        let said = format!("The {noun} {two} and {one} trade names, and no .df file can do that.");
+        for to in [TWINS, &changed] {
+            let blockers = plan_of(&load(TWINS), &load(to), &renames).blockers;
+            assert!(
+                blockers.iter().any(|b| b.starts_with(&said)),
+                "{blockers:?}"
+            );
+        }
+    }
+}
+
+/// A version keeps its renames, and a database that has them already gets the same plan request.
+#[test]
+fn renames_that_ran_before_change_nothing() {
     let renames = [
+        rename(ObjectKind::Table, None, "First", "ACTIVE"),
         rename(ObjectKind::Table, None, "Active", "Archive"),
-        rename(ObjectKind::Table, None, "Archive", "Active"),
+        rename(ObjectKind::Sequence, None, "NextA", "NextB"),
     ];
-    let image = load(TWINS);
-    let migration = plan_of(&image, &image, &renames);
-    assert!(!migration.blockers.is_empty(), "{migration:#?}");
+    let to = TWINS.replacen("\"Id\"", "\"Key\"", 1);
+    let labelled = to.replace(
+        "ADD TABLE \"Archive\"\n",
+        "ADD TABLE \"Archive\"\n  LABEL \"Old\"\n",
+    );
+    let to = load(&to);
+    for hints in [&renames[..], &renames[1..2], &renames[2..]] {
+        let migration = plan_of(&to, &to, hints);
+        assert_eq!(migration.up, "", "{hints:?}");
+        assert!(changes(&to, &to, hints).objects.is_empty(), "{hints:?}");
+        let up = plan_of(&to, &load(&labelled), hints).up;
+        assert!(up.contains("LABEL \"Old\""), "{up}");
+        assert!(!up.contains("DROP ") && !up.contains("RENAME "), "{up}");
+    }
+}
+
+#[test]
+fn a_dump_name_that_two_tables_of_the_target_have_blocks_the_plan() {
+    let held = [("Aone", "x")];
+    for (before, after, blocked) in [
+        (&held[..], &[("Aone", "x"), ("Btwo", "x")][..], true),
+        (&[], &[("Aone", "x"), ("Btwo", "x")], true),
+        (
+            &[("Aone", "x"), ("Btwo", "y")],
+            &[("Aone", "x"), ("Btwo", "x")],
+            true,
+        ),
+        (&held, &[("Aone", "x"), ("Btwo", "X")], false),
+        // A file that has it already: the plan takes no dump name.
+        (
+            &[("Aone", "x"), ("Btwo", "x")],
+            &[("Aone", "x"), ("Btwo", "x"), ("Cthree", "z")],
+            false,
+        ),
+    ] {
+        let blockers = plan_of(&with_dump_names(before), &with_dump_names(after), &[]).blockers;
+        let wanted = "The tables Aone and Btwo both have the dump name x. Give each table its own.";
+        let wanted: &[&str] = if blocked { &[wanted] } else { &[] };
+        assert_eq!(blockers, wanted, "{after:?}");
+    }
 }
 
 /// The dump name of each table after the directives of `up`, one at a time, as OpenEdge loads
