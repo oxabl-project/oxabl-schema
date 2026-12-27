@@ -370,6 +370,9 @@ impl Link for SimLink {
     }
 }
 
+/// How a project that cannot be saved refuses to close.
+const NOT_SAVED: &str = "Your changes could not be saved.";
+
 /// What the engine should hold, as the bytes of exported drafts.
 #[derive(Default)]
 struct Model {
@@ -1048,6 +1051,10 @@ impl Sim {
             panic!("project")
         };
         if project.is_some_and(|project| project.path == PROJECT) {
+            // The project was saved to make way for the new one, which did not come.
+            if !answer.is_err_and(|failure| failure.message.starts_with(NOT_SAVED)) {
+                self.model.saved = self.model.draft.clone();
+            }
             return;
         }
         if answer.is_ok() {
