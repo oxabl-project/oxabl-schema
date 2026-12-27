@@ -313,6 +313,8 @@ fn third_part(run: &mut Run) {
     run.create(&shell);
     run.select(&shell, "Customer");
     run.shot(handle, "big-schema");
+    // With the note there, the settings are below the edge of the rail, which scrolls.
+    run.act(handle, |window, cx| window.click("not-kept-hide", cx));
     run.act(handle, |window, cx| window.click("go-settings", cx));
     run.shot(handle, "big-settings");
     run.act(handle, |window, cx| window.click("go-guide", cx));
