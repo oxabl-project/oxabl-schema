@@ -693,6 +693,33 @@ fn clients_without_the_token_keep_no_place_from_one_with_it() {
 }
 
 #[test]
+fn a_connection_with_too_many_requests_ends_after_the_last_answer() {
+    const SERVED: usize = 10_000;
+    let rig = shop(NONE);
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n\
+         Authorization: Bearer {TOKEN}\r\nContent-Length: {}\r\n\r\n{PING}",
+        rig.host,
+        PING.len()
+    );
+    let mut stream = TcpStream::connect(&rig.host).must("a connection");
+    let wait = Some(Duration::from_secs(20));
+    stream.set_read_timeout(wait).must("a timeout");
+    let mut sender = stream.try_clone().must("the sending side");
+    // More than the server reads ahead, so it closes with input that it did not read.
+    let all = request.repeat(SERVED + 500);
+    let sending = std::thread::spawn(move || sender.write_all(all.as_bytes()).is_ok());
+    let mut answers = Vec::new();
+    stream.read_to_end(&mut answers).must("an end, not a reset");
+    let count = answers
+        .windows(12)
+        .filter(|bytes| bytes == b"HTTP/1.1 200")
+        .count();
+    assert_eq!(count, SERVED);
+    assert!(sending.join().is_ok_and(|sent| sent));
+}
+
+#[test]
 fn stops_at_once_when_dropped_even_with_idle_clients() {
     let rig = shop(NONE);
     let host = rig.host.clone();
