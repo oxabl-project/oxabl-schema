@@ -1411,21 +1411,31 @@ const FITS: [Fit; 6] = [
             "01022030Z",
             "01/02/2030T10:00",
             "01/02/30+01",
+            "01/02/2030\t10",
         ],
         copies: &[
             ("12/31/2026", "DATE(12, 31, 2026)"),
             ("01022030", "DATE(1, 2, 2030)"),
+            ("01022030 ", "DATE(1, 2, 2030)"),
+            ("12312030\t", "DATE(12, 31, 2030)"),
         ],
     },
     Fit {
         to: "datetime",
-        stops: &["01/01/30 10:00:00.000", "1/2/3 10:00:00.000", "01/01/30+01"],
+        stops: &[
+            "01/01/30 10:00:00.000",
+            "1/2/3 10:00:00.000",
+            "01/01/30+01",
+            "12/31/2026 10:00-05:00",
+            "12/31/2026 10:00Z",
+        ],
         copies: &[
             (
                 "12/31/2026 10:00:00.000",
                 "DATETIME(12, 31, 2026, 10, 0, 0, 0)",
             ),
             ("01022030T10:00", "DATETIME(1, 2, 2030, 10, 0, 0, 0)"),
+            (" 12-31-2026 10:00", "DATETIME(12, 31, 2026, 10, 0, 0, 0)"),
         ],
     },
     Fit {
@@ -1447,7 +1457,9 @@ fn fit_problems(place: &Place, fit: &Fit) -> Result<Vec<String>, String> {
     for value in fit.stops {
         set_amt(link.as_mut(), 1, value)?;
         let (passed, output) = copy_of(link.as_mut(), &migration)?;
-        if passed || !output.contains(value) {
+        // A message shows a tab as blanks.
+        let named = value.split('\t').all(|part| output.contains(part));
+        if passed || !named {
             wrong.push(format!("{}: {value:?} copies ({passed}): {output}", fit.to));
         }
     }

@@ -428,6 +428,9 @@ fn a_copy_of_text_names_the_format_that_it_reads() {
     let (_, title) = risk("datetime");
     assert!(title.contains("fewer than four digits"), "{title}");
     assert!(!title.contains("with a time"), "{title}");
+    assert!(title.contains("stops at a time zone"), "{title}");
+    let (_, title) = risk("datetime-tz");
+    assert!(!title.contains("time zone"), "{title}");
     let (abl, title) = risk("decimal");
     assert!(abl.contains("INITIAL \"AMERICAN\""), "{abl}");
     assert!(

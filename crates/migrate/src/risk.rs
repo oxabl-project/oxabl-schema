@@ -615,6 +615,9 @@ fn copy_risk(
         Some(TextForm::Dates) if to.data_type == SchemaType::Date => {
             " The script reads dates as month, day, year, with a line at its top to change that, and stops at a date with a time and at a year of fewer than four digits."
         }
+        Some(TextForm::Dates) if to.data_type == SchemaType::Datetime => {
+            " The script reads dates as month, day, year, with a line at its top to change that, and stops at a time zone and at a year of fewer than four digits."
+        }
         Some(TextForm::Dates) => {
             " The script reads dates as month, day, year, with a line at its top to change that, and stops at a year of fewer than four digits."
         }

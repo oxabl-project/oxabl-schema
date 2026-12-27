@@ -437,14 +437,19 @@ fn a_copy_of_text_stops_at_a_value_that_the_new_type_would_change() {
     assert!(places(&decimal, "<= iPlaces"), "{decimal}");
     // A second run knows a copied row by the value that the field keeps, not by the text.
     assert!(decimal.contains("ROUND(vNew, iPlaces) = "), "{decimal}");
-    let one_word = |abl: &str| abl.contains("NUM-ENTRIES(TRIM(");
+    let one_word = |abl: &str| abl.contains("NUM-ENTRIES(cText, \" \") = 1");
     assert!(one_word(&copy("date")));
     assert!(!one_word(&copy("datetime")));
-    // The year of a date, where the date order of the script puts it, has four digits.
+    // The day that the text says is the day that is kept, whatever the conversion makes of it.
     for kind in ["date", "datetime", "datetime-tz"] {
         let abl = copy(kind);
-        assert!(abl.contains(", cDateFormat)"), "{kind}: {abl}");
-        assert!(abl.contains("FUNCTION yearOk"), "{kind}: {abl}");
+        assert!(
+            abl.contains("dayOf(cText, cDateFormat) = "),
+            "{kind}: {abl}"
+        );
+        assert!(abl.contains("FUNCTION dayOf"), "{kind}: {abl}");
     }
-    assert!(!copy(INTEGER).contains("yearOk"));
+    let stops_at_a_zone = |kind: &str| copy(kind).contains("NOT hasZone(cText)");
+    assert!(stops_at_a_zone("datetime") && !stops_at_a_zone("datetime-tz"));
+    assert!(!copy(INTEGER).contains("dayOf"));
 }

@@ -70,21 +70,36 @@ const NUMBER_FUNCTIONS: &str = concat!(
     "END FUNCTION.\n"
 );
 
-/// Whether a date in text has a year of four digits, where the order of the session puts it. Eight
-/// digits with nothing between them always do.
+/// `dayOf` reads the day of a text by itself, or gives unknown when the text does not say one day
+/// with a year of four digits: the conversions of ABL take many texts for another day with no
+/// error. `hasZone` tells a time zone, which a datetime moves to the zone of the session.
 const DATE_FUNCTIONS: &str = concat!(
-    "FUNCTION yearOk RETURNS LOGICAL (INPUT pcText AS CHARACTER, INPUT pcOrder AS CHARACTER):\n",
+    "FUNCTION dayOf RETURNS DATE (INPUT pcText AS CHARACTER, INPUT pcOrder AS CHARACTER):\n",
     "  DEFINE VARIABLE cDay AS CHARACTER NO-UNDO.\n",
-    "  DEFINE VARIABLE cYear AS CHARACTER NO-UNDO.\n",
-    "  cDay = ENTRY(1, TRIM(pcText), \" \").\n",
+    "  DEFINE VARIABLE dDay AS DATE NO-UNDO.\n",
+    "  cDay = ENTRY(1, pcText, \" \").\n",
     "  IF INDEX(cDay, \"T\") > 0 THEN\n",
     "    cDay = SUBSTRING(cDay, 1, INDEX(cDay, \"T\") - 1).\n",
     "  cDay = REPLACE(REPLACE(cDay, \"-\", \"/\"), \".\", \"/\").\n",
-    "  IF NUM-ENTRIES(cDay, \"/\") = 3 THEN\n",
-    "    cYear = ENTRY(IF pcOrder BEGINS \"y\" THEN 1 ELSE 3, cDay, \"/\").\n",
-    "  ELSE IF LENGTH(cDay) = 8 THEN\n",
-    "    cYear = cDay.\n",
-    "  RETURN LENGTH(cYear) >= 4 AND TRIM(cYear, \"0123456789\") = \"\".\n",
+    "  IF LENGTH(cDay) = 8 AND NUM-ENTRIES(cDay, \"/\") = 1 THEN\n",
+    "    cDay = IF pcOrder BEGINS \"y\"\n",
+    "      THEN SUBSTRING(cDay, 1, 4) + \"/\" + SUBSTRING(cDay, 5, 2) + \"/\" + SUBSTRING(cDay, 7, 2)\n",
+    "      ELSE SUBSTRING(cDay, 1, 2) + \"/\" + SUBSTRING(cDay, 3, 2) + \"/\" + SUBSTRING(cDay, 5, 4).\n",
+    "  IF NUM-ENTRIES(cDay, \"/\") <> 3 OR TRIM(REPLACE(cDay, \"/\", \"\"), \"0123456789\") <> \"\" THEN\n",
+    "    RETURN ?.\n",
+    "  IF LENGTH(ENTRY(INDEX(pcOrder, \"y\"), cDay, \"/\")) < 4 THEN\n",
+    "    RETURN ?.\n",
+    "  dDay = DATE(\n",
+    "    INTEGER(ENTRY(INDEX(pcOrder, \"m\"), cDay, \"/\")),\n",
+    "    INTEGER(ENTRY(INDEX(pcOrder, \"d\"), cDay, \"/\")),\n",
+    "    INTEGER(ENTRY(INDEX(pcOrder, \"y\"), cDay, \"/\"))) NO-ERROR.\n",
+    "  RETURN dDay.\n",
+    "END FUNCTION.\n",
+    "FUNCTION hasZone RETURNS LOGICAL (INPUT pcText AS CHARACTER):\n",
+    "  DEFINE VARIABLE cTime AS CHARACTER NO-UNDO.\n",
+    "  cTime = REPLACE(pcText, \"T\", \" \").\n",
+    "  cTime = SUBSTRING(cTime, LENGTH(ENTRY(1, cTime, \" \")) + 1).\n",
+    "  RETURN INDEX(cTime, \"-\") > 0 OR INDEX(cTime, \"+\") > 0 OR INDEX(cTime, \"Z\") > 0.\n",
     "END FUNCTION.\n"
 );
 
@@ -157,10 +172,18 @@ impl Copy<'_> {
     fn convert(&self, buffer: &str, at: &str, function: &str) -> String {
         let (table, source) = (self.table, self.source);
         let read = format!("{buffer}.{source}{at}");
-        let call = if function.is_empty() {
-            read.clone()
+        let dates = text_form(self.from, self.to) == Some(TextForm::Dates);
+        // A blank after eight digits makes DATE read six of them.
+        let (clean, value) = if dates {
+            let clean = format!("cText = TRIM(REPLACE({read}, CHR(9), \" \")).\n");
+            (clean, "cText".to_string())
         } else {
-            format!("{function}({read})")
+            (String::new(), read.clone())
+        };
+        let call = if function.is_empty() {
+            value.clone()
+        } else {
+            format!("{function}({value})")
         };
         let present = if self.from.data_type == SchemaType::Character {
             format!("{read} <> ? AND TRIM({read}) <> \"\"")
@@ -169,9 +192,9 @@ impl Copy<'_> {
         };
         let label = string(&format!("{table}.{source}"));
         let mut out = format!(
-            "vNew = ?.\nASSIGN vNew = {call} NO-ERROR.\nIF (ERROR-STATUS:ERROR OR vNew = ?) AND {present} THEN DO:\n  MESSAGE \"Does not convert:\" {label} STRING({read}) \"in the row\" STRING(rRow).\n  RETURN ERROR \"A value does not convert.\".\nEND.\n"
+            "{clean}vNew = ?.\nASSIGN vNew = {call} NO-ERROR.\nIF (ERROR-STATUS:ERROR OR vNew = ?) AND {present} THEN DO:\n  MESSAGE \"Does not convert:\" {label} STRING({read}) \"in the row\" STRING(rRow).\n  RETURN ERROR \"A value does not convert.\".\nEND.\n"
         );
-        if let Some(fits) = self.fits(&read) {
+        if let Some(fits) = self.fits(&value) {
             out.push_str(&format!(
                 "IF vNew <> ? AND NOT ({fits}) THEN DO:\n  MESSAGE \"Does not fit:\" {label} STRING({read}) \"in the row\" STRING(rRow).\n  RETURN ERROR \"A value does not fit.\".\nEND.\n"
             ));
@@ -187,8 +210,8 @@ impl Copy<'_> {
     /// A logical expression that says whether the text `read` has no more than
     /// the new type keeps, for the conversions that ABL does with no error: a
     /// fraction that an integer rounds, places beyond the field, a group of
-    /// digits that is not a group of thousands, a time that a date drops, a year of fewer than four
-    /// digits, which the session reads in its own century.
+    /// digits that is not a group of thousands, a time that a date drops, a zone that a datetime
+    /// drops, a day that is not the one that the text says.
     fn fits(&self, read: &str) -> Option<String> {
         match (text_form(self.from, self.to), &self.to.data_type) {
             (Some(TextForm::Numbers), SchemaType::Decimal) => Some(format!(
@@ -198,9 +221,12 @@ impl Copy<'_> {
                 "placesOf({read}, SESSION:NUMERIC-DECIMAL-POINT) = 0 AND groupsOk({read}, SESSION:NUMERIC-SEPARATOR, SESSION:NUMERIC-DECIMAL-POINT)"
             )),
             (Some(TextForm::Dates), SchemaType::Date) => Some(format!(
-                "NUM-ENTRIES(TRIM({read}), \" \") = 1 AND INDEX({read}, \"T\") = 0 AND INDEX({read}, \":\") = 0 AND yearOk({read}, cDateFormat)"
+                "NUM-ENTRIES({read}, \" \") = 1 AND INDEX({read}, \"T\") = 0 AND dayOf({read}, cDateFormat) = vNew"
             )),
-            (Some(TextForm::Dates), _) => Some(format!("yearOk({read}, cDateFormat)")),
+            (Some(TextForm::Dates), SchemaType::Datetime) => Some(format!(
+                "NOT hasZone({read}) AND dayOf({read}, cDateFormat) = DATE(vNew)"
+            )),
+            (Some(TextForm::Dates), _) => Some(format!("dayOf({read}, cDateFormat) = DATE(vNew)")),
             _ => None,
         }
     }
@@ -218,7 +244,10 @@ impl Copy<'_> {
         }
         match text_form(self.from, self.to) {
             Some(TextForm::Numbers) => out.push_str(NUMBER_FUNCTIONS),
-            Some(TextForm::Dates) => out.push_str(DATE_FUNCTIONS),
+            Some(TextForm::Dates) => {
+                out.push_str("DEFINE VARIABLE cText AS CHARACTER NO-UNDO.\n");
+                out.push_str(DATE_FUNCTIONS);
+            }
             None => {}
         }
         out.push('\n');
