@@ -1055,11 +1055,19 @@ fn a_suggestion_becomes_a_command_that_a_person_can_check() {
 }
 
 /// The error of a start that fails, without the line that the test program itself prints.
-fn dial_text(connection: &Connection) -> String {
-    let text = match dialer().dial(connection, &Cancel::default()) {
+fn dial_error(connection: &Connection) -> String {
+    match dialer().dial(connection, &Cancel::default()) {
         Err(error) => error.to_string(),
         Ok(link) => panic!("the link started: {:?}", link.facts()),
-    };
+    }
+}
+
+fn dial_text(connection: &Connection) -> String {
+    without_header(&dial_error(connection))
+}
+
+/// The text without the line that the test program, which stands in for the runtime, prints first.
+fn without_header(text: &str) -> String {
     let kept: Vec<&str> = text
         .lines()
         .filter(|line| *line != "running 1 test")
@@ -1127,21 +1135,28 @@ fn an_answer_of_millions_of_bytes_is_read() {
 
 #[test]
 fn what_a_runtime_printed_before_it_ended_is_in_the_error() {
-    let text = |mode: &str| {
+    let raw = |mode: &str| {
         let (connection, _) = connection_with(mode, Access::ReadOnly, "script.txt", &[mode]);
-        dial_text(&connection)
+        dial_error(&connection)
     };
+    let text = |mode: &str| without_header(&raw(mode));
     let details = |text: &str| text.split_once("\n\n").map(|(_, rest)| rest.to_string());
-    let lines = text("stderr-lines");
-    let wanted: Vec<String> = (20..=30)
+    // The header comes on the other output, so it takes the place of line 20 when it comes late.
+    let lines = details(&raw("stderr-lines")).must("the details");
+    let wanted: Vec<String> = (21..=30)
         .map(|number| format!("line {number}"))
         .chain(["y".repeat(400)])
         .collect();
-    assert_eq!(details(&lines), Some(wanted.join("\n")), "{lines}");
-    let flood = details(&text("stderr-flood")).must("the details");
-    assert!(flood.ends_with("THE END"), "{}", flood.len());
+    assert_eq!(lines.lines().count(), 12, "{lines}");
+    assert!(
+        without_header(&lines).ends_with(&wanted.join("\n")),
+        "{lines}"
+    );
+    let flood = details(&raw("stderr-flood")).must("the details");
     assert_eq!(flood.lines().count(), 12);
     assert!(flood.lines().all(|line| line.len() <= 400));
+    let flood = without_header(&flood);
+    assert!(flood.ends_with("THE END"), "{}", flood.len());
     let last = details(&text("no-newline")).must("the details");
     assert_eq!(last, "last words without an end");
     let said =

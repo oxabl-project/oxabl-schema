@@ -382,6 +382,9 @@ fn the_change_in_view_stays_the_one_that_discard_names(cx: &mut TestAppContext) 
 }
 
 fn click_label(ui: &Ui, cx: &mut TestAppContext, text: &str) {
+    ui.wait(cx, text, |window, _| {
+        !window.find_all_by_label(text).is_empty()
+    });
     ui.act(cx, |window, cx| {
         let path = window.find_by_label(text).path().to_vec();
         window.click(path.last().cloned().unwrap_or_else(|| panic!("an id")), cx);
@@ -633,7 +636,7 @@ fn text_typed_for_another_table_asks_too_when_its_table_changed_meanwhile(cx: &m
     });
     ui.call(cx, label("City", "Town of the assistant"));
     ui.settle(cx);
-    click_label(&ui, cx, "Customer");
+    click_label(&ui, cx, "Customer, changed");
     ui.wait(cx, "the text again", |window, _| {
         window.try_find("text-apply").is_some()
     });
