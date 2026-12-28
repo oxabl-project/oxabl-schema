@@ -4,7 +4,7 @@
 //! `stored.dump.df` is the dump of OpenEdge 12.8.9 after a load of it. A test of
 //! `oxabl_schema_migrate` makes that dump again on a real database.
 
-use oxabl_schema::RenameHints;
+use oxabl_schema::{RenameHints, diff, read_rename_hints};
 use oxabl_schema_image::{Compared, Image, not_kept_sentence, not_stored_sentence};
 
 const WRITTEN: &str = include_str!("fixtures/stored.df");
@@ -197,4 +197,99 @@ fn a_text_that_is_the_unknown_value_is_no_text() {
     );
     let initial = field("date\n  FORMAT \"99/99/99\"\n  INITIAL ?\n");
     assert!(load(&initial).to_df().contains("  INITIAL ?\n"));
+}
+
+/// A schema with one table, one index and one sequence, each with its own lines.
+fn whole(name: &str, [table, field, index, sequence]: [&str; 4]) -> String {
+    format!(
+        "ADD SEQUENCE \"{name}Seq\"\n{sequence}  INCREMENT 1\n\n\
+         ADD TABLE \"{name}\"\n{table}  DUMP-NAME \"t\"\n\n\
+         ADD FIELD \"{name}F\" OF \"{name}\" AS {field}  ORDER 10\n\n\
+         ADD FIELD \"Key\" OF \"{name}\" AS integer\n  ORDER 20\n\n\
+         ADD INDEX \"{name}Pk\" ON \"{name}\"\n{index}  PRIMARY\n  INDEX-FIELD \"Key\" ASCENDING\n\n"
+    )
+}
+
+const AREA: &str = "  AREA \"Schema Area\"\n";
+const OTHER_AREA: &str = "  AREA \"Other\"\n";
+
+/// Compares both ways, under one name and with every object renamed, and checks that the two
+/// schemas that come back differ in just what the difference says. Gives how many attributes
+/// differ.
+fn attributes_apart(from: [&str; 4], to: [&str; 4]) -> usize {
+    let (hints, problems) = read_rename_hints("T,A,B\nF,B,AF,BF\nI,B,APk,BPk\nS,ASeq,BSeq\n");
+    assert_eq!(problems, Vec::<String>::new());
+    let mut counts = Vec::new();
+    for (from, to) in [(from, to), (to, from)] {
+        for (name, hints) in [("A", &RenameHints::default()), ("B", &hints)] {
+            let (from, to) = (load(&whole("A", from)), load(&whole(name, to)));
+            let compared = from.compare(&to, hints);
+            assert_eq!(compared.diff, diff(&compared.from, &compared.to, hints));
+            assert_eq!(compared.diff.hint_problems, Vec::<String>::new());
+            let changes = (compared.diff.tables.iter())
+                .flat_map(|table| {
+                    let fields = table.fields.iter().map(|field| field.attributes.len());
+                    let indexes = table.indexes.iter().map(|index| index.attributes.len());
+                    fields.chain(indexes).chain([table.attributes.len()])
+                })
+                .sum::<usize>();
+            let sequences = compared.diff.sequences.iter();
+            counts.push(changes + sequences.map(|s| s.attributes.len()).sum::<usize>());
+            if name == "A" && counts.last() == Some(&0) {
+                assert!(compared.diff.is_empty(), "{:?}", compared.diff);
+            }
+        }
+    }
+    assert!(counts.iter().all(|count| *count == counts[0]), "{counts:?}");
+    counts[0]
+}
+
+#[test]
+fn a_default_is_no_change_of_any_object_under_any_name() {
+    let bare = ["", "character\n", "", ""];
+    let filled = "character\n  FORMAT \"x(8)\"\n  INITIAL \"\"\n  POSITION 5\n  MAX-WIDTH 16\n";
+    assert_eq!(
+        attributes_apart(bare, [AREA, filled, AREA, "  INITIAL 0\n"]),
+        0
+    );
+    assert_eq!(attributes_apart(bare, [AREA, "character\n", "", ""]), 0);
+    assert_eq!(attributes_apart(bare, ["", "character\n", AREA, ""]), 0);
+    assert_eq!(
+        attributes_apart(bare, ["", "character\n", "", "  INITIAL 0\n"]),
+        0
+    );
+    let number = ["", "decimal\n  DECIMALS 2\n", "", ""];
+    let width = "decimal\n  INITIAL \"0\"\n  DECIMALS 2\n  MAX-WIDTH 17\n";
+    assert_eq!(attributes_apart(number, ["", width, "", ""]), 0);
+    let photo = "blob\n  INITIAL ?\n  LOB-BYTES 104857600\n";
+    assert_eq!(
+        attributes_apart(["", "blob\n", "", ""], ["", photo, "", ""]),
+        0
+    );
+}
+
+#[test]
+fn a_change_beside_a_default_stays_in_the_difference() {
+    let bare = ["", "character\n", "", ""];
+    let filled = "character\n  FORMAT \"x(8)\"\n  LABEL \"A\"\n";
+    assert_eq!(
+        attributes_apart(bare, [OTHER_AREA, "character\n", "", ""]),
+        1
+    );
+    assert_eq!(
+        attributes_apart(bare, ["", "character\n", OTHER_AREA, ""]),
+        1
+    );
+    assert_eq!(
+        attributes_apart(bare, ["", "character\n", "", "  INITIAL 5\n"]),
+        1
+    );
+    assert_eq!(
+        attributes_apart(bare, [AREA, filled, AREA, "  MIN-VAL 1\n"]),
+        2
+    );
+    let labelled = "  AREA \"Schema Area\"\n  LABEL \"T\"\n";
+    let described = "  AREA \"Schema Area\"\n  DESCRIPTION \"I\"\n";
+    let all = [labelled, filled, described, "  INITIAL 0\n  MAX-VAL 9\n"];
+    assert_eq!(attributes_apart(bare, all), 4);
 }
