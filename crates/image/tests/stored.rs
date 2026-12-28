@@ -80,6 +80,8 @@ fn a_change_that_a_database_stores_is_still_a_difference() {
         ("date\n  INITIAL ?\n", "date\n  INITIAL \"TODAY\"\n"),
         ("character\n  LABEL \"A\"\n", "character\n  LABEL ?\n"),
         ("character\n  LABEL \"\"\n", "character\n"),
+        ("character\n  DESCRIPTION \"A\"\n", "character\n"),
+        ("character\n  LENGTH 5\n", "character\n"),
         (
             "integer\n  EXTENT 3\n",
             "integer\n  EXTENT 3\n  MAX-WIDTH 24\n",
@@ -128,6 +130,55 @@ fn an_attribute_that_a_database_drops_is_named_when_it_changes() {
         not_stored_sentence(&compared.not_stored).as_deref(),
         Some("A database does not store: DECIMALS of T.F, LOB-SIZE of T.F.")
     );
+    let number = compare(&field("integer\n"), &field("integer\n  LENGTH 5\n"));
+    assert!(number.diff.is_empty(), "{:?}", number.diff);
+    assert_eq!(
+        not_stored_sentence(&number.not_stored).as_deref(),
+        Some("A database does not store: LENGTH of T.F.")
+    );
+    let text = compare(&field("character\n"), &field("character\n  LENGTH 5\n"));
+    assert_eq!(not_stored_sentence(&text.not_stored), None);
+}
+
+#[test]
+fn each_text_that_is_the_unknown_value_goes_and_the_others_stay() {
+    let texts = [
+        "FORMAT",
+        "LABEL",
+        "COLUMN-LABEL",
+        "DESCRIPTION",
+        "HELP",
+        "VALEXP",
+        "VALMSG",
+        "VIEW-AS",
+    ];
+    for unknown in texts {
+        let lines: String = (texts.iter())
+            .map(|keyword| match *keyword == unknown {
+                true => format!("  {keyword} ?\n"),
+                false => format!("  {keyword} \"{keyword} text\"\n"),
+            })
+            .collect();
+        let written = load(&field(&format!("character\n{lines}"))).to_df();
+        assert!(!written.contains('?'), "{written}");
+        for keyword in texts {
+            let there = written.contains(&format!("  {keyword} \"{keyword} text\"\n"));
+            assert_eq!(there, keyword != unknown, "{keyword} of {written}");
+        }
+    }
+}
+
+#[test]
+fn both_sides_take_the_stored_form_where_they_differ() {
+    let other = field("character\n  HELP \"\"\n").replace("\"T\"", "\"Same\"");
+    let large = "character\n  MAX-WIDTH 20\n  LOB-BYTES 1048576\n";
+    let from = load(&(field(large) + &other));
+    let plain = "character\n  MAX-WIDTH 20\n";
+    let to = load(&(field(plain) + &other));
+    let (stored_from, stored_to) = from.as_stored(&to);
+    let stored = field("character\n  MAX-WIDTH 1048576\n");
+    assert_eq!(stored_from, load(&(stored + &other)));
+    assert_eq!(stored_to, to);
 }
 
 #[test]

@@ -330,6 +330,21 @@ fn a_renamed_field_keeps_the_width_that_openedge_gave_it() {
 }
 
 #[test]
+fn a_field_that_loses_the_settings_of_a_large_object_gets_its_own_width_back() {
+    let build = |extra: &str| [table("T", ""), field("T", "f", CHARACTER, 10, extra)].concat();
+    let large =
+        build("  MAX-WIDTH 20\n  LOB-AREA \"Data\"\n  LOB-BYTES 104857600\n  LOB-SIZE 100M\n");
+    let migration = plan_of(&load(&large), &load(&build("  MAX-WIDTH 20\n")), &[]);
+    assert_eq!(migration.blockers, Vec::<String>::new());
+    assert!(
+        migration.up.contains("  MAX-WIDTH 20\n"),
+        "{}",
+        migration.up
+    );
+    assert!(!migration.up.contains("LOB-"), "{}", migration.up);
+}
+
+#[test]
 fn another_width_or_format_is_a_change() {
     let changed = |from: &str, to: &str| {
         let build = |extra: &str| [table("T", ""), field("T", "f", CHARACTER, 10, extra)].concat();
