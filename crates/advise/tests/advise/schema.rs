@@ -24,6 +24,7 @@ pub fn dirty() -> Image {
     areas_and_indexes(&mut df);
     widths_and_names(&mut df);
     odd_fields(&mut df);
+    large_objects(&mut df);
     df.image()
 }
 
@@ -106,6 +107,25 @@ fn widths_and_names(df: &mut Df) {
     keyed(df, "Long", "  AREA \"Data\"");
     df.field("Long", "Big", "character", &text(2000, 1800));
     df.index("Long", "ByBig", "  AREA \"Idx\"", &["Big"]);
+}
+
+fn large_objects(df: &mut Df) {
+    keyed(df, "Lob", "  AREA \"Data\"");
+    let settings = "  LOB-AREA \"Data\"\n  LOB-BYTES 104857600\n  LOB-SIZE 100M";
+    let zip = format!("{}\n{settings}", text(10, 20));
+    df.field("Lob", "Zip", "character", &zip);
+    df.field(
+        "Lob",
+        "Region",
+        "character",
+        &format!("{}\n  LOB-SIZE 10", text(10, 20)),
+    );
+    df.field(
+        "Lob",
+        "Photo",
+        "blob",
+        &format!("  FORMAT \"x(8)\"\n  INITIAL ?\n{settings}"),
+    );
 }
 
 fn odd_fields(df: &mut Df) {
@@ -323,7 +343,7 @@ fn every_fix_applies_and_removes_its_finding() {
         assert!(new.is_empty(), "{} brings {new:?}", finding.code);
         fixed_codes.insert(finding.code.clone());
     }
-    let expected: BTreeSet<String> = ["FD006", "FD013", "IX001", "NM001", "SQ001"]
+    let expected: BTreeSet<String> = ["FD006", "FD013", "FD014", "IX001", "NM001", "SQ001"]
         .iter()
         .map(|code| (*code).to_string())
         .collect();

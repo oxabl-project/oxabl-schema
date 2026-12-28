@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A database that was made from a `.df` file has no difference from it.** OpenEdge fills in what a file leaves out and drops what an object cannot have, such as `LOB-SIZE` on a text field. Compare, Simulate and Apply now use what a database stores. Before, Simulate failed and Apply stopped at a table that the migration did not touch.
+- **Simulate and Apply say what differs**, with the value in the database and in the version. Before, they named the table only.
+- Simulate compares the old schema with the test database before the migration. A value that OpenEdge stores in another way, and that the migration does not change, is a note and not a failure.
+- The new finding `FD014` names fields that are no `BLOB` or `CLOB` and have `LOB-BYTES`, `LOB-SIZE` or `LOB-AREA`. `LOB-BYTES` can give a text field a width of 100 MB. The fix removes them.
+- `LABEL ?` in a `.df` file is no label, as in OpenEdge, and so for the other texts. Before, an export wrote the label `"?"`.
+- The width that OpenEdge gives an array with no `MAX-WIDTH` is right for every format and type.
 - A plan that you ask for with new renames keeps the renames that its version holds, and **Save** keeps both. Before, the new answers replaced the held ones, and a rename that the version held could turn into a drop and an add.
 - **A table or a sequence that takes the name of an equal one is renamed**, as when `Archive` becomes `Attic` and `Active` becomes `Archive`. Before, the plan did not see the rename when both had the same definition, dropped one of them, and left its rows out. A plan stops when two tables or two sequences trade names, which no `.df` file can do. Before, it could leave them as they were with no word.
 - **A dump name can pass from one table to another**, as when a new table takes the dump name of a dropped one, or two tables trade theirs. The plan frees the name first. Before, OpenEdge gave the new table another dump name with no word, or refused the whole section. A plan stops when two tables of the target have the dump name that one of them takes.

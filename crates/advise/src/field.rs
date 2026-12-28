@@ -5,7 +5,7 @@ use oxabl_schema_api::{AttributeEdit, Edit, Finding};
 
 use crate::rule::{
     FD001, FD002, FD003, FD004, FD005, FD006, FD007, FD008, FD009, FD010, FD011, FD012, FD013,
-    field_object, table_object,
+    FD014, field_object, table_object,
 };
 use crate::text::{DATE, NUMBER_TYPE, TEXT, list, name_bits, noun};
 
@@ -22,6 +22,7 @@ pub(crate) fn check(table: &Table, out: &mut Vec<Finding>) {
     trigger_without_crc(table, out);
     no_width(table, out);
     width_cut(table, out);
+    large_object_settings(table, out);
     text_as_data(table, out);
     word_index_missing(table, out);
 }
@@ -132,6 +133,50 @@ fn width_cut(table: &Table, out: &mut Vec<Finding>) {
     if !names.is_empty() {
         let note = format!("May cut values: {}.", list(&names));
         let mut finding = FD006.finding(Some(table_object(&table.display_name)), Some(note));
+        finding.fix = edits;
+        out.push(finding);
+    }
+}
+
+/// The settings of a `BLOB` or a `CLOB` that a field of another type has, by keyword.
+fn large_object_keywords(field: &Field) -> Vec<&'static str> {
+    let Some(details) = field.details.as_deref() else {
+        return Vec::new();
+    };
+    if matches!(field.data_type, SchemaType::Blob | SchemaType::Clob) {
+        return Vec::new();
+    }
+    let set = [
+        ("LOB-AREA", details.lob_area.is_some()),
+        ("LOB-BYTES", details.lob_bytes.is_some()),
+        ("LOB-SIZE", details.lob_size.is_some()),
+    ];
+    (set.into_iter())
+        .filter_map(|(keyword, is_set)| is_set.then_some(keyword))
+        .collect()
+}
+
+fn large_object_settings(table: &Table, out: &mut Vec<Finding>) {
+    let mut names = Vec::new();
+    let mut edits = Vec::new();
+    for field in &table.fields {
+        let keywords = large_object_keywords(field);
+        if keywords.is_empty() {
+            continue;
+        }
+        let bytes = field.details.as_ref().and_then(|details| details.lob_bytes);
+        names.push(match bytes {
+            Some(bytes) => format!("{} with a width of {bytes}", field.display_name),
+            None => field.display_name.clone(),
+        });
+        edits.extend(keywords.into_iter().map(|keyword| Edit::Unset {
+            object: field_object(&table.display_name, &field.display_name),
+            keyword: keyword.to_string(),
+        }));
+    }
+    if !names.is_empty() {
+        let note = format!("Not a BLOB or CLOB: {}.", list(&names));
+        let mut finding = FD014.finding(Some(table_object(&table.display_name)), Some(note));
         finding.fix = edits;
         out.push(finding);
     }

@@ -105,7 +105,7 @@ State f3 i1 None findings 0 label None area Some("Misc")
 Supplier f14 i1 None findings 1 label None area Some("Inventory")
 SupplierItemXref f2 i2 None findings 0 label None area Some("Inventory")
 TimeSheet f9 i1 None findings 0 label None area Some("Employee")
-Warehouse f9 i3 None findings 1 label None area Some("Inventory")
+Warehouse f9 i3 None findings 2 label None area Some("Inventory")
 Vacation f3 i1 Some(Removed) findings 0 label None area Some("Employee")
 sequence NextAudit Some(Added)
 sequence NextBinNum None
@@ -502,7 +502,8 @@ Some(Added) Sequence NextAudit None
 problems ["line 1: the table `Ghost` is not in the first schema"]
 likely []
 changes of a missing tag: NotFound: There is no tag nope.
---- findings: 27 ---
+--- findings: 28 ---
+FD014 Warning Some("Warehouse") Field has the settings of a large object
 IX001 Warning Some("warehousename") Index repeats another index
 IX004 Warning Some("Feedback") Table has no unique index
 IX006 Warning Some("InventoryTrans") Table has no index of its own

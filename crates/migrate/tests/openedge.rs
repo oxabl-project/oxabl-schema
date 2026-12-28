@@ -832,13 +832,20 @@ const WIDTH_CASES: &[(&str, Option<&str>, u32, Option<u32>)] = &[
     ("integer", Some(">>9"), 0, None),
     ("integer", None, 0, None),
     ("integer", Some(">>9"), 3, None),
+    ("integer", None, 3, None),
+    ("integer", Some("->,>>>,>>9"), 4, None),
     ("int64", Some(">>9"), 0, None),
+    ("int64", None, 2, None),
     ("int64", Some(">>9"), 2, None),
     ("decimal", Some(">>9.99"), 0, Some(0)),
     ("decimal", Some(">>9.99"), 0, Some(2)),
     ("decimal", Some(">>9.99"), 0, Some(10)),
     ("decimal", None, 0, None),
     ("decimal", Some(">>9.99"), 3, Some(5)),
+    ("decimal", None, 3, None),
+    ("decimal", Some("->>,>>9.99"), 2, Some(2)),
+    ("logical", None, 2, None),
+    ("logical", Some("active/inactive"), 2, None),
     ("logical", Some("yes/no"), 0, None),
     ("logical", Some("yes/no"), 3, None),
     ("date", Some("99/99/9999"), 0, None),
@@ -913,6 +920,64 @@ fn default_widths_match_openedge() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The text of the schema that a new database dumps after it loads `text`.
+fn dump_after(place: &Place, name: &str, text: &str) -> String {
+    let result = place.create(name).and_then(|database| {
+        let mut link = place.open(&database, Access::Develop)?;
+        let cancel = Cancel::default();
+        link.load(text, &cancel).map_err(|e| e.to_string())?;
+        link.dump(&cancel).map_err(|e| e.to_string())
+    });
+    place.remove(name);
+    result.unwrap_or_else(|why| panic!("{why}"))
+}
+
+/// The attributes that differ, other than an order that is not set.
+fn stored_apart(written: &str, dump: &str) -> Vec<String> {
+    let changes = changes(&load(written), &load(dump), &[]);
+    let mut found = Vec::new();
+    for object in &changes.objects {
+        for change in std::iter::once(object).chain(&object.members) {
+            let own =
+                |a: &&oxabl_schema_api::AttributeChange| !(a.keyword == "ORDER" && a.old.is_none());
+            let attributes: Vec<_> = change.attributes.iter().filter(own).collect();
+            let whole = !matches!(change.kind, None | Some(ChangeKind::Changed));
+            if whole || !attributes.is_empty() {
+                found.push(format!(
+                    "{:?} {:?} {attributes:?}",
+                    change.object, change.kind
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+#[ignore = "needs an OpenEdge runtime"]
+fn a_schema_is_what_openedge_gives_back_after_a_load() {
+    let place = place();
+    let written = include_str!("../../image/tests/fixtures/stored.df");
+    let dump = dump_after(&place, "stored", written);
+    assert_eq!(stored_apart(written, &dump), Vec::<String>::new());
+    let kept = include_str!("../../image/tests/fixtures/stored.dump.df");
+    assert_eq!(stored_apart(kept, &dump), Vec::<String>::new());
+
+    // The end of the file needs a database with encryption, and one format has a space too many.
+    let sports =
+        include_str!("../../image/tests/fixtures/sp2k.df").replace("+HH:MM \"", "+HH:MM\"");
+    let end = sports.find("UPDATE INDEX ").unwrap_or(sports.len());
+    let in_areas: Vec<&str> = (sports[..end].lines())
+        .map(|line| match line.starts_with("  AREA ") {
+            true => "  AREA \"Data\"",
+            false => line,
+        })
+        .collect();
+    let sports = in_areas.join("\n") + "\n";
+    let dump = dump_after(&place, "sports", &sports);
+    assert_eq!(stored_apart(&sports, &dump), Vec::<String>::new());
 }
 
 /// The cases whose scripts read or write numbers and dates, in a session

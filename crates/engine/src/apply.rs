@@ -9,8 +9,9 @@ use oxabl_schema_image::{Digest, Image};
 use oxabl_schema_link::{Cancel, Storage};
 
 use crate::database::{
-    Action, DatabaseSide, Planned, announce_end, announce_start, differ, for_person, planned,
+    Action, DatabaseSide, Planned, announce_end, announce_start, for_person, planned,
 };
+use crate::differ::differ;
 use crate::exports::Exports;
 use crate::schema::storage;
 use crate::{Leg, Record, Run, lock};
@@ -32,7 +33,7 @@ pub(crate) fn digest_text(digest: &Digest) -> String {
 /// builds and area moves, and the LOB areas that a person moves.
 fn after(leg: &Leg, steps: &[Planned<'_>], count: usize) -> Result<Image, Failure> {
     let invalid = |text: String| Failure::new(FailureKind::Invalid, text);
-    let mut image = leg.from.clone();
+    let (mut image, _) = leg.from.as_stored(&leg.to);
     for planned in steps.iter().take(count) {
         if let Action::Person(_) = planned.action {
             image = lob_areas(image, &leg.to);

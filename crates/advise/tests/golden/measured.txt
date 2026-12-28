@@ -16,9 +16,9 @@ US012 Warning : Transactions run long
 US013 Warning : Record lock waits are high
     500 waits for 10000 locks. Shorten transactions or lock fewer records.
 US015 Warning : Tables are outside the statistics range
-    Set -tablerangesize to 50 for 28 tables. The server counts reads of the tables it covers only.
+    Set -tablerangesize to 50 for 29 tables. The server counts reads of the tables it covers only.
 US016 Warning : Indexes are outside the statistics range
-    Set -indexrangesize to 50 for 44 indexes. The server counts reads of the indexes it covers only.
+    Set -indexrangesize to 50 for 45 indexes. The server counts reads of the indexes it covers only.
 US001 Hint Dormant.Old: Index has no reads
     None in 10 days. Check for month-end jobs before you drop it.
 US002 Hint Dup: Table takes most reads

@@ -11,6 +11,7 @@ mod client;
 pub mod codepage;
 mod connections;
 mod database;
+mod differ;
 mod discard;
 mod edits;
 mod exports;
@@ -49,7 +50,7 @@ pub use client::{Client, Pending, SAVE_DELAY};
 ///
 /// The names of the tables and sequences that differ.
 pub fn database_matches(found: &Image, wanted: &Image) -> Result<(), String> {
-    database::differ(found, wanted)
+    differ::differ(found, wanted)
 }
 pub use find::{FIND_LIMIT_MAX, FIND_TEXT_MAX};
 pub use memory::MemoryShelf;

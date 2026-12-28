@@ -58,7 +58,7 @@ Some facts about the order:
 - A table or an index that moves to another area moves after the offline section, because OpenEdge keeps the area of an existing object when a `.df` file names another one. A LOB field cannot move this way: that step is for you, a dump and load. See [Storage areas](storage-areas.md).
 - A renamed field changes in the post-deploy section, because programs compiled with the old name and with the new name both read it. A renamed table, index or sequence changes offline, because programs compiled with the old name stop working.
 - A dump name belongs to one table at a time. When a table takes the dump name of another, the plan first gives the other one its new dump name, or a temporary one such as `oxs-dump-1` when that is not free yet or when the table goes in a later section. A target where two tables have one dump name blocks a plan that gives a table that name.
-- A field with no `MAX-WIDTH` has the width that OpenEdge gives it, so the app does not count that difference as a change.
+- A database does not keep every `.df` as it is written: it fills in what the file leaves out, such as the `MAX-WIDTH` of a field, and drops what an object cannot have. The app compares what a database stores, so such a difference is not a change. See [Compare](compare.md#what-a-database-stores).
 
 ## Scripts
 
@@ -117,13 +117,15 @@ Choose **Simulate**. You need a [connection](database.md), and the migration mus
 
 1. Check the migration.
 2. Make a test database.
-3. Load the old schema.
+3. Load the old schema, and compare it with the old version.
 4. Make test rows: three rows in each table that changes, with values that suit the new type of a field, and with the triggers of those tables off.
 5. Each step of the migration, in the order above.
 6. Read the new schema.
 7. Compare it with the new version.
 
 A script is a program: it runs on this computer with your rights, and can do anything you can. When the migration has scripts that the app did not write, such as scripts from a project that someone sent you, Simulate names them and stops. Read them, then choose **Run the scripts**. An assistant cannot answer for you. If a script changes after Simulate named it, Simulate names it again and runs nothing.
+
+When OpenEdge stores a value of the old version in a way that the app does not know, the step that loads it says so and the run goes on. At the end, a value that differed in the same way before the migration is a note. Every other difference is a failure, and the message names the field and both values, as `These differ: Item.Name (LABEL is "A" in the database and "B" in the version).`
 
 The panel shows each step as it runs, with the time it takes and what its script printed. **Stop** ends the run. At the end it says **Every step passed.** or **A step failed.**, with the message of each step and what to do next. The scratch database is removed when the run ends, with the files that its exports wrote.
 
@@ -137,7 +139,7 @@ You can apply a migration to a connection with **Develop** access. A read-only c
 2. Choose **Apply**.
 3. Type the name of the connection to confirm. The question lists the data that the migration may lose.
 
-Before it loads anything, the app reads the schema of the database and compares it with the schema that the migration starts from. If they differ, it stops and lists the first differences. Fix the difference, or plan from the database as it is.
+Before it loads anything, the app reads the schema of the database and compares it with the schema that the migration starts from. If they differ, it stops and lists the first differences with the value of each side. Fix the difference, or plan from the database as it is.
 
 Apply and Simulate run only the plan on the screen. When the plan changed in the meantime, for example because an assistant saved another script, the app shows the new one and runs nothing. An assistant can apply a plan that may lose data only after it read that plan.
 

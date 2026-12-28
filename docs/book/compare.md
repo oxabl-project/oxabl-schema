@@ -18,7 +18,7 @@ Here you see what changed between two schemas, decide which changes are renames,
 - An empty database.
 - A `.df` file.
 
-A file that holds [attributes the app does not keep](open-a-schema.md#what-the-app-does-not-keep) says so above the list, and a difference in those is not shown. A change of `CATEGORY` on a table, or of `CAN-READ` or `CAN-WRITE` on a field, is not a difference either, because a database does not store them. The app names them above the list, so that you know why a changed table has no change to show. The swap button between them switches the sides. The comparison runs again on its own when the project changes.
+A file that holds [attributes the app does not keep](open-a-schema.md#what-the-app-does-not-keep) says so above the list, and a difference in those is not shown. A change of an attribute that [a database does not store](compare.md#what-a-database-stores) is not a difference either. The app names them above the list, so that you know why a changed table has no change to show. The swap button between them switches the sides. The comparison runs again on its own when the project changes.
 
 ## Read the result
 
@@ -73,3 +73,13 @@ Pick **Database** as one side to see how a database differs from a version. This
 The **History** tab lists the versions that changed the object you picked, newest first. Each entry has the version, the time, the message, the author and each attribute that changed. Choose **Older versions** to read further back.
 
 A table or a field that a saved migration renamed is followed under its old name. A rename that no migration saved ends the history there, and the object shows as added.
+
+## What a database stores
+
+OpenEdge changes a schema a little when it loads it. After one load and one dump the text stays the same. The app compares two schemas as a database stores them, so a `.df` file and a database that was made from it have no difference:
+
+- **Values that the file leaves out** are those that OpenEdge fills in: the `FORMAT`, `INITIAL` and `MAX-WIDTH` of the data type, `LOB-BYTES` of a large object, the area `Schema Area`, and the `POSITION` of a field.
+- **Attributes that an object cannot have** are dropped: `DECIMALS` on a field that is not a decimal, `LENGTH` on a field that is not a character, and `LOB-AREA` and `LOB-SIZE` on a field that is no `BLOB` or `CLOB`. A database does not store `CATEGORY`, `CAN-READ` and `CAN-WRITE` on any object.
+- **`LOB-BYTES` on a field that is no large object** sets its `MAX-WIDTH`. The finding `FD014` on the [Health](health.md) screen names such fields.
+- **Empty texts** such as `HELP ""` and `DESCRIPTION ""` are no text. An empty `LABEL` or `COLUMN-LABEL` is kept. `LABEL ?` is no label.
+- **An empty `INITIAL`** is `0` for a number, `no` for a logical and `?` for a date.

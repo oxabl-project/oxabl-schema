@@ -998,6 +998,8 @@ struct Spy {
     fail: Mutex<u32>,
     /// What each script prints.
     says: Mutex<String>,
+    /// A text that a load stores as another one.
+    stores: Mutex<Option<(String, String)>>,
 }
 
 struct AreasDialer {
@@ -1016,8 +1018,13 @@ impl Dialer for AreasDialer {
         }))
     }
 
-    fn dial_scratch(&self, c: &Connection, cancel: &Cancel) -> Result<Box<dyn Link>, LinkError> {
-        self.dial(c, cancel)
+    fn dial_scratch(&self, _: &Connection, _: &Cancel) -> Result<Box<dyn Link>, LinkError> {
+        Ok(Box::new(Areas {
+            schema: Arc::default(),
+            facts: DatabaseFacts::default(),
+            deaf: self.deaf,
+            spy: Arc::clone(&self.spy),
+        }))
     }
 }
 
@@ -1064,6 +1071,9 @@ impl Link for Areas {
             .apply_df(df)
             .map_err(|e| LinkError::Refused(e.to_string()))?;
         *schema = with_areas(&loaded.image.to_df());
+        if let Some((written, stored)) = &*self.spy.stores.lock().must() {
+            *schema = schema.replace(written, stored);
+        }
         Ok(())
     }
     fn run(&mut self, abl: &str, _: &Cancel) -> Result<ScriptRun, LinkError> {
@@ -1154,6 +1164,97 @@ fn a_table_that_the_database_puts_in_an_area_ends_as_done() {
     assert!(next.passed, "{next:?}");
 }
 
+/// The simulation of `version` on a database that stores `written` as `stored`.
+fn simulated_with(edit: &str, (written, stored): (&str, &str)) -> Simulation {
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let spy = Arc::new(Spy::default());
+    *spy.stores.lock().must() = Some((written.into(), stored.into()));
+    let client = areas_spied(&shop, false, spy, Box::new(MemoryWorld::new()));
+    let version = add(&client, edit, "An edit");
+    let simulate = Command::SimulateMigration {
+        version,
+        run_scripts: false,
+        scripts: None,
+        plan: None,
+    };
+    match call(&client, simulate) {
+        Reply::Simulation(simulation) => simulation,
+        other => panic!("no simulation: {other:?}"),
+    }
+}
+
+fn message_of<'s>(simulation: &'s Simulation, step: &str) -> &'s str {
+    let step = simulation.steps.iter().find(|s| s.name == step);
+    step.and_then(|s| s.message.as_deref()).unwrap_or_default()
+}
+
+const LOAD_OLD: &str = "Load the old schema";
+const COMPARE_NEW: &str = "Compare with the new version";
+
+#[test]
+fn a_value_that_the_database_stores_in_its_own_way_is_a_note_when_nothing_changes_it() {
+    let quirk = ("FORMAT \"x(30)\"", "FORMAT \"X(30)\"");
+    let run = simulated_with(NOTE, quirk);
+    assert!(run.passed, "{run:?}");
+    let differ = "Item.Name (FORMAT is \"X(30)\" in the database and \"x(30)\" in the version)";
+    for step in [LOAD_OLD, COMPARE_NEW] {
+        assert!(message_of(&run, step).contains(differ), "{step}: {run:?}");
+    }
+    assert!(message_of(&run, LOAD_OLD).contains("Apply compares them too"));
+}
+
+#[test]
+fn a_change_that_the_database_does_not_store_fails_the_simulation() {
+    let quirk = ("\"Note number\"", "\"NOTE\"");
+    let note = NOTE.replace("  ORDER 10", "  LABEL \"Note number\"\n  ORDER 10");
+    let run = simulated_with(&note, quirk);
+    assert!(!run.passed, "{run:?}");
+    assert_eq!(message_of(&run, LOAD_OLD), "");
+    assert_eq!(
+        message_of(&run, COMPARE_NEW),
+        "These differ: Note.NoteNum (LABEL is \"NOTE\" in the database and \"Note number\" in the version)."
+    );
+}
+
+/// The settings of a large object on a text field, as an old schema may have them. A database
+/// drops all but the width.
+const LARGE: &str = "  LOB-AREA \"Schema Area\"\n  LOB-BYTES 104857600\n  LOB-SIZE 100M\n";
+
+#[test]
+fn an_apply_goes_on_over_settings_that_no_database_stores() {
+    let city = format!(
+        "ADD TABLE \"City\"\n  DUMP-NAME \"city\"\n\nADD FIELD \"Zip\" OF \"City\" AS character\n  FORMAT \"x(10)\"\n  INITIAL \"\"\n  MAX-WIDTH 20\n{LARGE}  ORDER 10\n\n"
+    );
+    let shop = std::fs::read_to_string(fixture("shop.df")).must();
+    let spy = Arc::new(Spy::default());
+    let stored = (
+        "  MAX-WIDTH 20\n".to_owned() + LARGE,
+        "  MAX-WIDTH 104857600\n".into(),
+    );
+    *spy.stores.lock().must() = Some(stored);
+    let client = areas_spied(&shop, false, spy, Box::new(MemoryWorld::new()));
+    let first = add(&client, &city, "Cities");
+    assert!(applied(&client, first, None).passed);
+    let note = add(&client, NOTE, "Notes");
+    let run = applied(&client, note, None);
+    assert!(run.passed, "{run:?}");
+
+    let object = ObjectName {
+        kind: ObjectKind::Field,
+        table: Some("City".into()),
+        name: "Zip".into(),
+    };
+    let unset = |keyword: &str| Edit::Unset {
+        object: object.clone(),
+        keyword: keyword.into(),
+    };
+    let edits = ["LOB-AREA", "LOB-BYTES", "LOB-SIZE"].map(unset).to_vec();
+    call(&client, Command::Edit { edits });
+    let narrow = commit(&client, "A plain width");
+    let run = applied(&client, narrow, None);
+    assert!(run.passed, "{run:?}");
+}
+
 #[test]
 fn a_stopped_apply_ends_when_the_person_types_the_name() {
     let shop = std::fs::read_to_string(fixture("shop.df")).must();
@@ -1168,7 +1269,12 @@ fn a_stopped_apply_ends_when_the_person_types_the_name() {
         confirm: confirm.into(),
     };
     let shown = refused(&client, end(""));
-    assert!(shown.message.contains("These differ: Note."), "{shown}");
+    assert!(
+        shown
+            .message
+            .contains("These differ: Note (not in the database)."),
+        "{shown}"
+    );
     assert!(shown.message.contains("Type dev"), "{shown}");
     call(&client, end("dev"));
     let Reply::Applied(records) = call(&client, Command::Applied) else {
@@ -1178,7 +1284,12 @@ fn a_stopped_apply_ends_when_the_person_types_the_name() {
     let color = version_with(&client, "Color", None);
     let behind = refused(&client, apply(color, None));
     assert!(behind.message.contains("not at version 2"), "{behind}");
-    assert!(behind.message.contains("These differ: Note."), "{behind}");
+    assert!(
+        behind
+            .message
+            .contains("These differ: Note (not in the database)."),
+        "{behind}"
+    );
     assert!(behind.message.contains("Import from database"), "{behind}");
     let again = refused(&client, end("dev"));
     assert!(again.message.contains("did not stop"), "{again}");

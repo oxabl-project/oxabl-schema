@@ -32,6 +32,7 @@ These need no connection.
 | `FD011` | Problem | Dump name is used twice | Give each table its own. |
 | `FD012` | Hint | Dates or numbers may be kept as text | Check the types, as typed fields sort and compare correctly. |
 | `FD013` | Hint | Text may need a word index | Word searches on these fields read every record. |
+| `FD014` | Warning | Field has the settings of a large object | Remove them: LOB-BYTES sets the width of the field, and a database drops the others. |
 | `IX001` | Warning | Index repeats another index | Drop it to save space and speed up writes. |
 | `IX002` | Warning | Table has many indexes | Drop the indexes that no query needs. |
 | `IX003` | Hint | Index starts with a yes/no field | Two values split the rows poorly. Start with a more selective field. |

@@ -1,12 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use oxabl_schema::{Field, NameHint, RenameHints, Schema, SchemaDiff, Table, diff};
+use oxabl_schema::{NameHint, RenameHints, Schema, SchemaDiff, Table, diff};
 
-use crate::{Image, ObjectKey, schema_of};
+use crate::{Image, ObjectKey, schema_of, stored};
 
 /// The difference of two images, with the two schemas that it was made of.
 ///
-/// The schemas hold only the objects that differ and those that a chain of renames names.
+/// The schemas hold only the objects that differ and those that a chain of renames names, as
+/// a database stores them. A change that a database would not see is not in `diff`, and `to` has
+/// the value of `from` there.
 #[derive(Debug, Clone)]
 pub struct Compared {
     pub from: Schema,
@@ -28,9 +30,6 @@ pub struct NotStored {
 
 /// The most changes that [`not_stored_sentence`] names.
 const NAMES_MAX: usize = 5;
-
-/// The keys of the extras of a field that a database does not store, folded.
-const FIELD_KEYWORDS: [&str; 2] = ["can-read", "can-write"];
 
 impl Image {
     /// The objects that are not equal in `other`, in the order of keys.
@@ -60,8 +59,11 @@ impl Image {
         ));
         let from = self.schema_of_keys(&changed);
         let to = other.schema_of_keys(&changed);
-        let diff = diff(&from, &to, hints);
         let not_stored = not_stored(&from, &to);
+        let from = stored::stored_schema(from);
+        let to = stored::stored_schema(to);
+        let mut diff = diff(&from, &to, hints);
+        let to = stored::settle(&mut diff, &from, to);
         Compared {
             from,
             to,
@@ -143,22 +145,18 @@ fn fields_not_stored(old: &Table, new: &Table, found: &mut Vec<NotStored>) {
         else {
             continue;
         };
-        for keyword in FIELD_KEYWORDS {
-            if extra(field, keyword) != extra(other, keyword) {
-                found.push(NotStored {
-                    object: format!("{}.{}", old.display_name, field.display_name),
-                    keyword: keyword.to_ascii_uppercase(),
-                });
-            }
-        }
+        let (gone, new) = (stored::dropped(field), stored::dropped(other));
+        let mut keywords: Vec<&str> = (gone.iter().chain(&new))
+            .filter(|dropped| !(gone.contains(dropped) && new.contains(dropped)))
+            .map(|(keyword, _)| *keyword)
+            .collect();
+        keywords.sort_unstable();
+        keywords.dedup();
+        found.extend(keywords.into_iter().map(|keyword| NotStored {
+            object: format!("{}.{}", old.display_name, field.display_name),
+            keyword: keyword.to_ascii_uppercase(),
+        }));
     }
-}
-
-fn extra(field: &Field, keyword: &str) -> Vec<String> {
-    (field.extras.iter())
-        .filter(|(key, _)| &**key == keyword)
-        .map(|(_, value)| value.clone())
-        .collect()
 }
 
 /// One plain sentence that says which changes a database would not keep, or `None` when there

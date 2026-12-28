@@ -305,13 +305,13 @@ fn findings_are_filtered_by_code_level_and_table() {
     let rig = sports(NONE);
     let all = rig.ok("findings", &json!({}));
     let list = all["result"].as_array().must("findings").clone();
-    assert_eq!(list.len(), 24);
+    assert_eq!(list.len(), 26);
     assert!(list.iter().all(|finding| finding.get("fix").is_none()));
     let fixable: Vec<&Value> = list
         .iter()
         .filter(|finding| finding.get("fix_edits").is_some())
         .collect();
-    assert_eq!(fixable.len(), 10);
+    assert_eq!(fixable.len(), 11);
     assert!(
         fixable
             .iter()
@@ -343,7 +343,7 @@ fn findings_are_filtered_by_code_level_and_table() {
         .collect();
     assert_eq!(levels, BTreeSet::from(["warning"]));
     let hints = rig.ok("findings", &json!({ "level": "hint" }));
-    assert_eq!(hints["page"]["total"], 24);
+    assert_eq!(hints["page"]["total"], 26);
     assert_eq!(
         rig.ok("findings", &json!({ "level": "problem" }))["page"]["total"],
         0
@@ -362,7 +362,7 @@ fn findings_are_filtered_by_code_level_and_table() {
     );
     assert_eq!(combined["page"]["total"], 1);
     let paged = rig.ok("findings", &json!({ "offset": 20 }));
-    assert_eq!(paged["page"]["count"], 4);
+    assert_eq!(paged["page"]["count"], 6);
     assert_eq!(
         rig.failure_message("findings", &json!({ "level": "bogus" })),
         "level is hint, warning or problem."

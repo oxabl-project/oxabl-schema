@@ -14,6 +14,7 @@ mod object;
 mod part;
 mod retype;
 mod scan;
+mod stored;
 mod trailer;
 
 use std::borrow::Cow;
@@ -22,8 +23,8 @@ use std::sync::Arc;
 
 use oxabl_common::FileId;
 use oxabl_schema::{
-    LineEnd, PrintOptions, Schema, SchemaLoader, Sequence, Table, print_sequence, print_table,
-    trailer, trailer_count,
+    LineEnd, PrintOptions, Schema, SchemaLoader, Sequence, Table, print_sequence, trailer,
+    trailer_count,
 };
 
 pub use attribute::attribute_text;
@@ -31,6 +32,7 @@ pub use compare::{Compared, NotStored, not_stored_sentence};
 pub use edit::EditProblem;
 pub use kept::{NAMES_SHOWN_MAX, NotKept, not_kept_sentence};
 pub use object::{Digest, Object, ObjectKey};
+pub use stored::default_max_width;
 pub use trailer::Trailer;
 
 /// The most objects of one image.
@@ -315,7 +317,10 @@ impl Source<'_> {
                 ObjectKey::sequence(&sequence.display_name),
                 print_sequence(sequence),
             ),
-            Source::Table(table) => (ObjectKey::table(&table.display_name), print_table(table)),
+            Source::Table(table) => (
+                ObjectKey::table(&table.display_name),
+                stored::print_known(table),
+            ),
         };
         if key.name().is_empty() {
             return Err("An object without a name was left out.".to_owned());

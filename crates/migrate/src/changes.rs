@@ -7,11 +7,10 @@ use oxabl_schema::{
 use oxabl_schema_api::{
     AttributeChange, ChangeKind, ObjectChange, ObjectKind, ObjectName, RenameHint, SchemaChanges,
 };
-use oxabl_schema_image::{Compared, Image, ObjectKey, not_stored_sentence};
+use oxabl_schema_image::{Image, ObjectKey, not_stored_sentence};
 
 use crate::hints::rename_hints;
 use crate::names::fold;
-use crate::width;
 
 /// The most pairs of a removed and an added object that one search scores.
 const PAIRS_MAX: usize = 100_000;
@@ -25,11 +24,7 @@ pub(crate) fn changes(from: &Image, to: &Image, renames: &[RenameHint]) -> Schem
     for diff in &compared.diff.tables {
         let (kind, old_name) = kind_of(&diff.change);
         let old = old_name.as_deref().unwrap_or(&diff.name);
-        let members = table_members(&compared, diff);
-        let only_widths = members.is_empty() && diff.attributes.is_empty();
-        if only_widths && matches!(diff.change, Change::Changed | Change::Same) {
-            continue;
-        }
+        let members = table_members(diff);
         objects.push(ObjectChange {
             object: top(ObjectKind::Table, &diff.name),
             kind,
@@ -78,21 +73,12 @@ pub(crate) fn changes(from: &Image, to: &Image, renames: &[RenameHint]) -> Schem
     }
 }
 
-/// The changes of the fields and indexes of a table. A field whose only
-/// change spells out the width that OpenEdge gives it is not changed.
-fn table_members(compared: &Compared, diff: &TableDiff) -> Vec<ObjectChange> {
+/// The changes of the fields and indexes of a table.
+fn table_members(diff: &TableDiff) -> Vec<ObjectChange> {
     let mut members = Vec::with_capacity(diff.fields.len() + diff.indexes.len());
     for field in &diff.fields {
-        let (a, b) = width::pair(compared, diff, field);
-        let kept: Vec<AttrChange> = (field.attributes.iter())
-            .filter(|c| !width::same_width(c, a, b))
-            .cloned()
-            .collect();
-        if kept.is_empty() && field.change == Change::Changed {
-            continue;
-        }
         let object = member(ObjectKind::Field, &diff.name, &field.name);
-        members.push(leaf(object, &field.change, &kept));
+        members.push(leaf(object, &field.change, &field.attributes));
     }
     for index in &diff.indexes {
         let object = member(ObjectKind::Index, &diff.name, &index.name);

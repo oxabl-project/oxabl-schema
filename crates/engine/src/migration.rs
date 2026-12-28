@@ -482,7 +482,7 @@ impl SchemaSide {
             return Err(Miss::Database);
         };
         let wanted = self.version_image(version)?;
-        let found = match crate::database::differ(&live, &wanted) {
+        let found = match crate::differ::differ(&live, &wanted) {
             Ok(()) => format!("The database has version {}.", version.0),
             Err(differ) => differ,
         };

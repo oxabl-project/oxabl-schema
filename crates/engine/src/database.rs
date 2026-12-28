@@ -3,13 +3,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use oxabl_schema_api::{
-    Access, AttributeChange, ChangeKind, Command, Connection, ConnectionState, Event, Failure,
-    FailureKind, Migration, ObjectChange, Reply, Simulation, SimulationStep, StepAction, VersionId,
+    Access, Command, Connection, ConnectionState, Event, Failure, FailureKind, Migration, Reply,
+    Simulation, SimulationStep, StepAction, VersionId,
 };
 use oxabl_schema_image::{Image, not_kept_sentence};
 use oxabl_schema_link::{Cancel, Dialer, Link, LinkError, Storage};
 
 use crate::connections;
+use crate::differ::{differ_since, differences, note_before};
 use crate::exports::Exports;
 use crate::{Connected, DatabaseJob, Run, Saved, SchemaJob, Shared, Step};
 
@@ -363,24 +364,34 @@ impl DatabaseSide {
         };
         let link = link.as_mut();
         let from = run.from().to_df();
-        let loaded = steps.step("Load the old schema", || load_df(link, &from, cancel));
-        let filled = loaded.is_some()
+        let before = steps.noted("Load the old schema", || {
+            load_df(link, &from, cancel)?;
+            let before = differences(&read(link, cancel)?, run.from());
+            let note = note_before(&before);
+            Ok((before, note))
+        });
+        let filled = before.is_some()
             && steps
                 .step("Make test rows", || run_abl(link, &run.rows, cancel))
                 .is_some();
         if filled && run_migration(&mut steps, link, run, cancel) {
-            let dumped = steps.step("Read the new schema", || {
-                link.dump(cancel)
-                    .map_err(|error| link_failure(&error).message)
-                    .and_then(|text| load(&text).map_err(|f| f.message))
-            });
+            let dumped = steps.step("Read the new schema", || read(link, cancel));
             if let Some(image) = dumped {
                 steps.version = Some(run.version);
-                steps.step("Compare with the new version", || differ(&image, run.to()));
+                let before = before.unwrap_or_default();
+                steps.noted("Compare with the new version", || {
+                    differ_since(&image, run.to(), &before).map(|note| ((), note))
+                });
             }
         }
         Ok(steps.reply())
     }
+}
+
+/// The schema of a test database.
+fn read(link: &mut dyn Link, cancel: &Cancel) -> Result<Image, String> {
+    let text = (link.dump(cancel)).map_err(|error| link_failure(&error).message)?;
+    load(&text).map_err(|failure| failure.message)
 }
 
 /// Runs the steps of each migration on a test database. `false` when a step failed.
@@ -638,49 +649,6 @@ pub(crate) fn load(text: &str) -> Result<Image, Failure> {
         FailureKind::Database,
         format!("The app cannot read all of the schema of the database. {shown}{tail}"),
     ))
-}
-
-/// Whether a database sets the attribute itself: the place of a field in a
-/// record, and the SQL width or the storage that a `.df` file leaves out.
-fn assigned(attribute: &AttributeChange) -> bool {
-    match attribute.keyword.as_str() {
-        "POSITION" => true,
-        "MAX-WIDTH" => attribute.new.is_none(),
-        _ => attribute.physical && attribute.new.is_none(),
-    }
-}
-
-/// Whether a change is more than an attribute that the database sets.
-fn matters(change: &ObjectChange) -> bool {
-    let own = matches!(
-        change.kind,
-        Some(ChangeKind::Added | ChangeKind::Removed | ChangeKind::Renamed)
-    );
-    own || change.attributes.iter().any(|a| !assigned(a)) || change.members.iter().any(matters)
-}
-
-/// `Ok` when the schema of a database has no change from `wanted` other than
-/// what the database fills in.
-pub(crate) fn differ(found: &Image, wanted: &Image) -> Result<(), String> {
-    const NAMES_MAX: usize = 5;
-    let changes = oxabl_schema_migrate::changes(found, wanted, &[]);
-    let names: Vec<&str> = changes
-        .objects
-        .iter()
-        .filter(|change| matters(change))
-        .map(|change| change.object.name.as_str())
-        .collect();
-    if names.is_empty() {
-        return Ok(());
-    }
-    let more = names.len().saturating_sub(NAMES_MAX);
-    let tail = if more > 0 {
-        format!(" and {more} more")
-    } else {
-        String::new()
-    };
-    let shown = names[..names.len().min(NAMES_MAX)].join(", ");
-    Err(format!("These differ: {shown}{tail}."))
 }
 
 fn check_limit(limit: u32) -> Result<(), Failure> {

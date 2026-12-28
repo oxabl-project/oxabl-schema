@@ -201,6 +201,12 @@ pub(crate) const FD013: Rule = schema(
     "Text may need a word index",
     "Word searches on these fields read every record.",
 );
+pub(crate) const FD014: Rule = schema(
+    "FD014",
+    Warning,
+    "Field has the settings of a large object",
+    "Remove them: LOB-BYTES sets the width of the field, and a database drops the others.",
+);
 
 pub(crate) const NM001: Rule = schema(
     "NM001",
@@ -347,9 +353,9 @@ pub(crate) const US016: Rule = measured(
 /// Every rule, in the order of codes.
 pub const RULES: &[Rule] = &[
     AR001, AR002, AR003, FD001, FD002, FD003, FD004, FD005, FD006, FD007, FD008, FD009, FD010,
-    FD011, FD012, FD013, IX001, IX002, IX003, IX004, IX005, IX006, IX007, IX008, IX009, IX010,
-    NM001, NM002, NM003, NM004, SC001, SC002, SQ001, US001, US002, US003, US004, US005, US006,
-    US007, US008, US009, US010, US011, US012, US013, US014, US015, US016,
+    FD011, FD012, FD013, FD014, IX001, IX002, IX003, IX004, IX005, IX006, IX007, IX008, IX009,
+    IX010, NM001, NM002, NM003, NM004, SC001, SC002, SQ001, US001, US002, US003, US004, US005,
+    US006, US007, US008, US009, US010, US011, US012, US013, US014, US015, US016,
 ];
 
 impl Rule {

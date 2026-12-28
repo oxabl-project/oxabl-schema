@@ -27,9 +27,9 @@ use oxabl_schema_api::{
     VersionRef,
 };
 use oxabl_schema_image::Image;
+pub use oxabl_schema_image::default_max_width;
 
 pub use crate::risk::{RISKS, RiskRule};
-pub use crate::width::default_max_width;
 
 use crate::hints::rename_hints;
 use crate::table::{FieldWay, TablePlan, table_plans};
@@ -71,6 +71,14 @@ pub fn plan(
     scripts: &[MigrationScript],
 ) -> Migration {
     let hints = rename_hints(renames);
+    let (old, new) = from.image.as_stored(to.image);
+    let (from, to) = (
+        Side {
+            image: &old,
+            ..from
+        },
+        Side { image: &new, ..to },
+    );
     let widths = width::kept(to.image, &from.image.compare(to.image, &hints));
     let wanted = widths.as_ref().unwrap_or(to.image);
     let compared = from.image.compare(wanted, &hints);

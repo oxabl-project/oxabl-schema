@@ -77,13 +77,20 @@ fn hints(from: &str, to: &str) -> Vec<RenameHint> {
     )
 }
 
+/// The place of `DECIMALS`, which only a decimal field stores.
+const DECIMALS: usize = 7;
+
 fn renamed_field(differ: &[usize]) -> Vec<RenameHint> {
+    let data_type = match differ.contains(&DECIMALS) {
+        true => "decimal",
+        false => "character",
+    };
     let mut variant = [0; 10];
     for &at in differ {
         variant[at] = 1;
     }
-    let from = table("T", &[field("T", "Old", "character", None, &[0; 10])]);
-    let to = table("T", &[field("T", "New", "character", None, &variant)]);
+    let from = table("T", &[field("T", "Old", data_type, None, &[0; 10])]);
+    let to = table("T", &[field("T", "New", data_type, None, &variant)]);
     hints(&from, &to)
 }
 

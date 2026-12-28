@@ -1,0 +1,1545 @@
+ADD SEQUENCE "Bare"
+  INCREMENT 1
+
+ADD SEQUENCE "Unknown"
+  INITIAL 0
+  INCREMENT 1
+  CYCLE-ON-LIMIT no
+  MIN-VAL ?
+  MAX-VAL ?
+
+ADD TABLE "Tcharacter"
+  AREA "Schema Area"
+  DUMP-NAME "tcharacter"
+
+ADD FIELD "Id" OF "Tcharacter" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "Bare" OF "Tcharacter" AS character
+  ORDER 20
+
+ADD FIELD "NoFormat" OF "Tcharacter" AS character
+  INITIAL ?
+  ORDER 30
+
+ADD FIELD "NoInitial" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  ORDER 40
+
+ADD FIELD "EmptyInitial" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  INITIAL ""
+  ORDER 50
+
+ADD FIELD "UnknownInitial" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  INITIAL ?
+  ORDER 60
+
+ADD FIELD "LobSize" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  LOB-SIZE 100
+  ORDER 70
+
+ADD FIELD "LobArea" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  LOB-AREA "Schema Area"
+  ORDER 80
+
+ADD FIELD "LobBytes" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  ORDER 90
+
+ADD FIELD "LobAll" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  LOB-SIZE 100M
+  ORDER 100
+
+ADD FIELD "ZeroWidth" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  MAX-WIDTH 0
+  ORDER 110
+
+ADD FIELD "SqlWidth" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  SQL-WIDTH 55
+  ORDER 120
+
+ADD FIELD "Array" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  EXTENT 4
+  ORDER 130
+
+ADD FIELD "BareArray" OF "Tcharacter" AS character
+  EXTENT 3
+  ORDER 140
+
+ADD FIELD "ZeroExtent" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  EXTENT 0
+  ORDER 150
+
+ADD FIELD "EmptyTexts" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  LABEL ""
+  COLUMN-LABEL ""
+  DESCRIPTION ""
+  HELP ""
+  VALEXP ""
+  VALMSG ""
+  VIEW-AS ""
+  ORDER 160
+
+ADD FIELD "UnknownTexts" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  LABEL ?
+  COLUMN-LABEL ?
+  DESCRIPTION ?
+  HELP ?
+  VALEXP ?
+  VALMSG ?
+  VIEW-AS ?
+  ORDER 170
+
+ADD FIELD "BlankText" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  DESCRIPTION " "
+  ORDER 180
+
+ADD FIELD "EmptySa" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  LABEL "A"
+  LABEL-SA ""
+  COLUMN-LABEL-SA ""
+  FORMAT-SA ""
+  INITIAL-SA ""
+  HELP-SA ""
+  VALMSG-SA ""
+  ORDER 190
+
+ADD FIELD "NullAllowed" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  NULL-ALLOWED
+  ORDER 200
+
+ADD FIELD "CanRead" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  CAN-READ "me"
+  CAN-WRITE "me"
+  ORDER 210
+
+ADD FIELD "NoDecimals" OF "Tcharacter" AS character
+  FORMAT "x(8)"
+  DECIMALS 2
+  ORDER 220
+
+ADD INDEX "Pk" ON "Tcharacter"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "Tinteger"
+  AREA "Schema Area"
+  DUMP-NAME "tinteger"
+
+ADD FIELD "Id" OF "Tinteger" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "Bare" OF "Tinteger" AS integer
+  ORDER 20
+
+ADD FIELD "NoFormat" OF "Tinteger" AS integer
+  INITIAL ?
+  ORDER 30
+
+ADD FIELD "NoInitial" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  ORDER 40
+
+ADD FIELD "EmptyInitial" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  INITIAL ""
+  ORDER 50
+
+ADD FIELD "UnknownInitial" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  INITIAL ?
+  ORDER 60
+
+ADD FIELD "LobSize" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  LOB-SIZE 100
+  ORDER 70
+
+ADD FIELD "LobArea" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  LOB-AREA "Schema Area"
+  ORDER 80
+
+ADD FIELD "LobBytes" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  ORDER 90
+
+ADD FIELD "LobAll" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  LOB-SIZE 100M
+  ORDER 100
+
+ADD FIELD "ZeroWidth" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  MAX-WIDTH 0
+  ORDER 110
+
+ADD FIELD "SqlWidth" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  SQL-WIDTH 55
+  ORDER 120
+
+ADD FIELD "Array" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  EXTENT 4
+  ORDER 130
+
+ADD FIELD "BareArray" OF "Tinteger" AS integer
+  EXTENT 3
+  ORDER 140
+
+ADD FIELD "ZeroExtent" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  EXTENT 0
+  ORDER 150
+
+ADD FIELD "EmptyTexts" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  LABEL ""
+  COLUMN-LABEL ""
+  DESCRIPTION ""
+  HELP ""
+  VALEXP ""
+  VALMSG ""
+  VIEW-AS ""
+  ORDER 160
+
+ADD FIELD "UnknownTexts" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  LABEL ?
+  COLUMN-LABEL ?
+  DESCRIPTION ?
+  HELP ?
+  VALEXP ?
+  VALMSG ?
+  VIEW-AS ?
+  ORDER 170
+
+ADD FIELD "BlankText" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  DESCRIPTION " "
+  ORDER 180
+
+ADD FIELD "EmptySa" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  LABEL "A"
+  LABEL-SA ""
+  COLUMN-LABEL-SA ""
+  FORMAT-SA ""
+  INITIAL-SA ""
+  HELP-SA ""
+  VALMSG-SA ""
+  ORDER 190
+
+ADD FIELD "NullAllowed" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  NULL-ALLOWED
+  ORDER 200
+
+ADD FIELD "CanRead" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  CAN-READ "me"
+  CAN-WRITE "me"
+  ORDER 210
+
+ADD FIELD "NoDecimals" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  DECIMALS 2
+  ORDER 220
+
+ADD FIELD "NoLength" OF "Tinteger" AS integer
+  FORMAT "->,>>9"
+  LENGTH 5
+  ORDER 230
+
+ADD INDEX "Pk" ON "Tinteger"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "Tint64"
+  AREA "Schema Area"
+  DUMP-NAME "tint64"
+
+ADD FIELD "Id" OF "Tint64" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "Bare" OF "Tint64" AS int64
+  ORDER 20
+
+ADD FIELD "NoFormat" OF "Tint64" AS int64
+  INITIAL ?
+  ORDER 30
+
+ADD FIELD "NoInitial" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  ORDER 40
+
+ADD FIELD "EmptyInitial" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  INITIAL ""
+  ORDER 50
+
+ADD FIELD "UnknownInitial" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  INITIAL ?
+  ORDER 60
+
+ADD FIELD "LobSize" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  LOB-SIZE 100
+  ORDER 70
+
+ADD FIELD "LobArea" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  LOB-AREA "Schema Area"
+  ORDER 80
+
+ADD FIELD "LobBytes" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  ORDER 90
+
+ADD FIELD "LobAll" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  LOB-SIZE 100M
+  ORDER 100
+
+ADD FIELD "ZeroWidth" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  MAX-WIDTH 0
+  ORDER 110
+
+ADD FIELD "SqlWidth" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  SQL-WIDTH 55
+  ORDER 120
+
+ADD FIELD "Array" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  EXTENT 4
+  ORDER 130
+
+ADD FIELD "BareArray" OF "Tint64" AS int64
+  EXTENT 3
+  ORDER 140
+
+ADD FIELD "ZeroExtent" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  EXTENT 0
+  ORDER 150
+
+ADD FIELD "EmptyTexts" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  LABEL ""
+  COLUMN-LABEL ""
+  DESCRIPTION ""
+  HELP ""
+  VALEXP ""
+  VALMSG ""
+  VIEW-AS ""
+  ORDER 160
+
+ADD FIELD "UnknownTexts" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  LABEL ?
+  COLUMN-LABEL ?
+  DESCRIPTION ?
+  HELP ?
+  VALEXP ?
+  VALMSG ?
+  VIEW-AS ?
+  ORDER 170
+
+ADD FIELD "BlankText" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  DESCRIPTION " "
+  ORDER 180
+
+ADD FIELD "EmptySa" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  LABEL "A"
+  LABEL-SA ""
+  COLUMN-LABEL-SA ""
+  FORMAT-SA ""
+  INITIAL-SA ""
+  HELP-SA ""
+  VALMSG-SA ""
+  ORDER 190
+
+ADD FIELD "NullAllowed" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  NULL-ALLOWED
+  ORDER 200
+
+ADD FIELD "CanRead" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  CAN-READ "me"
+  CAN-WRITE "me"
+  ORDER 210
+
+ADD FIELD "NoDecimals" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  DECIMALS 2
+  ORDER 220
+
+ADD FIELD "NoLength" OF "Tint64" AS int64
+  FORMAT "->,>>9"
+  LENGTH 5
+  ORDER 230
+
+ADD INDEX "Pk" ON "Tint64"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "Tdecimal"
+  AREA "Schema Area"
+  DUMP-NAME "tdecimal"
+
+ADD FIELD "Id" OF "Tdecimal" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "Bare" OF "Tdecimal" AS decimal
+  ORDER 20
+
+ADD FIELD "NoFormat" OF "Tdecimal" AS decimal
+  INITIAL ?
+  ORDER 30
+
+ADD FIELD "NoInitial" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  ORDER 40
+
+ADD FIELD "EmptyInitial" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  INITIAL ""
+  ORDER 50
+
+ADD FIELD "UnknownInitial" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  INITIAL ?
+  ORDER 60
+
+ADD FIELD "LobSize" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  LOB-SIZE 100
+  ORDER 70
+
+ADD FIELD "LobArea" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  LOB-AREA "Schema Area"
+  ORDER 80
+
+ADD FIELD "LobBytes" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  ORDER 90
+
+ADD FIELD "LobAll" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  LOB-SIZE 100M
+  ORDER 100
+
+ADD FIELD "ZeroWidth" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  MAX-WIDTH 0
+  ORDER 110
+
+ADD FIELD "SqlWidth" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  SQL-WIDTH 55
+  ORDER 120
+
+ADD FIELD "Array" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  EXTENT 4
+  ORDER 130
+
+ADD FIELD "BareArray" OF "Tdecimal" AS decimal
+  EXTENT 3
+  ORDER 140
+
+ADD FIELD "ZeroExtent" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  EXTENT 0
+  ORDER 150
+
+ADD FIELD "EmptyTexts" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  LABEL ""
+  COLUMN-LABEL ""
+  DESCRIPTION ""
+  HELP ""
+  VALEXP ""
+  VALMSG ""
+  VIEW-AS ""
+  ORDER 160
+
+ADD FIELD "UnknownTexts" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  LABEL ?
+  COLUMN-LABEL ?
+  DESCRIPTION ?
+  HELP ?
+  VALEXP ?
+  VALMSG ?
+  VIEW-AS ?
+  ORDER 170
+
+ADD FIELD "BlankText" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  DESCRIPTION " "
+  ORDER 180
+
+ADD FIELD "EmptySa" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  LABEL "A"
+  LABEL-SA ""
+  COLUMN-LABEL-SA ""
+  FORMAT-SA ""
+  INITIAL-SA ""
+  HELP-SA ""
+  VALMSG-SA ""
+  ORDER 190
+
+ADD FIELD "NullAllowed" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  NULL-ALLOWED
+  ORDER 200
+
+ADD FIELD "CanRead" OF "Tdecimal" AS decimal
+  FORMAT "->>9.99"
+  CAN-READ "me"
+  CAN-WRITE "me"
+  ORDER 210
+
+ADD INDEX "Pk" ON "Tdecimal"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "Tlogical"
+  AREA "Schema Area"
+  DUMP-NAME "tlogical"
+
+ADD FIELD "Id" OF "Tlogical" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "Bare" OF "Tlogical" AS logical
+  ORDER 20
+
+ADD FIELD "NoFormat" OF "Tlogical" AS logical
+  INITIAL ?
+  ORDER 30
+
+ADD FIELD "NoInitial" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  ORDER 40
+
+ADD FIELD "EmptyInitial" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  INITIAL ""
+  ORDER 50
+
+ADD FIELD "UnknownInitial" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  INITIAL ?
+  ORDER 60
+
+ADD FIELD "LobSize" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  LOB-SIZE 100
+  ORDER 70
+
+ADD FIELD "LobArea" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  LOB-AREA "Schema Area"
+  ORDER 80
+
+ADD FIELD "LobBytes" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  ORDER 90
+
+ADD FIELD "LobAll" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  LOB-SIZE 100M
+  ORDER 100
+
+ADD FIELD "ZeroWidth" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  MAX-WIDTH 0
+  ORDER 110
+
+ADD FIELD "SqlWidth" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  SQL-WIDTH 55
+  ORDER 120
+
+ADD FIELD "Array" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  EXTENT 4
+  ORDER 130
+
+ADD FIELD "BareArray" OF "Tlogical" AS logical
+  EXTENT 3
+  ORDER 140
+
+ADD FIELD "ZeroExtent" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  EXTENT 0
+  ORDER 150
+
+ADD FIELD "EmptyTexts" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  LABEL ""
+  COLUMN-LABEL ""
+  DESCRIPTION ""
+  HELP ""
+  VALEXP ""
+  VALMSG ""
+  VIEW-AS ""
+  ORDER 160
+
+ADD FIELD "UnknownTexts" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  LABEL ?
+  COLUMN-LABEL ?
+  DESCRIPTION ?
+  HELP ?
+  VALEXP ?
+  VALMSG ?
+  VIEW-AS ?
+  ORDER 170
+
+ADD FIELD "BlankText" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  DESCRIPTION " "
+  ORDER 180
+
+ADD FIELD "EmptySa" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  LABEL "A"
+  LABEL-SA ""
+  COLUMN-LABEL-SA ""
+  FORMAT-SA ""
+  INITIAL-SA ""
+  HELP-SA ""
+  VALMSG-SA ""
+  ORDER 190
+
+ADD FIELD "NullAllowed" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  NULL-ALLOWED
+  ORDER 200
+
+ADD FIELD "CanRead" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  CAN-READ "me"
+  CAN-WRITE "me"
+  ORDER 210
+
+ADD FIELD "NoDecimals" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  DECIMALS 2
+  ORDER 220
+
+ADD FIELD "NoLength" OF "Tlogical" AS logical
+  FORMAT "yes/no"
+  LENGTH 5
+  ORDER 230
+
+ADD INDEX "Pk" ON "Tlogical"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "Tdate"
+  AREA "Schema Area"
+  DUMP-NAME "tdate"
+
+ADD FIELD "Id" OF "Tdate" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "Bare" OF "Tdate" AS date
+  ORDER 20
+
+ADD FIELD "NoFormat" OF "Tdate" AS date
+  INITIAL ?
+  ORDER 30
+
+ADD FIELD "NoInitial" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  ORDER 40
+
+ADD FIELD "EmptyInitial" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  INITIAL ""
+  ORDER 50
+
+ADD FIELD "UnknownInitial" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  INITIAL ?
+  ORDER 60
+
+ADD FIELD "LobSize" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  LOB-SIZE 100
+  ORDER 70
+
+ADD FIELD "LobArea" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  LOB-AREA "Schema Area"
+  ORDER 80
+
+ADD FIELD "LobBytes" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  ORDER 90
+
+ADD FIELD "LobAll" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  LOB-SIZE 100M
+  ORDER 100
+
+ADD FIELD "ZeroWidth" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  MAX-WIDTH 0
+  ORDER 110
+
+ADD FIELD "SqlWidth" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  SQL-WIDTH 55
+  ORDER 120
+
+ADD FIELD "Array" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  EXTENT 4
+  ORDER 130
+
+ADD FIELD "BareArray" OF "Tdate" AS date
+  EXTENT 3
+  ORDER 140
+
+ADD FIELD "ZeroExtent" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  EXTENT 0
+  ORDER 150
+
+ADD FIELD "EmptyTexts" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  LABEL ""
+  COLUMN-LABEL ""
+  DESCRIPTION ""
+  HELP ""
+  VALEXP ""
+  VALMSG ""
+  VIEW-AS ""
+  ORDER 160
+
+ADD FIELD "UnknownTexts" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  LABEL ?
+  COLUMN-LABEL ?
+  DESCRIPTION ?
+  HELP ?
+  VALEXP ?
+  VALMSG ?
+  VIEW-AS ?
+  ORDER 170
+
+ADD FIELD "BlankText" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  DESCRIPTION " "
+  ORDER 180
+
+ADD FIELD "EmptySa" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  LABEL "A"
+  LABEL-SA ""
+  COLUMN-LABEL-SA ""
+  FORMAT-SA ""
+  INITIAL-SA ""
+  HELP-SA ""
+  VALMSG-SA ""
+  ORDER 190
+
+ADD FIELD "NullAllowed" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  NULL-ALLOWED
+  ORDER 200
+
+ADD FIELD "CanRead" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  CAN-READ "me"
+  CAN-WRITE "me"
+  ORDER 210
+
+ADD FIELD "NoDecimals" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  DECIMALS 2
+  ORDER 220
+
+ADD FIELD "NoLength" OF "Tdate" AS date
+  FORMAT "99/99/99"
+  LENGTH 5
+  ORDER 230
+
+ADD INDEX "Pk" ON "Tdate"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "Tdatetime"
+  AREA "Schema Area"
+  DUMP-NAME "tdatetime"
+
+ADD FIELD "Id" OF "Tdatetime" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "Bare" OF "Tdatetime" AS datetime
+  ORDER 20
+
+ADD FIELD "NoFormat" OF "Tdatetime" AS datetime
+  INITIAL ?
+  ORDER 30
+
+ADD FIELD "NoInitial" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  ORDER 40
+
+ADD FIELD "EmptyInitial" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  INITIAL ""
+  ORDER 50
+
+ADD FIELD "UnknownInitial" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  INITIAL ?
+  ORDER 60
+
+ADD FIELD "LobSize" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  LOB-SIZE 100
+  ORDER 70
+
+ADD FIELD "LobArea" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  LOB-AREA "Schema Area"
+  ORDER 80
+
+ADD FIELD "LobBytes" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  ORDER 90
+
+ADD FIELD "LobAll" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  LOB-SIZE 100M
+  ORDER 100
+
+ADD FIELD "ZeroWidth" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  MAX-WIDTH 0
+  ORDER 110
+
+ADD FIELD "SqlWidth" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  SQL-WIDTH 55
+  ORDER 120
+
+ADD FIELD "Array" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  EXTENT 4
+  ORDER 130
+
+ADD FIELD "BareArray" OF "Tdatetime" AS datetime
+  EXTENT 3
+  ORDER 140
+
+ADD FIELD "ZeroExtent" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  EXTENT 0
+  ORDER 150
+
+ADD FIELD "EmptyTexts" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  LABEL ""
+  COLUMN-LABEL ""
+  DESCRIPTION ""
+  HELP ""
+  VALEXP ""
+  VALMSG ""
+  VIEW-AS ""
+  ORDER 160
+
+ADD FIELD "UnknownTexts" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  LABEL ?
+  COLUMN-LABEL ?
+  DESCRIPTION ?
+  HELP ?
+  VALEXP ?
+  VALMSG ?
+  VIEW-AS ?
+  ORDER 170
+
+ADD FIELD "BlankText" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  DESCRIPTION " "
+  ORDER 180
+
+ADD FIELD "EmptySa" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  LABEL "A"
+  LABEL-SA ""
+  COLUMN-LABEL-SA ""
+  FORMAT-SA ""
+  INITIAL-SA ""
+  HELP-SA ""
+  VALMSG-SA ""
+  ORDER 190
+
+ADD FIELD "NullAllowed" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  NULL-ALLOWED
+  ORDER 200
+
+ADD FIELD "CanRead" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  CAN-READ "me"
+  CAN-WRITE "me"
+  ORDER 210
+
+ADD FIELD "NoDecimals" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  DECIMALS 2
+  ORDER 220
+
+ADD FIELD "NoLength" OF "Tdatetime" AS datetime
+  FORMAT "99/99/9999 HH:MM:SS.SSS"
+  LENGTH 5
+  ORDER 230
+
+ADD INDEX "Pk" ON "Tdatetime"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "Tdatetimetz"
+  AREA "Schema Area"
+  DUMP-NAME "tdatetimetz"
+
+ADD FIELD "Id" OF "Tdatetimetz" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "Bare" OF "Tdatetimetz" AS datetime-tz
+  ORDER 20
+
+ADD FIELD "NoFormat" OF "Tdatetimetz" AS datetime-tz
+  INITIAL ?
+  ORDER 30
+
+ADD FIELD "NoInitial" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  ORDER 40
+
+ADD FIELD "EmptyInitial" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  INITIAL ""
+  ORDER 50
+
+ADD FIELD "UnknownInitial" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  INITIAL ?
+  ORDER 60
+
+ADD FIELD "LobSize" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  LOB-SIZE 100
+  ORDER 70
+
+ADD FIELD "LobArea" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  LOB-AREA "Schema Area"
+  ORDER 80
+
+ADD FIELD "LobBytes" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  ORDER 90
+
+ADD FIELD "LobAll" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  LOB-SIZE 100M
+  ORDER 100
+
+ADD FIELD "ZeroWidth" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  MAX-WIDTH 0
+  ORDER 110
+
+ADD FIELD "SqlWidth" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  SQL-WIDTH 55
+  ORDER 120
+
+ADD FIELD "Array" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  EXTENT 4
+  ORDER 130
+
+ADD FIELD "BareArray" OF "Tdatetimetz" AS datetime-tz
+  EXTENT 3
+  ORDER 140
+
+ADD FIELD "ZeroExtent" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  EXTENT 0
+  ORDER 150
+
+ADD FIELD "EmptyTexts" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  LABEL ""
+  COLUMN-LABEL ""
+  DESCRIPTION ""
+  HELP ""
+  VALEXP ""
+  VALMSG ""
+  VIEW-AS ""
+  ORDER 160
+
+ADD FIELD "UnknownTexts" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  LABEL ?
+  COLUMN-LABEL ?
+  DESCRIPTION ?
+  HELP ?
+  VALEXP ?
+  VALMSG ?
+  VIEW-AS ?
+  ORDER 170
+
+ADD FIELD "BlankText" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  DESCRIPTION " "
+  ORDER 180
+
+ADD FIELD "EmptySa" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  LABEL "A"
+  LABEL-SA ""
+  COLUMN-LABEL-SA ""
+  FORMAT-SA ""
+  INITIAL-SA ""
+  HELP-SA ""
+  VALMSG-SA ""
+  ORDER 190
+
+ADD FIELD "NullAllowed" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  NULL-ALLOWED
+  ORDER 200
+
+ADD FIELD "CanRead" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  CAN-READ "me"
+  CAN-WRITE "me"
+  ORDER 210
+
+ADD FIELD "NoDecimals" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  DECIMALS 2
+  ORDER 220
+
+ADD FIELD "NoLength" OF "Tdatetimetz" AS datetime-tz
+  FORMAT "99/99/9999 HH:MM:SS.SSS+HH:MM"
+  LENGTH 5
+  ORDER 230
+
+ADD INDEX "Pk" ON "Tdatetimetz"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "Trecid"
+  AREA "Schema Area"
+  DUMP-NAME "trecid"
+
+ADD FIELD "Id" OF "Trecid" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "Bare" OF "Trecid" AS recid
+  ORDER 20
+
+ADD FIELD "NoFormat" OF "Trecid" AS recid
+  INITIAL ?
+  ORDER 30
+
+ADD FIELD "NoInitial" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  ORDER 40
+
+ADD FIELD "EmptyInitial" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  INITIAL ""
+  ORDER 50
+
+ADD FIELD "UnknownInitial" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  INITIAL ?
+  ORDER 60
+
+ADD FIELD "LobSize" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  LOB-SIZE 100
+  ORDER 70
+
+ADD FIELD "LobArea" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  LOB-AREA "Schema Area"
+  ORDER 80
+
+ADD FIELD "LobBytes" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  ORDER 90
+
+ADD FIELD "LobAll" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  LOB-SIZE 100M
+  ORDER 100
+
+ADD FIELD "ZeroWidth" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  MAX-WIDTH 0
+  ORDER 110
+
+ADD FIELD "SqlWidth" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  SQL-WIDTH 55
+  ORDER 120
+
+ADD FIELD "Array" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  EXTENT 4
+  ORDER 130
+
+ADD FIELD "BareArray" OF "Trecid" AS recid
+  EXTENT 3
+  ORDER 140
+
+ADD FIELD "ZeroExtent" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  EXTENT 0
+  ORDER 150
+
+ADD FIELD "EmptyTexts" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  LABEL ""
+  COLUMN-LABEL ""
+  DESCRIPTION ""
+  HELP ""
+  VALEXP ""
+  VALMSG ""
+  VIEW-AS ""
+  ORDER 160
+
+ADD FIELD "UnknownTexts" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  LABEL ?
+  COLUMN-LABEL ?
+  DESCRIPTION ?
+  HELP ?
+  VALEXP ?
+  VALMSG ?
+  VIEW-AS ?
+  ORDER 170
+
+ADD FIELD "BlankText" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  DESCRIPTION " "
+  ORDER 180
+
+ADD FIELD "EmptySa" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  LABEL "A"
+  LABEL-SA ""
+  COLUMN-LABEL-SA ""
+  FORMAT-SA ""
+  INITIAL-SA ""
+  HELP-SA ""
+  VALMSG-SA ""
+  ORDER 190
+
+ADD FIELD "NullAllowed" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  NULL-ALLOWED
+  ORDER 200
+
+ADD FIELD "CanRead" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  CAN-READ "me"
+  CAN-WRITE "me"
+  ORDER 210
+
+ADD FIELD "NoDecimals" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  DECIMALS 2
+  ORDER 220
+
+ADD FIELD "NoLength" OF "Trecid" AS recid
+  FORMAT ">>>>>>9"
+  LENGTH 5
+  ORDER 230
+
+ADD INDEX "Pk" ON "Trecid"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "Traw"
+  AREA "Schema Area"
+  DUMP-NAME "traw"
+
+ADD FIELD "Id" OF "Traw" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "Bare" OF "Traw" AS raw
+  ORDER 20
+
+ADD FIELD "NoFormat" OF "Traw" AS raw
+  INITIAL ?
+  ORDER 30
+
+ADD FIELD "NoInitial" OF "Traw" AS raw
+  FORMAT "x(8)"
+  ORDER 40
+
+ADD FIELD "EmptyInitial" OF "Traw" AS raw
+  FORMAT "x(8)"
+  INITIAL ""
+  ORDER 50
+
+ADD FIELD "UnknownInitial" OF "Traw" AS raw
+  FORMAT "x(8)"
+  INITIAL ?
+  ORDER 60
+
+ADD FIELD "LobSize" OF "Traw" AS raw
+  FORMAT "x(8)"
+  LOB-SIZE 100
+  ORDER 70
+
+ADD FIELD "LobArea" OF "Traw" AS raw
+  FORMAT "x(8)"
+  LOB-AREA "Schema Area"
+  ORDER 80
+
+ADD FIELD "LobBytes" OF "Traw" AS raw
+  FORMAT "x(8)"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  ORDER 90
+
+ADD FIELD "LobAll" OF "Traw" AS raw
+  FORMAT "x(8)"
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 20
+  LOB-BYTES 104857600
+  LOB-SIZE 100M
+  ORDER 100
+
+ADD FIELD "ZeroWidth" OF "Traw" AS raw
+  FORMAT "x(8)"
+  MAX-WIDTH 0
+  ORDER 110
+
+ADD FIELD "SqlWidth" OF "Traw" AS raw
+  FORMAT "x(8)"
+  SQL-WIDTH 55
+  ORDER 120
+
+ADD FIELD "Array" OF "Traw" AS raw
+  FORMAT "x(8)"
+  EXTENT 4
+  ORDER 130
+
+ADD FIELD "BareArray" OF "Traw" AS raw
+  EXTENT 3
+  ORDER 140
+
+ADD FIELD "ZeroExtent" OF "Traw" AS raw
+  FORMAT "x(8)"
+  EXTENT 0
+  ORDER 150
+
+ADD FIELD "EmptyTexts" OF "Traw" AS raw
+  FORMAT "x(8)"
+  LABEL ""
+  COLUMN-LABEL ""
+  DESCRIPTION ""
+  HELP ""
+  VALEXP ""
+  VALMSG ""
+  VIEW-AS ""
+  ORDER 160
+
+ADD FIELD "UnknownTexts" OF "Traw" AS raw
+  FORMAT "x(8)"
+  LABEL ?
+  COLUMN-LABEL ?
+  DESCRIPTION ?
+  HELP ?
+  VALEXP ?
+  VALMSG ?
+  VIEW-AS ?
+  ORDER 170
+
+ADD FIELD "BlankText" OF "Traw" AS raw
+  FORMAT "x(8)"
+  DESCRIPTION " "
+  ORDER 180
+
+ADD FIELD "EmptySa" OF "Traw" AS raw
+  FORMAT "x(8)"
+  LABEL "A"
+  LABEL-SA ""
+  COLUMN-LABEL-SA ""
+  FORMAT-SA ""
+  INITIAL-SA ""
+  HELP-SA ""
+  VALMSG-SA ""
+  ORDER 190
+
+ADD FIELD "NullAllowed" OF "Traw" AS raw
+  FORMAT "x(8)"
+  NULL-ALLOWED
+  ORDER 200
+
+ADD FIELD "CanRead" OF "Traw" AS raw
+  FORMAT "x(8)"
+  CAN-READ "me"
+  CAN-WRITE "me"
+  ORDER 210
+
+ADD FIELD "NoDecimals" OF "Traw" AS raw
+  FORMAT "x(8)"
+  DECIMALS 2
+  ORDER 220
+
+ADD FIELD "NoLength" OF "Traw" AS raw
+  FORMAT "x(8)"
+  LENGTH 5
+  ORDER 230
+
+ADD INDEX "Pk" ON "Traw"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "Lobs"
+  AREA "Schema Area"
+  DUMP-NAME "lobs"
+
+ADD FIELD "Id" OF "Lobs" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD FIELD "BlobBare" OF "Lobs" AS blob
+  FORMAT "x(8)"
+  INITIAL ?
+  LOB-AREA "Schema Area"
+  ORDER 20
+
+ADD FIELD "BlobEmptyInitial" OF "Lobs" AS blob
+  FORMAT "x(8)"
+  INITIAL ""
+  LOB-AREA "Schema Area"
+  LOB-BYTES 1048576
+  LOB-SIZE 1M
+  ORDER 30
+
+ADD FIELD "BlobWidth" OF "Lobs" AS blob
+  FORMAT "x(8)"
+  INITIAL ?
+  LOB-AREA "Schema Area"
+  MAX-WIDTH 5
+  ORDER 40
+
+ADD FIELD "BlobNoSize" OF "Lobs" AS blob
+  FORMAT "x(8)"
+  INITIAL ?
+  LOB-AREA "Schema Area"
+  LOB-BYTES 1048576
+  ORDER 50
+
+ADD FIELD "BlobSqlWidth" OF "Lobs" AS blob
+  FORMAT "x(8)"
+  INITIAL ?
+  LOB-AREA "Schema Area"
+  SQL-WIDTH 55
+  ORDER 60
+
+ADD FIELD "ClobUtf" OF "Lobs" AS clob
+  FORMAT "x(8)"
+  INITIAL ?
+  LOB-AREA "Schema Area"
+  LOB-BYTES 1048576
+  LOB-SIZE 1M
+  CLOB-CODEPAGE "utf-8"
+  CLOB-COLLATION "basic"
+  CLOB-TYPE 1
+  ORDER 70
+
+ADD FIELD "ClobIso" OF "Lobs" AS clob
+  FORMAT "x(8)"
+  INITIAL ?
+  LOB-AREA "Schema Area"
+  LOB-BYTES 1048576
+  LOB-SIZE 1M
+  CLOB-CODEPAGE "iso8859-1"
+  CLOB-COLLATION "basic"
+  CLOB-TYPE 2
+  ORDER 80
+
+ADD FIELD "ClobNoType" OF "Lobs" AS clob
+  FORMAT "x(8)"
+  INITIAL ?
+  LOB-AREA "Schema Area"
+  LOB-BYTES 1048576
+  LOB-SIZE 1M
+  CLOB-CODEPAGE "utf-8"
+  CLOB-COLLATION "basic"
+  ORDER 90
+
+ADD INDEX "Pk" ON "Lobs"
+  AREA "Schema Area"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+ADD TABLE "EmptyTexts"
+  AREA "Schema Area"
+  LABEL ""
+  DESCRIPTION ""
+  VALEXP ""
+  VALMSG ""
+  DUMP-NAME "emptytexts"
+
+ADD FIELD "Id" OF "EmptyTexts" AS integer
+  FORMAT "9"
+  INITIAL "0"
+  ORDER 10
+
+ADD INDEX "Pk" ON "EmptyTexts"
+  UNIQUE
+  PRIMARY
+  DESCRIPTION ""
+  INDEX-FIELD "Id" ASCENDING
+
+ADD INDEX "Second" ON "EmptyTexts"
+  AREA "Schema Area"
+  INDEX-FIELD "Id" UNSORTED
+
+ADD TABLE "NoArea"
+
+ADD FIELD "Id" OF "NoArea" AS integer
+  FORMAT "9"
+
+ADD INDEX "Pk" ON "NoArea"
+  UNIQUE
+  PRIMARY
+  INDEX-FIELD "Id" ASCENDING
+
+.
+PSC
+cpstream=UTF-8
+.
+0000027562
